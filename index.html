@@ -1545,7 +1545,7 @@ testApiBtn.addEventListener("click", async ()=>{
     const ctrl = new AbortController();
     const timer = setTimeout(()=> ctrl.abort(), 10000);   // 10 秒无响应自动中断，不再一直转
     try{
-        const resp = await fetch(ep,{
+        const resp = await fetch(mfProxyUrl(ep),{
             method:"POST",
             headers:{ "Content-Type":"application/json", "Authorization":`Bearer ${key}` },
             signal:ctrl.signal,
@@ -2001,7 +2001,7 @@ async function doParseRefStyle(){
     const ctrl = new AbortController();
     const timer = setTimeout(()=>ctrl.abort(), 90000);
     try{
-        const resp = await fetch(url, { method:"POST", headers, signal:ctrl.signal, body:JSON.stringify(body) });
+        const resp = await fetch(mfProxyUrl(url), { method:"POST", headers, signal:ctrl.signal, body:JSON.stringify(body) });
         const text = await resp.text();
         if(!resp.ok) return "";
         let answer = "";
@@ -5364,6 +5364,19 @@ function mfNormalizeBase(v){
     return s;
 }
 function mfEl(id){ return document.getElementById(id); }
+/* 第三方 API 统一改走同源服务端代理，绕开浏览器跨域。
+   只有明确命中的云商 API 域名才代理；其余（本机、私有算力、ComfyUI、任何未知域名）一律原样直连。
+   这样本机算力、渲染、导出、搜索中转等原有链路绝不受影响。新增云商只需在 MF_CLOUD_API_HOST 里加一段。 */
+const MF_CLOUD_API_HOST = /(^|\.)(tencentcloudmaas\.com|tencentmaas\.com|aliyuncs\.com|volces\.com|baidubce\.com|deepseek\.com|moonshot\.cn|bigmodel\.cn|minimax\.chat|minimaxi\.com|stepfun\.com|xf-yun\.com|baichuan-ai\.com|xiaomimimo\.com|openai\.com|anthropic\.com|googleapis\.com|x\.ai|mistral\.ai|cohere\.ai|openrouter\.ai|siliconflow\.cn|groq\.com|together\.xyz|fireworks\.ai)$/i;
+function mfProxyUrl(u){
+    const s = String(u || "");
+    if(/^(data:|blob:|javascript:|\/)/i.test(s)) return s;   /* 相对路径 / data / blob 不动 */
+    try{
+        const h = new URL(s, location.href).hostname.toLowerCase();
+        if(MF_CLOUD_API_HOST.test(h)) return "/api/llm-proxy?target=" + encodeURIComponent(s);
+    }catch(e){}
+    return s;
+}
 function mfSetLocalState(msg, cls){
     const el = mfEl("localConnState");
     if(!el) return;
@@ -5662,7 +5675,7 @@ async function mfTestVision(){
         const timer = setTimeout(()=>ctrl.abort(), 90000);
         let resp, text = "";
         try{
-            resp = await fetch(url, { method:"POST", headers, signal:ctrl.signal, body:JSON.stringify(body) });
+            resp = await fetch(mfProxyUrl(url), { method:"POST", headers, signal:ctrl.signal, body:JSON.stringify(body) });
             text = await resp.text();
         } finally { clearTimeout(timer); }
         if(!resp.ok){
@@ -6423,7 +6436,7 @@ async function mfRawLLM(system, user, maxTokens){
         const ctl = new AbortController();
         const timer = setTimeout(()=>ctl.abort(), 30000);
         try{
-            const r = await fetch(url, { method:"POST", headers, signal:ctl.signal, body:JSON.stringify(body) });
+            const r = await fetch(mfProxyUrl(url), { method:"POST", headers, signal:ctl.signal, body:JSON.stringify(body) });
             if(!r.ok) return null;
             const j = await r.json();
             if(j && j.choices && j.choices[0]){
@@ -6618,7 +6631,7 @@ async function mfProbeClarify(userCmd){
         const ctl = new AbortController();
         const timer = setTimeout(()=>ctl.abort(), 20000);   /* 探测最多等 20 秒 */
         try{
-            const r = await fetch(url, { method:"POST", headers, signal:ctl.signal, body:JSON.stringify(body) });
+            const r = await fetch(mfProxyUrl(url), { method:"POST", headers, signal:ctl.signal, body:JSON.stringify(body) });
             if(!r.ok) return null;
             const j = await r.json();
             let content = "";
@@ -6700,7 +6713,7 @@ async function mfProbeDialogue(userCmd){
         const ctl = new AbortController();
         const timer = setTimeout(()=>ctl.abort(), 15000);
         try{
-            const r = await fetch(url, { method:"POST", headers, signal:ctl.signal, body:JSON.stringify(body) });
+            const r = await fetch(mfProxyUrl(url), { method:"POST", headers, signal:ctl.signal, body:JSON.stringify(body) });
             if(!r.ok) return null;
             const j = await r.json();
             let content = "";
@@ -7359,7 +7372,7 @@ async function sendMessage(autoSourceText) {
         bodyObj = { model:inpModel.value.trim(), messages:messagesArr, temperature, top_p, stream:true };
     }
     try {
-        const mfPost = (url, body) => fetch(url, {
+        const mfPost = (url, body) => fetch(mfProxyUrl(url), {
             method: "POST", headers: fetchHeaders,
             signal: abortController.signal, body: JSON.stringify(body)
         });

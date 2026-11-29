@@ -3519,6 +3519,19 @@ function llmChatUrl(ep){
     if(/\/v1$/i.test(s)) return s+"/chat/completions";
     return s+"/v1/chat/completions";
 }
+/* 第三方 API 统一改走同源服务端代理，绕开浏览器跨域。
+   只有明确命中的云商 API 域名才代理；其余（本机、私有算力、ComfyUI、任何未知域名）一律原样直连。
+   本机 LLM、ComfyUI 生图、局域网扫描、资产库、data:URL 等链路绝不受影响。新增云商只需在 CV_CLOUD_API_HOST 里加一段。 */
+const CV_CLOUD_API_HOST = /(^|\.)(tencentcloudmaas\.com|tencentmaas\.com|aliyuncs\.com|volces\.com|baidubce\.com|deepseek\.com|moonshot\.cn|bigmodel\.cn|minimax\.chat|minimaxi\.com|stepfun\.com|xf-yun\.com|baichuan-ai\.com|xiaomimimo\.com|openai\.com|anthropic\.com|googleapis\.com|x\.ai|mistral\.ai|cohere\.ai|openrouter\.ai|siliconflow\.cn|groq\.com|together\.xyz|fireworks\.ai)$/i;
+function cvProxyUrl(u){
+    const s = String(u || "");
+    if(/^(data:|blob:|javascript:|\/)/i.test(s)) return s;
+    try{
+        const h = new URL(s, location.href).hostname.toLowerCase();
+        if(CV_CLOUD_API_HOST.test(h)) return "/api/llm-proxy?target=" + encodeURIComponent(s);
+    }catch(e){}
+    return s;
+}
 /* 「多条图片提示词分拆」的大模型兜底：只负责在原文里给每条提示词补 ▌ 标记，绝不改写正文。
    以前的剧本文/15 秒分镜规则会把 7 个人物合并成 1 个「人物」大块，这里必须按条切。 */
 const SPLIT_SYSTEM_PROMPT=[
@@ -3578,7 +3591,7 @@ async function cvCallOnce(c,sys,text){
     const headers=Object.assign({"Content-Type":"application/json"},cvLocalModelAuth());
     if(c.key) headers["Authorization"]="Bearer "+c.key;
     try{
-        const post=()=>fetch(llmChatUrl(c.endpoint),{method:"POST",headers,body:JSON.stringify(body),signal:ctrl.signal});
+        const post=()=>fetch(c.local?llmChatUrl(c.endpoint):cvProxyUrl(llmChatUrl(c.endpoint)),{method:"POST",headers,body:JSON.stringify(body),signal:ctrl.signal});
         let res=await post();
         if(!res.ok && res.status===400 && body.chat_template_kwargs){
             delete body.chat_template_kwargs;   /* Windows 上严格的服务端：完全按原方式重来 */
@@ -5024,7 +5037,7 @@ async function postJson(url,key,body,timeoutMs,extraHeaders){
     try{
         const headers=Object.assign({"Content-Type":"application/json"},extraHeaders||{});
         if(key&&!headers["Authorization"]) headers["Authorization"]="Bearer "+key;
-        const res=await fetch(url,{method:"POST",headers,body:JSON.stringify(body),signal:ctrl.signal});
+        const res=await fetch(cvProxyUrl(url),{method:"POST",headers,body:JSON.stringify(body),signal:ctrl.signal});
         const txt=await res.text();
         let data; try{ data=JSON.parse(txt); }catch(e){ data={_raw:txt}; }
         if(!res.ok) throw new Error("HTTP "+res.status+"："+txt.slice(0,600));
@@ -5037,7 +5050,7 @@ async function getJson(url,key,extraHeaders,timeoutMs){
     try{
         const headers=Object.assign({},extraHeaders||{});
         if(key&&!headers["Authorization"]) headers["Authorization"]="Bearer "+key;
-        const res=await fetch(url,{method:"GET",headers,signal:ctrl.signal});
+        const res=await fetch(cvProxyUrl(url),{method:"GET",headers,signal:ctrl.signal});
         const txt=await res.text();
         let data; try{ data=JSON.parse(txt); }catch(e){ data={_raw:txt}; }
         if(!res.ok) throw new Error("HTTP "+res.status+"："+txt.slice(0,400));
@@ -5193,7 +5206,7 @@ async function uploadSeedanceAsset(a,base,key,headers,label){
     const h=Object.assign({},headers||{});
     delete h["Content-Type"]; delete h["content-type"];  /* 让浏览器自己加 multipart boundary */
     if(key) h["Authorization"]="Bearer "+key;
-    const res=await fetch(base.replace(/\/+$/,"")+"/v1/files/upload",{method:"POST",headers:h,body:fd});
+    const res=await fetch(cvProxyUrl(base.replace(/\/+$/,"")+"/v1/files/upload"),{method:"POST",headers:h,body:fd});
     const txt=await res.text();
     let j={}; try{ j=JSON.parse(txt); }catch(e){}
     if(!res.ok) throw new Error((label||"素材")+"上传失败 HTTP "+res.status+"："+txt.slice(0,300));

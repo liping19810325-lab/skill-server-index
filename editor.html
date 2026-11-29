@@ -2580,6 +2580,19 @@ function edBindLocalUI(){
         edSetLocalState("✓ 已同步本机配置 "+saved0.replace(/^https?:\/\//i,"")+(m0?" · "+m0:""),true);
     }
 }
+/* 第三方 API 统一改走同源服务端代理，绕开浏览器跨域。
+   只有明确命中的云商 API 域名才代理；其余（本机、私有算力、ComfyUI、任何未知域名）一律原样直连。
+   本机转写、渲染、导出、素材读取等链路绝不受影响。新增云商只需在 ED_CLOUD_API_HOST 里加一段。 */
+const ED_CLOUD_API_HOST = /(^|\.)(tencentcloudmaas\.com|tencentmaas\.com|aliyuncs\.com|volces\.com|baidubce\.com|deepseek\.com|moonshot\.cn|bigmodel\.cn|minimax\.chat|minimaxi\.com|stepfun\.com|xf-yun\.com|baichuan-ai\.com|xiaomimimo\.com|openai\.com|anthropic\.com|googleapis\.com|x\.ai|mistral\.ai|cohere\.ai|openrouter\.ai|siliconflow\.cn|groq\.com|together\.xyz|fireworks\.ai)$/i;
+function edProxyUrl(u){
+    const s = String(u || "");
+    if(/^(data:|blob:|javascript:|\/)/i.test(s)) return s;
+    try{
+        const h = new URL(s, location.href).hostname.toLowerCase();
+        if(ED_CLOUD_API_HOST.test(h)) return "/api/llm-proxy?target=" + encodeURIComponent(s);
+    }catch(e){}
+    return s;
+}
 function asrEndpointFromBase(base){
     let t=String(base||"").trim().replace(/\/+$/,"");
     if(!t) return "";
@@ -7318,7 +7331,7 @@ async function remoteASR(a,cfg){
     if(cfg.language) fd.append("language",cfg.language);
     const headers={}; if(cfg.key) headers.Authorization="Bearer "+cfg.key;
     let r;
-    try{ r=await fetch(cfg.endpoint,{method:"POST",headers:headers,body:fd}); }
+    try{ r=await fetch(edProxyUrl(cfg.endpoint),{method:"POST",headers:headers,body:fd}); }
     catch(e){
         throw new Error("直连转写接口失败："+String((e&&e.message)||e)
             +"。浏览器直连第三方 API 通常会被 CORS 拦截；建议改用本机服务转发"
@@ -7381,7 +7394,7 @@ async function chatAudioASR(a,cfg,blobOverride){
         {type:"text",text:"请把这段音频逐句转写成字幕。只输出 JSON 数组，每项形如 {\"start\":秒,\"end\":秒,\"text\":\"逐字原文\",\"kind\":\"dialogue|narration|inner\"}，start/end 是相对这段音频开头的秒数。不要解释、不要代码块、不要额外文字；没有语音就输出 []。"},
         {type:"input_audio",input_audio:{data:btoa(bin),format:fmt}}
     ]}]};
-    const r=await fetch(ep,{method:"POST",headers:headers,body:JSON.stringify(body)});
+    const r=await fetch(edProxyUrl(ep),{method:"POST",headers:headers,body:JSON.stringify(body)});
     const raw=await r.text();
     if(!r.ok) throw new Error("多模态音频接口 HTTP "+r.status+"："+raw.slice(0,180));
     let j; try{ j=JSON.parse(raw); }catch(e){ throw new Error("多模态音频接口返回的不是 JSON"); }
@@ -8657,7 +8670,7 @@ async function aiChat(cfg,messages){
         const headers={"Content-Type":"application/json"};
         if(cfg.key) headers.Authorization="Bearer "+cfg.key;
         let r;
-        try{ r=await fetch(cfg.endpoint,{method:"POST",headers:headers,body:JSON.stringify(body),signal:ctrl.signal}); }
+        try{ r=await fetch(edProxyUrl(cfg.endpoint),{method:"POST",headers:headers,body:JSON.stringify(body),signal:ctrl.signal}); }
         catch(e){
             if(extSig&&extSig.aborted) throw aiStopError();   /* 用户停止：直接抛哨兵 */
             throw new Error("浏览器直连模型失败："+String((e&&e.message)||e)
