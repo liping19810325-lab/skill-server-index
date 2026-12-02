@@ -3138,6 +3138,11 @@ function mfArchivePrompt(from,to,strictFixed){
     }
     return "你是漫剧剧本归档助手，对下面第"+from+"~"+to+"集剧本做浓缩连续摘要，必须完整保留：全部人物设定、人物关系、当前角色状态、已埋下伏笔、未回收钩子、世界观规则、时间线、核心冲突，删掉细碎对话描写，只保留主线剧情走向；输出格式为【第"+from+"~"+to+"集归档摘要】，文本简洁，方便后续续写剧本时读取作为前置上下文。";
 }
+/* 滚动合并提示词：已有摘要时把旧摘要与新增正文一次浓缩成单份总摘要，避免 N 份摘要线性累积吃满上下文。
+   参数与首次归档完全一致（thinking=false / temperature=0.2 / max_tokens=6000 / stream=false）。 */
+function mfArchiveMergePrompt(from,to){
+    return "你是漫剧剧本归档助手。下面给出【此前累计摘要】与【新增剧集正文】两份材料，请把它们合并成一份从第"+from+"~"+to+"集的连续总摘要。必须完整保留（旧摘要里被新正文推进过的状态以新正文为准更新）：全部人物设定、人物关系、当前角色状态、已埋下伏笔、未回收钩子、世界观规则、时间线、核心冲突；删掉细碎对话描写，只保留主线剧情走向。严禁把摘要里已经推进过的伏笔/冲突当成新情节再演一遍。输出格式为【第"+from+"~"+to+"集归档摘要】，总长度控制在 2000 字以内，文本简洁，方便后续续写剧本时读取作为前置上下文。";
+}
 /* 归档列表写入当前项目的历史产物记录（metadata.archives），不新建记录、不动 aiResult */
 function mfSaveArchives(){
     try{
@@ -3184,8 +3189,8 @@ function mfRenderArchiveUI(){
             el.textContent = "已归档：暂无";
             el.title = "每写完 "+MF_ARCHIVE_BATCH+" 集正文会自动生成摘要并归档；也可点右侧按钮立即归档";
         }else{
-            el.textContent = "已归档：" + mfArchives.map(a=>"第"+a.from+"-"+a.to+"集").join("、") + "摘要";
-            el.title = "这些集的原文已从续写上下文替换为归档摘要；最近未归档的集仍保留原文";
+            el.textContent = "已归档（滚动合并为 1 份）：第" + mfArchives[0].from + "-" + mfArchives[mfArchives.length-1].to + "集总摘要";
+            el.title = "所有已归档集共用 1 份滚动总摘要；原文已移出续写上下文，最近未归档的集仍保留原文";
         }
     }catch(e){}
 }
@@ -3205,8 +3210,18 @@ async function mfGenerateArchive(force){
     const strictFixed = !force && nos.length===MF_ARCHIVE_BATCH && from===1 && to===MF_ARCHIVE_BATCH;
     const input = mfBuildArchiveInput(nos);
     if(!input || !input.trim()){ if(force) alert("未取到这些集的正文，无法归档。"); return false; }
-    const prompt = mfArchivePrompt(from,to,strictFixed);
-    const userMsg = prompt + "\n\n—— 需归档剧本原文（第"+from+"~"+to+"集）——\n" + input;
+    /* 滚动合并：已有摘要时不再新增一条，而是把旧摘要与本批正文一次性浓缩成覆盖全剧的单份总摘要。
+       失败路径保持原 archives 不变，绝不丢已有摘要。 */
+    const hasPrev = Array.isArray(mfArchives) && mfArchives.length > 0;
+    const prevFrom = hasPrev ? Math.min.apply(null, mfArchives.map(a=>parseInt(a && a.from,10)||0).filter(n=>n>0)) : 0;
+    const prevTo = hasPrev ? Math.max.apply(null, mfArchives.map(a=>parseInt(a && a.to,10)||0).filter(n=>n>0)) : 0;
+    const prevText = hasPrev ? mfArchives.map(a=>String(a && a.text || "").trim()).filter(Boolean).join("\n\n") : "";
+    const mergeFrom = hasPrev ? Math.min(prevFrom, from) : from;
+    const prompt = hasPrev ? mfArchiveMergePrompt(mergeFrom, to) : mfArchivePrompt(from,to,strictFixed);
+    const userMsg = (hasPrev
+            ? prompt + "\n\n—— 此前累计总摘要（第"+prevFrom+"~"+prevTo+"集）——\n" + prevText
+              + "\n\n—— 本批新增剧本原文（第"+from+"~"+to+"集）——\n" + input
+            : prompt + "\n\n—— 需归档剧本原文（第"+from+"~"+to+"集）——\n" + input);
     let url, headers, model, body;
     try{
         if(typeof computeMode!=="undefined" && computeMode==="local"){
@@ -3237,10 +3252,14 @@ async function mfGenerateArchive(force){
                     && (j.choices[0].message.content || j.choices[0].message.reasoning_content)) || "").trim();
         }finally{ clearTimeout(timer); }
         if(!text) throw new Error("摘要接口返回为空");
-        mfArchives.push({ from, to, text, at:Date.now() });
+        /* 滚动合并成功 → 用单份总摘要覆盖旧列表；首次归档 → 正常 push。
+           无论哪条路径，mfArchivedEpisodeSet() 展开的集号集合不变，已归档判定与续写衔接行为不受影响。 */
+        if(hasPrev) mfArchives = [{ from:mergeFrom, to, text, at:Date.now() }];
+        else mfArchives.push({ from, to, text, at:Date.now() });
         mfSaveArchives();
         mfRenderArchiveUI();
-        append("✅ 已归档第 "+from+"~"+to+" 集摘要（"+text.length+" 字）。后续续写将以这份摘要替代这些集的原文，最近未归档的集仍保留原文。", "tip");
+        append("✅ " + (hasPrev ? "已滚动合并为第 "+mergeFrom+"~"+to+" 集单份总摘要" : "已归档第 "+from+"~"+to+" 集摘要")
+            + "（"+text.length+" 字）。后续续写以这份总摘要替代已归档集的原文，最近未归档的集仍保留原文。", "tip");
         return true;
     }catch(e){
         const msg = (e && e.message) ? e.message : String(e);
