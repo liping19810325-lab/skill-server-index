@@ -1220,6 +1220,14 @@ let aiMsgDom = null;
 let mfPrefabUserDom = null, mfPrefabAiDom = null;
 let mfPrefabEchoed = "";      /* 已预显的指令原文：sendMessage 据此避免重复回显【用户】 */
 let mfPrefabActive = false;   /* 本轮是否预建了占位（未接管时由 click 分支撤销） */
+
+/* 本回合从指令框"移走"的原文：点击瞬间即清空输入框，但对齐探测/sendMessage 各分支仍需原文。
+   mfInputVal() 在输入框为空时回退到这份快照；每轮点击开始与生成结束时清零，避免跨轮串味。 */
+let mfTurnCmd = "";
+function mfInputVal(){
+    const v = String((typeof userInput !== "undefined" && userInput) ? userInput.value || "" : "");
+    return v || mfTurnCmd;
+}
 let fullAiText = "";
 /* 日常对话态（未加载任何 Skill）的回复正文单独存，绝不写进 fullAiText。
    fullAiText 只代表「专业创作产物」：下载产物、送画布、技能流转弹窗、历史产物、
@@ -7375,7 +7383,7 @@ async function sendMessage(autoSourceText) {
        日常态下由离线知识库本地作答（产品功能 / 算力接入 / 报错 / 联系方式 + 互动按钮 + 引导），
        让新用户在没接任何算力时也能互动；专业态（已加载 Skill）仍走原来的占位提示，行为不变。 */
     if(computeMode === "manflow"){
-        const offlineCmd = String(userInput.value || "").trim();
+        const offlineCmd = mfInputVal().trim();
         if(dailyChatHere){
             userInput.value = "";
             mfAnswerOffline(offlineCmd);
@@ -7413,7 +7421,7 @@ async function sendMessage(autoSourceText) {
        自动态下用户若输入换剧级全新委托，先清掉旧剧续写锚点，否则 isAutoContinue 会把新指令
        当续写、带旧剧上文与集数锚点发出。mfIsFreshCommission 只认明确重写/新写或不同《剧名》，
        普通修正、排队续写、断点续写指令都不会被误判。 */
-    const rawCmd = isResuming ? "" : String(userInput.value || "").trim();
+    const rawCmd = isResuming ? "" : mfInputVal().trim();
     /* ★ 用窄口径"真的换剧"判断：同剧"重写/改稿"不再是全新委托，不会清掉续写锚点被当新剧推倒重来。 */
     const freshCommissionNow = !!(rawCmd && !isFixEpisode && !isRewind && currentSkillKey === "a"
         && typeof mfIsTrulyNewDrama === "function" && mfIsTrulyNewDrama(rawCmd));
@@ -7424,7 +7432,7 @@ async function sendMessage(autoSourceText) {
     const isAutoContinue = !!mfAutoContinue;
     const userCmd = isResuming
         ? ("【断点续写】从中断处继续完成本次任务" + (mfResumeUserNote ? "\n【用户对续写的修正（最高优先级，覆盖上文对应处）】\n" + mfResumeUserNote : ""))
-        : userInput.value.trim();
+        : mfInputVal().trim();
     /* 日常对话态：未加载任何 Skill，且不是断点续写 / 自动续写 / 跨页接力任务。
        本分支下不注入任何专业流水线规则，只按普通聊天发请求。 */
     const isDailyChat = !currentSkillKey && !isResuming && !isAutoContinue && !autoSourceText;
@@ -7899,6 +7907,7 @@ async function sendMessage(autoSourceText) {
         mfTimerEnd();   /* 正常结束/用户停止/异常 都收尾计时，显示思考·吐字·合计耗时 */
         /* ★ 对话式理解结果只服务本轮：用完即清，避免污染后续自动续写/排队任务（它们不带意图探测） */
         mfDialogueIntent = null;
+        mfTurnCmd = "";   /* 本回合指令快照用完即清，避免污染下一轮/自动续写 */
         abortController = null;
         syncSendToCanvasBtn();
         /* 立即把"生成已结束"落盘（同步，不等 scheduleLiveSave 的 250ms 防抖）：
@@ -8306,9 +8315,14 @@ function initUI(){
         /* ★ 第一时间反馈：同步预建「指令 + 【AI】： + 思考倒计时」三件套。
            必须在下面任何 await 探测之前执行——对齐探测/模型首字节常要数秒到十几秒，
            若等它们结束再显示，用户会以为没按成功。吐字中提交走排队/挂起卡片，不在此重复占位。 */
+        mfTurnCmd = "";   /* 每轮开始重置快照，避免上一轮残留被空输入命中 */
         if(!isGenerating()){
             const typedNow = String(userInput.value || "").trim();
-            if(typedNow) mfPrefabShow(typedNow);
+            if(typedNow){
+                mfPrefabShow(typedNow);
+                mfTurnCmd = typedNow;    /* 原文入快照：下面各分支照常能读到 */
+                try{ userInput.value = ""; }catch(e){}   /* ★ 按下即清空：指令已转移到吐字窗口 */
+            }
         }
         /* 兜底：本 handler 的任一 return 分支若没能走到 sendMessage 接管占位（对齐卡/技能挂起/
            换线提示等），finally 会自动收尾占位——保留指令回显、撤掉空 AI 气泡与计时行。
@@ -8319,7 +8333,7 @@ function initUI(){
            ★挂起标记在自动执行前已被消费清空，本 handler 被重入时不会再次命中，不会死循环。
            普通问题（检查类/闲聊）不匹配 mfIsPostSkillCommand，行为不变。 */
         if(!currentSkillKey){
-            const pendingTyped = String(userInput.value || "").trim();
+            const pendingTyped = mfInputVal().trim();
             if(mfIsPostSkillCommand(pendingTyped)){
                 mfSkillPendingCmd = { cmd: pendingTyped, at: Date.now() };
                 mfEchoSubmittedCommand(pendingTyped);   /* 指令已送出：回显到吐字窗口并清空指令框（原文已存 pending，技能加载后自动执行） */
@@ -8332,7 +8346,7 @@ function initUI(){
            上传剧本「检测复读」的报告里第②条建议就靠它落地。旧逻辑只在 loopHold 确认分支里认，
            纯检测场景（不设确认态）下用户写完「从第N集换线重写」会被当普通指令吞掉、
            失去"旧稿不喂给模型"的保护。这里提前拦下，下面各确认分支的 rewind 代码随之移除。 */
-        const rwTyped = userInput.value.trim();
+        const rwTyped = mfInputVal().trim();
         if(rwTyped){
             const rwDet = (mfClarifyPending && mfClarifyPending.loopHold && mfClarifyPending.loopDet)
                 ? mfClarifyPending.loopDet : (mfLastUploadLoopDet || null);
@@ -8370,7 +8384,7 @@ function initUI(){
             /* ★ 待确认态下若用户写了全新委托（换剧/重写/带新剧名），不要并进旧理解稿——
                否则旧稿会一直压着新指令。清掉 pending，按新指令重新走对齐/开工。
                全新对话的对齐卡（窗口无 AI 正文）不会被误判：mfLiveDramaTitle 取不到现场剧名。 */
-            const typedCmd = userInput.value.trim();
+            const typedCmd = mfInputVal().trim();
             if(typedCmd && (typeof mfIsTrulyNewDrama==="function") && mfIsTrulyNewDrama(typedCmd)){
                 mfClarifyPending = null;
                 append("🔄 检测到全新委托，已放下上一条对齐稿，重新按你的新指令对齐…", "tip");
@@ -8384,11 +8398,11 @@ function initUI(){
                用户回答优先级最高；若回答本身构成新委托，上面的 mfIsFreshCommission 已先行处理。 */
             if(p.dialogue){
                 mfClarifyPending = null;
-                const typed = userInput.value.trim();
+                const typed = mfInputVal().trim();
                 if(typed){
                     userInput.value = String(p.cmd || "").trim() + "\n【用户补充（最高优先级，覆盖上面的含糊说法）】\n" + typed;
                 }
-                const blocked = await mfClarifyIfNeeded(userInput.value.trim());
+                const blocked = await mfClarifyIfNeeded(mfInputVal().trim());
                 if(!blocked) sendMessage();
                 return;
             }
@@ -8400,7 +8414,7 @@ function initUI(){
                用 autoContinueDirective 明确"写第N–M集新内容"，从根本上不可能重写已写集。 */
             if(p.loopHold){
                 mfClarifyPending = null;
-                const typed = userInput.value.trim();
+                const typed = mfInputVal().trim();
                 /* ★ ③ 换线重写（「3」/「从第N集换线重写…」）已在发送入口通用拦截，
                    此处只剩 1/2 与自由处理意见，不再重复判定。 */
                 /* #12：把纯选项 1/2 与"自由处理意见"区分开——
@@ -8438,7 +8452,7 @@ function initUI(){
                 /* 中断续写确认：用户已确认 → 以"断点续写"模式带完整上文接着写，绝不另起炉灶。
                    若用户在指令框写了修正，并入续写指令一起送（比如改剧名/集数）。 */
                 mfClarifyPending = null;
-                const typed = userInput.value.trim();
+                const typed = mfInputVal().trim();
                 /* 进入确认分支即消费暂停置位：下面任何一条出口（跳过/改稿/补完/推倒重来）都不再算
                    "暂停后补半截"。只有走到最后的断点续写才重新置回，避免标记残留到后续任务。 */
                 const pauseHold = mfResumeHoldAfter;
@@ -8513,7 +8527,7 @@ function initUI(){
             /* ★ 本次对齐若用到了公网参考剧情报，提示用户：情报已锁定注入，正式写剧本阶段不必再联网，
                可随时到【公网搜索配置】关掉开关省资源（后续自动续写本就不会再搜）。 */
             const usedIntel = !!(mfClarifyPending && mfClarifyPending.refIntel && String(mfClarifyPending.refIntel).trim());
-            const merged = mfMergeClarifyAnswer(userInput.value);
+            const merged = mfMergeClarifyAnswer(mfInputVal());
             userInput.value = merged;
             append("✅ 已按你的确认/修正合并理解稿，开始生成。" + (usedIntel
                 ? "\n💡 参考剧情报已锁定注入本次创作，后续写剧本/自动续写不会再联网搜索。想省资源可随时到【算力总控 → 🌐 公网搜索配置】关掉开关，不影响已注入的情报。"
@@ -8527,7 +8541,7 @@ function initUI(){
              （明确重写/新写，或本轮《剧名》与现场剧名不同），仍必须先对齐——否则新剧会被旧续写锚点吞掉。
              排队任务与断点修正照常跳过对齐，语义绝不触碰；生成中也不弹卡，避免打断吐字。 */
         if(!isGenerating()){
-            const cmd = userInput.value.trim();
+            const cmd = mfInputVal().trim();
             /* ★ 推倒重来 / 单集补完替换：优先于开工对齐处理，且不受"自动态跳过对齐"影响。 */
             if(cmd && typeof mfWantsRestart === "function" && mfWantsRestart(cmd)){
                 mfAutoContinue = null; mfScriptGoal = null;
@@ -8567,6 +8581,7 @@ function initUI(){
         }finally{
             /* 没有真正发请求就离开：清掉"思考中"假象，保留指令回显让用户看到已提交 */
             if(mfPrefabActive) mfPrefabSettle();
+            mfTurnCmd = "";   /* 本回合快照收尾（sendMessage 同步段已读过原文） */
         }
     });
     downloadAiBtn.addEventListener("click", downloadAiText);
