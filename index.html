@@ -662,6 +662,7 @@
                     <div class="token-row">
                         <select id="thinkingSel" title="控制请求里的思考开关与思考预算；不支持这些字段的服务端会自动去掉后重试">
                             <option value="off">关闭思考（默认，直接拿正文）</option>
+                            <option value="on8">开启思考 · 8K 预算（省时）</option>
                             <option value="on16">开启思考 · 16K 预算（推荐）</option>
                             <option value="on32">开启思考 · 32K 预算</option>
                             <option value="omit">不发送该字段（完全按服务端默认）</option>
@@ -5318,22 +5319,26 @@ let localDetectRunning = false;
    不支持该字段的服务端会直接忽略它，行为与原来完全一致（400 时另有回退）。 */
 const MF_NO_THINK = { chat_template_kwargs: { enable_thinking: false } };
 /* 推理思考模式（仅本机算力）：off=关闭（默认，等价 MF_NO_THINK）；
-   on16=开启思考·16K 预算（推荐默认）；on32=开启思考·32K 预算；omit=不发该字段。
+   on8=开启思考·8K 预算（省时）；on16=开启思考·16K 预算（推荐默认）；on32=开启思考·32K 预算；omit=不发该字段。
    预算字段用 llama.cpp 识别的顶层 reasoning_budget_tokens（另带兼容别名 thinking_budget_tokens）；
    服务端不认时忽略，不会影响其它模式。旧存储值 "on" 归一到 on16，老用户无感升级。 */
 const STORAGE_KEY_THINKING = "manflows_thinking_mode";
+const MF_THINK_BUDGET_8K  = 8000;
 const MF_THINK_BUDGET_16K = 16000;
 const MF_THINK_BUDGET_32K = 32000;
 function mfThinkingMode(){
     const v = (typeof safeStorage!=="undefined" && safeStorage.get(STORAGE_KEY_THINKING)) || "off";
-    if(v==="on16" || v==="on32" || v==="omit") return v;
+    if(v==="on8" || v==="on16" || v==="on32" || v==="omit") return v;
     if(v==="on") return "on16";   /* 兼容旧版「开启思考」→ 16K 默认档 */
     return "off";
 }
 function mfThinkingBudget(m){
-    return (m || mfThinkingMode()) === "on32" ? MF_THINK_BUDGET_32K : MF_THINK_BUDGET_16K;
+    const mode = m || mfThinkingMode();
+    if(mode === "on8")  return MF_THINK_BUDGET_8K;
+    if(mode === "on32") return MF_THINK_BUDGET_32K;
+    return MF_THINK_BUDGET_16K;
 }
-function mfThinkingIsOn(){ const m = mfThinkingMode(); return m==="on16" || m==="on32"; }
+function mfThinkingIsOn(){ const m = mfThinkingMode(); return m==="on8" || m==="on16" || m==="on32"; }
 function mfThinkingFields(){
     const m = mfThinkingMode();
     if(mfThinkingIsOn()){
@@ -7067,6 +7072,17 @@ function mfIsSingleEpisodeDirective(cmd){
     return /(?:重写|改写|补完|补写|修改|改|替换)\s*第?\s*\d+\s*集/.test(s)
         || /第?\s*\d+\s*集[^\n]{0,10}?(?:重写|改写|补完|补写|替换)/.test(s);
 }
+/* ★ 提交回显：用户按 Enter / 点「开始」送出的指令，立刻从指令框"搬"到吐字窗口并清空指令框，
+   让用户一眼看到指令已送出（否则对齐卡/回问/挂起等分支直接 return，指令还留在框里，
+   用户以为没提交、反复按开始）。只在"本轮不直接进 sendMessage 的挂起分支"调用；
+   正常发送由 sendMessage 里那条【用户】消息负责，两边不会重复回显。 */
+function mfEchoSubmittedCommand(cmd){
+    const s = String(cmd || "").trim();
+    if(!s) return;
+    append("【用户】：" + s, "user");
+    try{ if(typeof userInput !== "undefined" && userInput) userInput.value = ""; }catch(e){}
+    chatScrollBottom(true);
+}
 /* ★ 对话式理解主流程（只用于"已开工的剧本助手 + 非换剧新委托"）。
    返回 true = 已用自然语言回问、本轮拦截等用户答；false = 放行（理解透 / 快速档 / 探测失败降级）。
    理解透时把结果存进 mfDialogueIntent，供 sendMessage 决定意图分类与回灌上下文。 */
@@ -7090,6 +7106,7 @@ async function mfDialogueIfNeeded(userCmd){
         return false;
     }
     /* ★ 真正读不懂：用一两句自然语言回问（不是九类对齐卡、不填表），挂起等用户答一句 */
+    mfEchoSubmittedCommand(s);   /* 指令已提交：搬进吐字窗口并清空指令框，别滞留在框里 */
     mfClarifyPending = { cmd: s, brief: dlg.brief || "", advice: "", dialogue: true, intent: dlg.intent };
     append("💬 " + (dlg.brief || "这句我不太有把握，先跟你确认一下：") + "\n\n" + dlg.question
            + "\n\n（直接在指令框回一句就行，或补充清楚你真正想改的地方。）", "tip");
@@ -7189,6 +7206,7 @@ async function mfClarifyIfNeeded(userCmd){
     /* ★ 对齐的核心目的：用户指令往往写得不够专业，把"没讲清楚、会影响开工"的项明确列出来。
        用户不知道怎么写的项可直接留空——点开始后由我综合各项已知信息按同类惯例补齐，并显性写进大纲设定供其过目修改。 */
     const missing = mfMissingKeyInfo(userCmd);
+    mfEchoSubmittedCommand(userCmd);   /* 指令已提交：搬进吐字窗口并清空指令框，别滞留在框里 */
     mfClarifyPending = { cmd: userCmd, brief: brief, advice: advice, pause: wantsPause,
                          refIntel: (refIntel && refIntel.intel) ? String(refIntel.intel) : "",
                          missing: missing };
@@ -8096,7 +8114,7 @@ function initUI(){
     if(tokenAutoChk) tokenAutoChk.addEventListener("change", e=> setTokenAuto(e.target.checked));
     applyTokenManualRow();
 
-    // 推理思考（thinking）开关：仅本机算力，四档持久化（关闭 / 16K / 32K / 不发字段）
+    // 推理思考（thinking）开关：仅本机算力，五档持久化（关闭 / 8K / 16K / 32K / 不发字段）
     const thinkingSel = document.getElementById("thinkingSel");
     if(thinkingSel){
         thinkingSel.value = mfThinkingMode();
@@ -8104,6 +8122,7 @@ function initUI(){
             const v = thinkingSel.value;
             try{ safeStorage.set(STORAGE_KEY_THINKING, v); }catch(e){}
             const tips = { off:"已设为「关闭思考」：请求带 enable_thinking:false，直接拿正文（推荐，最省上下文）",
+                           on8:"已设为「开启思考 · 8K 预算」：请求带 enable_thinking:true + 8000 token 思考上限（更省时）",
                            on16:"已设为「开启思考 · 16K 预算」：请求带 enable_thinking:true + 16000 token 思考上限",
                            on32:"已设为「开启思考 · 32K 预算」：请求带 enable_thinking:true + 32000 token 思考上限",
                            omit:"已设为「不发送该字段」：完全按服务端默认的思考模式" };
@@ -8220,9 +8239,10 @@ function initUI(){
             const pendingTyped = String(userInput.value || "").trim();
             if(mfIsPostSkillCommand(pendingTyped)){
                 mfSkillPendingCmd = { cmd: pendingTyped, at: Date.now() };
+                mfEchoSubmittedCommand(pendingTyped);   /* 指令已送出：回显到吐字窗口并清空指令框（原文已存 pending，技能加载后自动执行） */
                 append("📌 已记下你的指令「" + pendingTyped + "」。请先加载剧本技能（点上方技能按钮 → 选「在本页加载技能」），"
                      + "加载完成后我会自动按这条指令开始，不用再输入一次。", "tip");
-                return;   /* 保留原文，等技能加载后自动执行 */
+                return;   /* 原文已存 mfSkillPendingCmd，等技能加载后自动恢复执行 */
             }
         }
         /* ★ 换线重写是明确的高级指令，任何对话状态下都优先识别：
@@ -8236,8 +8256,9 @@ function initUI(){
             const rw = mfParseRewind(rwTyped, rwDet);
             if(rw){
                 if(!currentSkillKey){
-                    append("📌 换线重写需在专业创作态进行：请先点上方【剧本创作助手V5】加载技能，再点开始发送你写的「" + rwTyped + "」。", "tip");
-                    return;   /* 保留原文，不吞掉用户输入 */
+                    mfEchoSubmittedCommand(rwTyped);   /* 指令已送出：回显到吐字窗口并清空指令框 */
+                    append("📌 换线重写需在专业创作态进行：请先点上方【剧本创作助手V5】加载技能，再点开始重新发送这条指令。", "tip");
+                    return;
                 }
                 mfClarifyPending = null;
                 userInput.value = "";
@@ -8254,9 +8275,10 @@ function initUI(){
                刷新后快照丢失）。此时若静默放过，会被 mfAutoContinue 当成普通续写从第 95 集写起，
                正是用户遇到的 bug。明确提示并停住，保留原文让用户带集号重写，绝不降级成续写。 */
             if(mfHasRewindIntent(rwTyped)){
+                mfEchoSubmittedCommand(rwTyped);   /* 指令已送出：回显到吐字窗口并清空指令框 */
                 append("⚠️ 识别到换线重写，但当前找不到重复集的起点（证据可能在加载技能 / 刷新时失效）。"
                      + "请在指令框写明集号，例如「从第56集换线重写」，再点开始；本次不会按续写处理。", "err");
-                return;   /* 保留原文，不吞掉用户输入，也绝不走续写 */
+                return;   /* 绝不走续写；原文已回显到吐字窗口，用户可照提示补集号重写 */
             }
         }
         /* 若上轮已吐理解稿待确认、用户又点开始（回答填回指令框，或留空表示认可）→
