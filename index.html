@@ -660,9 +660,10 @@
                 <div class="param-item param-token-row" id="thinkingRow">
                     <label title="thinking，仅「本机算力」生效；Qwen3 / DeepSeek-R1 等推理模型可开启。">推理思考：</label>
                     <div class="token-row">
-                        <select id="thinkingSel" title="控制请求里的 chat_template_kwargs.enable_thinking 字段；不支持该字段的服务端会自动去掉后重试">
+                        <select id="thinkingSel" title="控制请求里的思考开关与思考预算；不支持这些字段的服务端会自动去掉后重试">
                             <option value="off">关闭思考（默认，直接拿正文）</option>
-                            <option value="on">开启思考（模型先推理再回答）</option>
+                            <option value="on16">开启思考 · 16K 预算（推荐）</option>
+                            <option value="on32">开启思考 · 32K 预算</option>
                             <option value="omit">不发送该字段（完全按服务端默认）</option>
                         </select>
                     </div>
@@ -5316,18 +5317,71 @@ let localDetectRunning = false;
    reasoning_content、把 content 留空。请求里关掉 thinking 才能拿到正文；
    不支持该字段的服务端会直接忽略它，行为与原来完全一致（400 时另有回退）。 */
 const MF_NO_THINK = { chat_template_kwargs: { enable_thinking: false } };
-/* 推理思考模式（仅本机算力）：off=关闭（默认，等价 MF_NO_THINK）；on=开启推理；omit=不发该字段。
-   默认关闭，保证原有非推理模型行为完全不变；用户可按模型能力自由切换。 */
+/* 推理思考模式（仅本机算力）：off=关闭（默认，等价 MF_NO_THINK）；
+   on16=开启思考·16K 预算（推荐默认）；on32=开启思考·32K 预算；omit=不发该字段。
+   预算字段用 llama.cpp 识别的顶层 reasoning_budget_tokens（另带兼容别名 thinking_budget_tokens）；
+   服务端不认时忽略，不会影响其它模式。旧存储值 "on" 归一到 on16，老用户无感升级。 */
 const STORAGE_KEY_THINKING = "manflows_thinking_mode";
+const MF_THINK_BUDGET_16K = 16000;
+const MF_THINK_BUDGET_32K = 32000;
 function mfThinkingMode(){
     const v = (typeof safeStorage!=="undefined" && safeStorage.get(STORAGE_KEY_THINKING)) || "off";
-    return (v==="on" || v==="omit") ? v : "off";
+    if(v==="on16" || v==="on32" || v==="omit") return v;
+    if(v==="on") return "on16";   /* 兼容旧版「开启思考」→ 16K 默认档 */
+    return "off";
 }
+function mfThinkingBudget(m){
+    return (m || mfThinkingMode()) === "on32" ? MF_THINK_BUDGET_32K : MF_THINK_BUDGET_16K;
+}
+function mfThinkingIsOn(){ const m = mfThinkingMode(); return m==="on16" || m==="on32"; }
 function mfThinkingFields(){
     const m = mfThinkingMode();
-    if(m==="on") return { chat_template_kwargs: { enable_thinking: true } };
+    if(mfThinkingIsOn()){
+        const budget = mfThinkingBudget(m);
+        return { chat_template_kwargs: { enable_thinking: true },
+                 reasoning_budget_tokens: budget, thinking_budget_tokens: budget };
+    }
     if(m==="omit") return {};
     return MF_NO_THINK;   /* off：默认关闭思考，直接拿正文 */
+}
+/* ===== 吐字/思考计时提示（独立 tip 行，绝不写进 fullAiText，避免污染正文保存） =====
+   目的：思考或吐字慢时让用户看到"时间在走"，避免误以为卡住而反复点开始。 */
+let mfRunStart = 0, mfThinkStart = 0, mfWriteStart = 0;
+let mfTimerDom = null, mfTimerId = null;
+function mfElapsedText(ms){
+    const s = Math.max(0, Math.floor(ms/1000));
+    return s >= 60 ? Math.floor(s/60) + "分" + (s%60) + "秒" : s + "秒";
+}
+function mfTimerRender(){
+    if(!mfTimerDom) return;
+    const now = Date.now();
+    let label;
+    if(!mfThinkStart && !mfWriteStart) label = "⏳ 正在连接模型，请稍候… 已等 " + mfElapsedText(now - mfRunStart);
+    else if(mfThinkStart && !mfWriteStart) label = "🧠 思考中，请耐心等待… 已思考 " + mfElapsedText(now - mfThinkStart) + "（请勿重复点开始）";
+    else label = "✍️ 正在生成正文… 已用 " + mfElapsedText(now - mfWriteStart);
+    mfTimerDom.innerText = label + " ｜ 本次总耗时 " + mfElapsedText(now - mfRunStart);
+}
+function mfTimerBegin(){
+    mfRunStart = Date.now(); mfThinkStart = 0; mfWriteStart = 0;
+    /* 清掉上次刷新/中断残留的静态计时行，避免显示过期的"思考中"误导用户 */
+    try{ document.querySelectorAll(".mf-timer-line").forEach(n=>n.remove()); }catch(e){}
+    mfTimerDom = append("⏳ 正在连接模型，请稍候…", "tip");
+    if(mfTimerDom && mfTimerDom.classList) mfTimerDom.classList.add("mf-timer-line");
+    if(mfTimerId) clearInterval(mfTimerId);
+    mfTimerId = setInterval(mfTimerRender, 1000);
+    mfTimerRender();
+}
+function mfTimerOnReasoning(){ if(!mfThinkStart){ mfThinkStart = Date.now(); mfTimerRender(); } }
+function mfTimerOnContent(){ if(!mfWriteStart){ mfWriteStart = Date.now(); mfTimerRender(); } }
+function mfTimerEnd(){
+    if(mfTimerId){ clearInterval(mfTimerId); mfTimerId = null; }
+    if(!mfTimerDom) return;
+    const end = Date.now();
+    const total = mfElapsedText(end - mfRunStart);
+    const think = mfThinkStart ? mfElapsedText((mfWriteStart || end) - mfThinkStart) : "0秒";
+    const write = mfWriteStart ? mfElapsedText(end - mfWriteStart) : "0秒";
+    mfTimerDom.innerText = "⏱️ 本次耗时：思考 " + think + " · 吐字 " + write + " · 合计 " + total;
+    mfTimerDom = null;
 }
 /* ===== 本机算力双模式：内置本地模式 / 自定义私有算力模式 =====
    两套模式互不干扰：本地模式完全沿用原来的 localhost / 127.0.0.1 扫描与直连代码；
@@ -7671,12 +7725,15 @@ async function sendMessage(autoSourceText) {
             }
         }
         /* ② 少数旧服务端 / 自建代理会拒绝 thinking 这个未知字段：去掉后按原样重试一次 */
-        if(!response.ok && response.status === 400 && bodyObj.chat_template_kwargs
+        if(!response.ok && response.status === 400
+           && (bodyObj.chat_template_kwargs || bodyObj.reasoning_budget_tokens)
            && !/not\s*found|unknown\s*model/i.test(errText)){
             const plain = Object.assign({}, bodyObj);
             delete plain.chat_template_kwargs;
+            delete plain.reasoning_budget_tokens;   /* 预算字段与思考开关一起降级，避免残留导致继续 400 */
+            delete plain.thinking_budget_tokens;
             bodyObj = plain;
-            append("ℹ️ 本机服务不接受 thinking 参数，已去掉该字段重试；若仍失败，可在上方「推理思考」改选「不发送该字段」以固定避开", "tip");
+            append("ℹ️ 本机服务不接受思考参数，已去掉思考开关与预算字段重试；若仍失败，可在上方「推理思考」改选「不发送该字段」以固定避开", "tip");
             response = await mfPost(fetchUrl, bodyObj);
             errText = "";
             if(!response.ok && response.status === 400){ try{ errText = await response.text(); }catch(e){} }
@@ -7688,6 +7745,7 @@ async function sendMessage(autoSourceText) {
             return;
         }
         if (!response.body) { append("❌ 当前接口不支持流式输出", "err"); return; }
+        mfTimerBegin();   /* 开始读流：显示思考/吐字计时，避免用户误以为卡住反复点开始 */
         const reader = response.body.getReader();
         const decoder = new TextDecoder("utf8");
         let buffer = "";
@@ -7711,12 +7769,14 @@ async function sendMessage(autoSourceText) {
                     const delta = (typeof d.content === "string" ? d.content : "")
                                || (typeof d.text === "string" ? d.text : "") || "";
                     if(delta){
+                        mfTimerOnContent();   /* 首个正文到达：计时从"思考"切到"吐字" */
                         aiMsgDom.innerText += delta;
                         if(useDailyText) mfDailyAiText += delta;
                         else fullAiText += delta;
                         chatScrollBottom();   /* 仅贴底时跟随；用户上滑查看早期集时保持位置 */
                     }else if(d.reasoning_content){
                         /* 推理模型的「思考过程」单独收集，不混进正文 */
+                        mfTimerOnReasoning();   /* 收到思维链：提示用户正在思考、已在读秒 */
                         reasoningText += d.reasoning_content;
                     }
                 }catch(e){ /*忽略单行json解析异常*/ }
@@ -7746,6 +7806,7 @@ async function sendMessage(autoSourceText) {
             mfInterruptReason = String((e && e.message) || "请求异常").slice(0, 100);
         }
     } finally {
+        mfTimerEnd();   /* 正常结束/用户停止/异常 都收尾计时，显示思考·吐字·合计耗时 */
         /* ★ 对话式理解结果只服务本轮：用完即清，避免污染后续自动续写/排队任务（它们不带意图探测） */
         mfDialogueIntent = null;
         abortController = null;
@@ -8035,7 +8096,7 @@ function initUI(){
     if(tokenAutoChk) tokenAutoChk.addEventListener("change", e=> setTokenAuto(e.target.checked));
     applyTokenManualRow();
 
-    // 推理思考（thinking）开关：仅本机算力，三态持久化
+    // 推理思考（thinking）开关：仅本机算力，四档持久化（关闭 / 16K / 32K / 不发字段）
     const thinkingSel = document.getElementById("thinkingSel");
     if(thinkingSel){
         thinkingSel.value = mfThinkingMode();
@@ -8043,7 +8104,8 @@ function initUI(){
             const v = thinkingSel.value;
             try{ safeStorage.set(STORAGE_KEY_THINKING, v); }catch(e){}
             const tips = { off:"已设为「关闭思考」：请求带 enable_thinking:false，直接拿正文（推荐，最省上下文）",
-                           on:"已设为「开启思考」：推理模型会先输出思维链再答，占更多上下文；如服务端不支持会自动重试",
+                           on16:"已设为「开启思考 · 16K 预算」：请求带 enable_thinking:true + 16000 token 思考上限",
+                           on32:"已设为「开启思考 · 32K 预算」：请求带 enable_thinking:true + 32000 token 思考上限",
                            omit:"已设为「不发送该字段」：完全按服务端默认的思考模式" };
             append("ℹ️ " + (tips[v]||""), "tip");
         });
