@@ -313,6 +313,16 @@
         .dl-scope-opt span { display: flex; flex-direction: column; gap: 2px; }
         .dl-scope-opt b { font-size: 12.5px; color: var(--text); font-weight: 600; }
         .dl-scope-opt small { font-size: 11px; color: var(--muted); line-height: 1.4; }
+        /* 五阶段筛选下载：剧本助手专用，单选/多选；其它技能产物单一则整块隐藏 */
+        .download-stages { border: 1px solid var(--border2); border-radius: 8px; padding: 10px 11px; margin-bottom: 12px; }
+        .download-stages[hidden] { display: none; }
+        .download-stages-title { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+        .download-stages-tip { font-size: 11px; color: var(--muted); line-height: 1.6; margin-bottom: 8px; }
+        .dl-stage-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 10px; }
+        .dl-stage-opt { display: flex; align-items: center; gap: 6px; padding: 6px 7px; border-radius: 7px; cursor: pointer; }
+        .dl-stage-opt:hover { background: var(--hover); }
+        .dl-stage-opt input { flex: 0 0 auto; margin: 0; accent-color: var(--blue); }
+        .dl-stage-opt span { font-size: 12.5px; color: var(--text); }
         .download-actions { display: flex; justify-content: flex-end; gap: 8px; }
         .download-actions .ctrl-btn { padding: 7px 14px; font-size: 12px; }
         /* 使用帮助：三部分小标题与 WorkBuddy 高亮栏 */
@@ -765,6 +775,17 @@
             <label class="dl-scope-opt"><input type="radio" name="dlScope" value="all" checked><span><b>全部产物（全剧）</b><small id="dlScopeAllHint">按生成顺序合并窗口内所有 AI 回复，自动剔除批次交接行</small></span></label>
             <label class="dl-scope-opt" id="dlScopeMergedLabel"><input type="radio" name="dlScope" value="merged"><span><b>完整剧本（智能合并去重）</b><small id="dlScopeMergedHint">大纲 + 各集按集号排列；同一集多次修改只保留最新版本（仅剧本有效）</small></span></label>
             <label class="dl-scope-opt"><input type="radio" name="dlScope" value="current"><span><b>当前这一轮</b><small>只下载最后一条生成结果（等同旧版行为）</small></span></label>
+        </div>
+        <div class="download-stages" id="downloadStagesBox">
+            <div class="download-stages-title">选择要下载的阶段（剧本助手 · 可多选）</div>
+            <div class="download-stages-tip">默认全选；只勾选你需要的阶段，导出的 TXT 将只包含选中的内容。</div>
+            <div class="dl-stage-grid">
+                <label class="dl-stage-opt"><input type="checkbox" name="dlStage" value="1" checked><span>① 总纲（多季总规划）</span></label>
+                <label class="dl-stage-opt"><input type="checkbox" name="dlStage" value="2" checked><span>② 大纲（单季规划）</span></label>
+                <label class="dl-stage-opt"><input type="checkbox" name="dlStage" value="3" checked><span>③ 设定（人物/场景/道具）</span></label>
+                <label class="dl-stage-opt"><input type="checkbox" name="dlStage" value="4" checked><span>④ 分集大纲（每集简介）</span></label>
+                <label class="dl-stage-opt"><input type="checkbox" name="dlStage" value="5" checked><span>⑤ 剧本正文（每集剧本）</span></label>
+            </div>
         </div>
         <div class="download-row"><label for="downloadNameInput">文件名</label><input type="text" id="downloadNameInput" spellcheck="false"></div>
         <div class="download-note" id="downloadNote"></div>
@@ -1238,6 +1259,7 @@ const downloadModal = document.getElementById("downloadModal");
 const downloadNameInput = document.getElementById("downloadNameInput");
 const downloadNote = document.getElementById("downloadNote");
 const downloadScopeBox = document.getElementById("downloadScopeBox");
+const downloadStagesBox = document.getElementById("downloadStagesBox");
 const dlScopeMergedLabel = document.getElementById("dlScopeMergedLabel");
 const dlScopeAllHint = document.getElementById("dlScopeAllHint");
 const downloadCancelBtn = document.getElementById("downloadCancelBtn");
@@ -2859,7 +2881,8 @@ function parseScriptGoalFromCommand(cmd){
        (b)"写了具体集数 + 要写正文/剧本/写满/写完/连写" → 不被大纲词排除。
        关键词"大纲"若是"先出大纲然后写N集/大纲+N集"这种组合，属于(b)，照常锁定目标。 */
     const outlineOnly = /只要大纲|只出大纲|只要.*?大纲|只写大纲|大纲即可|先出大纲(?!.*?(?:写|出|生成|交付|连写|连续写|写满|写完|正文|剧本))|规划\s*\d+\s*集\s*大纲/.test(s);
-    if(outlineOnly) return null;
+    const stageInfoForGoal = (typeof mfParseProductionStages === "function") ? mfParseProductionStages(s) : null;
+    if(outlineOnly || (stageInfoForGoal && stageInfoForGoal.prepOnly)) return null;   /* 只要前期阶段：不建正文集数锚点，杜绝自动续写正文 */
     /* 中文数字只用到 mfCnNumToInt 能解析的范围（个/十/几十）；"百"不放进字符类，
        否则 "一百" 会被 mfCnNumToInt 判成 0。区间放宽：第一个"集"字可省（第15到第100集）。 */
     const NUM = "(\\d+|[一二两三四五六七八九十]+)";
@@ -4013,7 +4036,101 @@ function getAuthoritativeOutline(){
     });
     return lastManual || lastAny;
 }
-function buildMergedScriptText(outputs){
+/* ===== 五阶段切分（下载用）=====
+   把"大纲区"文本按阶段切成 ①总纲 ②大纲 ③设定 ④分集大纲；正文阶段交给 buildMergedScriptText。
+   策略：优先按显式标题/分节标记切；没有标记时用关键词行定位；切不到的阶段并入"大纲"兜底，
+   保证任何情况下五段合起来仍等于原文、不丢内容。 */
+function splitOutlineStages(outlineText){
+    const raw = String(outlineText || "").trim();
+    const box = { 1:"", 2:"", 3:"", 4:"" };
+    if(!raw) return box;
+    const lines = raw.split(/\r?\n/);
+    /* 识别阶段标题行（返回阶段号或 0），兼容 # 标题 / 【】/ 纯中文标题 / 表格段名 */
+    const stageOfLine = (ln)=>{
+        const t = String(ln||"").trim();
+        if(!t) return 0;
+        if(/总纲|多季总规划|全剧规划|整体规划|系列规划|季划分|分季规划|各季/.test(t)) return 1;
+        if(/分集大纲|分集简介|分集梗概|每集简介|逐集大纲|分集规划|集大纲表|分集大纲表/.test(t)) return 4;
+        if(/设定|人设|人物小传|角色小传|世界观|场景设定|道具设计|人物造型|人物设定表|核心规则|爆款定位/.test(t)) return 3;
+        if(/大纲|故事梗概|剧情梗概|主线三幕|故事背景|内容规划/.test(t)) return 2;
+        return 0;
+    };
+    /* 先切段：每个标题行开启一个新段，段号=该行阶段；标题前的引言归 2（大纲） */
+    const segs = [];
+    let cur = { stage:2, lines:[] };
+    for(let i=0;i<lines.length;i++){
+        const st = stageOfLine(lines[i]);
+        if(st){
+            segs.push(cur);
+            cur = { stage:st, lines:[lines[i]] };
+        }else{
+            cur.lines.push(lines[i]);
+        }
+    }
+    segs.push(cur);
+    segs.forEach(seg=>{
+        const txt = seg.lines.join("\n").trim();
+        if(txt) box[seg.stage] += (box[seg.stage] ? "\n\n" : "") + txt;
+    });
+    /* 若某阶段没切到内容（例如大纲里没写"总纲"），保持为空——用户勾了才会下载到空，
+       不做臆造；其余阶段仍各自独立。 */
+    return box;
+}
+/* 按用户勾选的阶段组装下载文本；stages 为数字数组，空/未传=全选（兼容旧调用） */
+function buildStagedDownloadText(outputs, stages){
+    const picked = (stages && stages.length) ? stages : [1,2,3,4,5];
+    const want = n => picked.indexOf(n) >= 0;
+    const items = outputs.map((o,i)=> (typeof o === "string") ? { text:o, manual:false, order:i } : o);
+    /* 正文阶段：只取各集正文（手动稿优先、按集号排序、去重），不带大纲——
+       大纲由 ①②③④ 阶段负责，避免单选⑤混入大纲、或多选时大纲重复两遍 */
+    const scriptText = want(5) ? buildMergedScriptText(items, false) : "";
+    /* 大纲区：取权威大纲（手动改过的优先） */
+    const outline = buildMergedOutlineText(items);
+    const parts = [];
+    if(want(5)){
+        if(scriptText) parts.push(scriptText);
+        else{
+            /* 没有可识别集结构：正文阶段退化为全部产物原文（剔除交接行），保证单选⑤不空 */
+            const rawAll = items.map(o=>stripBatchTransitionLines(o.text)).filter(Boolean).join("\n\n");
+            if(rawAll) parts.push(rawAll);
+        }
+    }
+    const prepWanted = [1,2,3,4].filter(want);
+    if(prepWanted.length && outline){
+        const box = splitOutlineStages(outline);
+        const chosen = [];
+        prepWanted.forEach(n=>{ if(box[n] && box[n].trim()) chosen.push(box[n].trim()); });
+        /* ★ 若用户勾选了前期阶段但一个都没切出来（大纲用了非常规标题），
+           把整份大纲作为"大纲"阶段交付，避免勾了却什么都没有。 */
+        if(!chosen.length && want(2)) chosen.push(outline);
+        if(chosen.length) parts.unshift(chosen.join("\n\n"));
+    }
+    /* 只勾了前期阶段、没勾正文 → 只返回大纲区内容（上面的 parts 已含） */
+    if(!parts.length && prepWanted.length && outline) parts.push(outline);
+    return parts.join("\n\n");
+}
+/* 从窗口产物取权威大纲文本（复用 buildMergedScriptText 的大纲优先级逻辑，但不依赖集结构） */
+function buildMergedOutlineText(items){
+    let lastAny = "", lastManual = null;
+    items.forEach(it=>{
+        const p = parseScriptBlocks(it.text);
+        if(p && p.outline && p.outline.trim()){
+            lastAny = p.outline;
+            if(it.manual && (!lastManual || it.order >= lastManual.order)) lastManual = { outline:p.outline, order:it.order };
+        }
+    });
+    if(lastManual) return lastManual.outline;
+    if(lastAny) return lastAny;
+    /* 没有集结构但有大纲关键词的产物：整段当大纲 */
+    for(let i=items.length-1;i>=0;i--){
+        const t = String(items[i].text||"").trim();
+        if(/大纲|设定|世界观|人物|分集|总纲/.test(t) && !/^【本批交付/.test(t)) return t;
+    }
+    return "";
+}
+function buildMergedScriptText(outputs, includeOutline){
+    /* includeOutline 默认 true（保持"完整剧本"旧行为）；传 false 时只返回各集正文、不带大纲——供五阶段筛选里单选⑤使用 */
+    if(includeOutline === undefined) includeOutline = true;
     /* outputs 元素支持两种形态：字符串（旧调用/测试）或 {text,manual,order}（带手动编辑标记） */
     const parsedList = outputs.map((o,i)=>{
         const item = (typeof o === "string") ? { text:o, manual:false, order:i } : o;
@@ -4053,7 +4170,7 @@ function buildMergedScriptText(outputs){
     fallbackEp.forEach((block,no)=> episodes.set(no, block));
     manualEp.forEach((v,no)=> episodes.set(no, v.block));   /* 手动稿覆盖同集任何生成稿 */
     const parts = [];
-    if(finalOutline) parts.push(finalOutline);
+    if(finalOutline && includeOutline) parts.push(finalOutline);
     Array.from(episodes.keys()).sort((a,b)=>a-b).forEach(no=> parts.push(episodes.get(no)));
     return parts.join("\n\n");
 }
@@ -4075,7 +4192,12 @@ function openDownloadDialog(text, defaultName, scopeEnabled){
             if(!isScript && document.querySelector('input[name="dlScope"][value="merged"]')) document.querySelector('input[name="dlScope"][value="merged"]').checked = false;
         }
         if(dlScopeAllHint) dlScopeAllHint.textContent = "按生成顺序合并窗口内 " + outputs.length + " 条 AI 回复，自动剔除批次交接行";
-    }
+        /* 五阶段筛选只对剧本助手(a)有意义；其它技能产物单一，隐藏阶段区、保持整份下载 */
+        if(downloadStagesBox) downloadStagesBox.hidden = !isScript;
+        if(isScript){
+            document.querySelectorAll('input[name="dlStage"]').forEach(cb=>{ cb.checked = true; });
+        }
+    }else if(downloadStagesBox){ downloadStagesBox.hidden = true; }
     if(downloadNameInput) downloadNameInput.value = defaultName;
     if(downloadNote) downloadNote.textContent = DOWNLOAD_FALLBACK_NOTE;
     if(downloadModal) downloadModal.style.display = "flex";
@@ -4094,6 +4216,13 @@ function resolveDownloadText(){
     }
     if(scope === "current") return pendingDownload.text;
     const outputs = collectAllAiOutputs();
+    /* 剧本助手：按用户勾选的阶段筛选（可单选/多选）；未勾任何阶段时按全选处理 */
+    if(currentSkillKey === "a" && downloadStagesBox && !downloadStagesBox.hidden){
+        const picked = Array.from(document.querySelectorAll('input[name="dlStage"]:checked'))
+            .map(cb=>parseInt(cb.value,10)).filter(n=>n>=1 && n<=5);
+        const staged = buildStagedDownloadText(outputs, picked);
+        if(staged) return staged;
+    }
     if(scope === "merged"){
         const merged = buildMergedScriptText(outputs);
         if(merged) return merged;
@@ -5870,6 +5999,44 @@ function mfCnNumToInt(str){
     for(const ch of str){ if(Object.prototype.hasOwnProperty.call(MF_CN_DIGITS, ch)) n = n * 10 + MF_CN_DIGITS[ch]; else return 0; }
     return n;
 }
+/* ===== 分阶段创作：阶段识别（5 阶段可选菜单，不强制顺序，用户点哪个做哪个）=====
+   阶段：1 总纲(多季/全剧总规划) 2 大纲(单季内容规划) 3 设定(单季人物/场景/道具)
+         4 分集大纲(单季每集简介) 5 剧本正文(单季每集剧本，格式遵 Skill)
+   原则：宽泛识别、不写死顺序、用户指令优先；只在用户明确点名阶段时做阶段锁定，
+        完全没提阶段的常规指令保持原有行为不变。 */
+function mfParseProductionStages(cmd){
+    const s = String(cmd || "");
+    const r = { explicit:false, stages:[], hasScript:false, hasNonScript:false, scriptOnly:false, prepOnly:false };
+    if(!s.trim()) return r;
+    const hit = re => re.test(s);
+    /* 正文的否定语境："正文暂不写 / 先别写正文" 不算点名正文阶段 */
+    const noScript = /(?:正文|剧本)[^。！\n]{0,10}(?:暂不|先不|不写|别写|不要|等等|再说|审核后)|(?:暂不|先不|别|不要|等)[^。！\n]{0,10}(?:写|出)[^。！\n]{0,4}(?:正文|剧本)/.test(s);
+    const hasZhengwen = !noScript && hit(/正文|写剧本|逐集剧本|剧本内容|开写|写第\s*\d+\s*集|写\s*\d+\s*集剧本|出\s*\d+\s*集剧本/);
+    const hasZonggang = hit(/总纲|总规划|全剧规划|全盘规划|多季规划|各季规划|整部剧规划|系列规划|总体大纲|季划分|分季规划/);
+    const hasFenji = hit(/分集大纲|分集简介|分集梗概|分集规划|逐集大纲|每集(?:剧情)?简介|每集(?:剧情)?梗概|集纲|每集概要/);
+    const bare = s.replace(/分集大纲|总体大纲|全剧大纲/g, "");
+    const hasDagang = /大纲|故事梗概|剧情梗概|内容规划|单季规划/.test(bare);
+    const hasShending = hit(/设定|人设|人物小传|角色小传|世界观|场景设计|道具设计|人物造型|角色档案/);
+    if(hasZonggang) r.stages.push(1);
+    if(hasDagang)   r.stages.push(2);
+    if(hasShending) r.stages.push(3);
+    if(hasFenji)    r.stages.push(4);
+    if(hasZhengwen) r.stages.push(5);
+    r.stages = Array.from(new Set(r.stages)).sort((a,b)=>a-b);
+    r.explicit = r.stages.length > 0;
+    r.hasScript = r.stages.indexOf(5) >= 0;
+    r.hasNonScript = r.stages.some(n=>n>=1 && n<=4);
+    r.scriptOnly = r.explicit && r.hasScript && !r.hasNonScript;
+    r.prepOnly = r.explicit && r.hasNonScript && !r.hasScript;
+    /* "我自己写好大纲了，出正文" → 大纲是已有背景、不是本轮要产出，视为纯正文 */
+    const prepared = /(?:大纲|设定|分集大纲|总纲)[^。！\n]{0,10}(?:已经|已写好|写好了|写完了|弄好了|有了|现成|不用(?:再)?(?:出|写)|别出|不要)/.test(s)
+                  || /(?:我|自己)[^。！\n]{0,8}(?:写好|写了|做过|有了|现成)[^。！\n]{0,8}(?:大纲|设定|分集|总纲)/.test(s);
+    if(prepared && hasZhengwen && !/重新(?:写|出|生成|做)[^。！\n]{0,6}(?:大纲|设定|分集)/.test(s)){
+        r.stages = [5]; r.explicit = true; r.hasScript = true;
+        r.hasNonScript = false; r.scriptOnly = true; r.prepOnly = false;
+    }
+    return r;
+}
 function parseScriptEpisodeRequest(cmd){
     const s = String(cmd || "");
     const r = { mode:"single", count:1, from:1, to:1, matched:false, raw:"" };
@@ -5880,7 +6047,9 @@ function parseScriptEpisodeRequest(cmd){
         r.mode = "continue"; r.matched = true; return r;
     }
     // 规划语境（只出大纲、按默认一集）——优先判定，避免「规划30集」被当成写30集正文
-    const hasPlan = /规划|策划|先出大纲|只要大纲|只要.{0,6}大纲|只写大纲|大纲即可/.test(s);
+    const stageInfoForEp = (typeof mfParseProductionStages === "function") ? mfParseProductionStages(s) : null;
+    const hasPlan = /规划|策划|先出大纲|只要大纲|只要.{0,6}大纲|只写大纲|大纲即可/.test(s)
+                 || !!(stageInfoForEp && stageInfoForEp.prepOnly);   /* 明确只要总纲/大纲/设定/分集大纲 → plan */
     /* ★ 修复"先出大纲，然后写100集/写《剧名》100集"被误判成 plan(只写1集)：
        只要文中存在"明确的写 N≥2 集意图"（N 集可出现在任意位置、前面可夹剧名），就算 multi/续写意图，
        不被"大纲"二字压成只写1集。纯"写大纲/规划N集大纲/只要大纲"仍走 plan。 */
@@ -5889,7 +6058,8 @@ function parseScriptEpisodeRequest(cmd){
         const nums = s.match(new RegExp(NUM+"\\s*集","g")) || [];
         return nums.some(seg=>{ const n = mfCnNumToInt((seg.match(new RegExp(NUM))||[])[1]||""); return n>=2 && n<=500; });
     })();
-    const hasExplicitWrite = writeIntent && anyMultiCount && !/(?:只要大纲|只写大纲|大纲即可|只出大纲)/.test(s);
+    const hasExplicitWrite = writeIntent && anyMultiCount && !/(?:只要大纲|只写大纲|大纲即可|只出大纲)/.test(s)
+                            && !(stageInfoForEp && stageInfoForEp.prepOnly);
     if(hasPlan && !hasExplicitWrite){ r.mode = "plan"; return r; }
     /* 定向起点重写/续写（优先于下面的裸数字匹配，否则"从第12集…100集"会被"12集"误判成前12集）：
        从第N集开始重写到第M集 / 从第N集起写到第M集 / 从第N集重写，直到写完第M集。 */
@@ -6010,7 +6180,7 @@ function mfIsFreshCommission(cmd){
     }catch(e){}
     return true;
 }
-function scriptEpisodeDirective(ep, isRevision){
+function scriptEpisodeDirective(ep, isRevision, cmd){
     const head = "【本次剧本集数要求｜创作台默认补充（与用户本轮指令冲突时一律以用户指令为准；但仅限用户明确写出的值——用户沉默处，以及集尾标记【第N集完】/单集最低3场/按大纲设定推进/禁止整段复读原地打转等质量与格式铁律，一律继续严格执行，不因'用户最大'而失效）】\n";
     /* 连续修改模式：沿用上一条已经写好的剧本，只做增量修改，禁止重出大纲与改剧名 */
     if(isRevision){
@@ -6034,6 +6204,15 @@ function scriptEpisodeDirective(ep, isRevision){
             + "★ 边界：以上只决定「本轮写什么、改哪里」；即便按增量修改，也必须守住集尾标记【第N集完】、"
             + "单集最低 3 场、按已有大纲设定推进、禁止整段复读原地打转等质量与格式铁律——"
             + "用户本轮没明确要求放宽这些，就不得以「用户指令最高」为由省略或砍短。";
+    }
+    /* 纯正文模式：用户已有大纲/设定，或明确只要正文 → 直接写正文、不重出任何前期阶段 */
+    const spForDirective = (typeof mfParseProductionStages === "function") ? mfParseProductionStages(cmd || "") : null;
+    if(spForDirective && spForDirective.scriptOnly){
+        return head
+            + "本轮用户只要剧本正文（前期总纲/大纲/设定/分集大纲用户已自行准备好或明确不要）。严格按以下执行：\n"
+            + "1) 直接输出剧本正文，严格遵循创作助手 Skill 的集标题行、三栏、△动作、台词与【第N集完】格式；\n"
+            + "2) 不要重出总纲、大纲、设定与分集大纲，不要在开头复述剧情规划；用户指令里若提到这些内容，只是背景说明、不是本轮要产出的内容；\n"
+            + "3) 只写用户本轮明确要求的集数；未指定集数则按 Skill 默认只写第 1 集，写完即停、不追问是否继续。";
     }
     if(ep.mode === "continue"){
         return head
@@ -6061,13 +6240,18 @@ function scriptEpisodeDirective(ep, isRevision){
             + "3) 再依次输出第 " + from + "~" + to + " 集完整剧本正文，共 " + n + " 集，每集都要有集标题与【第N集完】；超过 5 集按技能分批规则连续输出、总量不减。\n"
             + "不得只写 1 集，不得写「待续 / 是否继续写下一集」。若用户指令实际指定的集数与上述不同，以用户指令明确写出的集数为准。其余格式、节奏、时长标注严格遵循技能。";
     }
-    // plan（明确只要大纲/规划、暂不写正文）：只出大纲设定，正文一个字都不写
+    // plan（明确只要前期阶段、暂不写正文）：按用户点名的阶段产出，正文一个字都不写
     if(ep.mode === "plan"){
+        const sp = (typeof mfParseProductionStages === "function") ? mfParseProductionStages(cmd || "") : null;
+        const NAME = {1:"总纲",2:"大纲",3:"设定",4:"分集大纲"};
+        const picked = sp ? sp.stages.filter(n=>n>=1 && n<=4) : [];
+        const names = picked.length ? picked.map(n=>NAME[n]) : ["大纲与设定"];
+        const list = names.join("、");
         return head
-            + "本条指令中用户只要大纲/规划、暂不写剧本正文。严格按以下执行：\n"
-            + "1) 只输出完整的《剧名》大纲与设定（世界观与核心规则、人物设定表、主线三幕、分集大纲表、尺度与合规，一律照常先出，不得省略）；\n"
-            + "2) 本轮剧本正文一个字都不要写，输出大纲与设定后到此为止，停下来等用户审核确认；"
-            + "用户下一轮明确说要写正文时再进入正文阶段。若用户本轮指令明确同时要写正文，以用户本轮指令为准。";
+            + "本轮用户只要前期规划阶段（" + list + "），剧本正文一个字都不要写。严格按以下执行：\n"
+            + "1) 只产出：" + list + "。各阶段含义——总纲：整部多季漫剧的顶层规划（全剧主线、季划分、各季一句话梗概、总集数与各季集数分配）；大纲：单季内容规划；设定：单季人物/场景/道具等设定；分集大纲：单季每集 1–2 句剧情简介。用户没点名的阶段不要顺带产出；\n"
+            + "2) 严格按用户点名的范围与顺序输出；用户没指定顺序时，按 总纲→大纲→设定→分集大纲 的常用顺序；\n"
+            + "3) 产出上述内容后到此为止，停下来等用户审核确认；剧本正文一个字都不写，不写批次状态行、不追问是否继续写正文。用户下一轮明确要正文时再进入正文阶段。";
     }
     // single（未指定、或明确只要 1 集）：默认只写一集
     return head
@@ -6258,8 +6442,8 @@ function mfMissingKeyInfo(cmd){
     if(!has(/(?:\d+\s*集|集数)/)) miss.push("总集数：一共写多少集");
     if(!has(/(?:\d+\s*(?:分钟|分|秒|s\b)|每集时长|时长|片长)/))
         miss.push("每集时长：每集大约几分钟（关系到分集容量与节奏）");
-    if(!has(/(?:先出|暂不|等(?:我)?(?:审核|确认)|分阶段|再写正文)/))
-        miss.push("本轮交付范围：先出大纲设定等你审核，还是直接写正文");
+    if(!has(/(?:先出|暂不|等(?:我)?(?:审核|确认)|分阶段|再写正文|总纲|大纲|设定|分集|正文)/))
+        miss.push("本轮要做哪些阶段：总纲／大纲／设定／分集大纲／剧本正文（可只选其中一个或任意组合，不必按顺序；只说「写正文」也可以）");
     return miss;
 }
 /* mfCmdWantsPause：识别用户是否明确要求"分阶段、本轮先出前期方案、暂不写正文、等审核/确认后再继续"。
@@ -6278,7 +6462,10 @@ function mfCmdWantsPause(cmd){
                   || /(?:再考虑|再决定|再定|视情况|另行决定|之后再说|待定)/.test(s);
     /* ③ 明确分阶段表述 */
     const staged = /(?:分阶段|分两步|分步骤|分步进行|第一阶段|第二阶段|第一步|第二步)/.test(s);
-    return (firstStage && holdRest) || waitGate || staged;
+    const sp = (typeof mfParseProductionStages === "function") ? mfParseProductionStages(s) : null;
+    /* 明确只要总纲/大纲/设定/分集大纲（没要正文）→ 必须停下来、做完即停，绝不静默写正文 */
+    const prepOnlyStages = !!(sp && sp.prepOnly);
+    return (firstStage && holdRest) || waitGate || staged || prepOnlyStages;
 }
 /* mfLocalPauseBrief：探测失败时的本地兜底理解稿——忠于原话复述"分阶段暂停"意图，
    不臆造剧名/画幅；剧名优先取窗口大纲，画幅标注由面板按钮锁定（最高优先级，不写进指令）。 */
@@ -6955,9 +7142,13 @@ function mfMergeClarifyAnswer(answer){
     /* ★ 用户明确要求"分阶段暂停"时追加最高优先级锁定，防止模型阳奉阴违一口气把正文也写了。
        覆盖技能默认流程与任何"一次性写完全部正文"的倾向。 */
     if(p.pause){
-        out += "\n\n【分阶段执行·最高优先级（覆盖技能默认流程与任何“一次性写完全部正文”的倾向）】"
-             + "本轮严格分两阶段：第一阶段只产出【大纲与设定】（含全剧大纲、分集大纲、人物/场景设定），产出后到此为止；"
-             + "剧本正文一个字都不要写。必须停下来等用户审核、修改并明确确认后，才进入第二阶段写剧本正文。";
+        const sp2 = (typeof mfParseProductionStages === "function") ? mfParseProductionStages(orig) : null;
+        const N2 = {1:"总纲",2:"大纲",3:"设定",4:"分集大纲"};
+        const picked2 = sp2 ? sp2.stages.filter(n=>n>=1 && n<=4) : [];
+        const scope = picked2.length ? picked2.map(n=>N2[n]).join("、") : "前期方案（总纲/大纲/设定/分集大纲）";
+        out += "\n\n【分阶段执行·最高优先级（覆盖技能默认流程与任何“一口气把后期也写完”的倾向）】"
+             + "本轮只产出用户点名的前期阶段：" + scope + "；按用户点名的范围与顺序输出，用户没指定顺序时按 总纲→大纲→设定→分集大纲 的常用顺序。"
+             + "其余阶段（尤其剧本正文）一个字都不要写，产出即停、不写批次状态行、不追问是否继续写正文；必须等用户下一轮明确要求，才进入相应阶段。";
     }
     /* ★ 用户对齐卡里没讲清楚/不会写的项：由我综合原指令、已有设定与同类爆款惯例补齐，
        并把补全结果显性写进大纲设定里供用户过目修改，绝不留空；但若发现影响剧情走向的重大缺口，仍可在合适节点向用户确认，不一味硬写。
@@ -7086,7 +7277,10 @@ async function sendMessage(autoSourceText) {
        —— 新写/重写：按本轮指令重设目标（没写集数则清空，避免沿用上一个剧的目标）；
           自动续写：沿用已有目标，不在此重设；
           普通修改/续写指令：若带明确集数区间也更新目标，否则保留原目标。 */
-    if(currentSkillKey === "a" && !isAutoContinue && !isResuming && !isFixEpisode && !isRewind){
+    const stagePlan = (currentSkillKey === "a" && !isAutoContinue && !isResuming)
+        ? mfParseProductionStages(userCmd) : null;
+    const stagePrepOnly = !!(stagePlan && stagePlan.prepOnly);   /* 本轮只要前期阶段：不建锚点、不自动续写正文 */
+    if(currentSkillKey === "a" && !stagePrepOnly && !isAutoContinue && !isResuming && !isFixEpisode && !isRewind){
         const g = parseScriptGoalFromCommand(userCmd);
         const singleEpOp = typeof mfIsSingleEpisodeDirective === "function" && mfIsSingleEpisodeDirective(userCmd);
         /* 定向单集操作（重写/补完第N集）只动那一集，绝不可把「共100集」的锚点改成「共44集」——
@@ -7137,7 +7331,7 @@ async function sendMessage(autoSourceText) {
             const isRevision = !forwardContinue && !!buildBaseContextBlock() && !WANT_FRESH;
             /* ★ 对话式理解已判明是改稿意图时，用它自己的指令（见下），不再叠加 scriptEpisodeDirective
                那句"严禁重出大纲"——否则改大纲时两条指令自相矛盾。 */
-            if(!dlgRevision) combinedContent += (combinedContent ? "\n\n" : "") + scriptEpisodeDirective(epReq, isRevision);
+            if(!dlgRevision) combinedContent += (combinedContent ? "\n\n" : "") + scriptEpisodeDirective(epReq, isRevision, userCmd);
             /* ★ B 形态：对话式理解给出的意图指令 + 按需上下文（改大纲→权威大纲全文；改某集→该集正文）。 */
             if(!isAutoContinue && !isResuming && typeof mfDialogueDirective === "function"){
                 try{
@@ -7605,9 +7799,16 @@ async function sendMessage(autoSourceText) {
         const holdAfterFix = isFixEpisode && completedNormally && !interruptedDraft;
         /* ★ 换线重写：写完这几集即停，不自动续写后续集；上方复读检测照旧闭环再查一遍。 */
         const holdAfterRewind = isRewind && completedNormally && !interruptedDraft;
-        let continued = (loopHold || holdAfterResume || holdAfterFix || holdAfterRewind) ? false : maybeAutoContinue(
+        /* 阶段轮：用户只要前期阶段（总纲/大纲/设定/分集大纲），产出即停，绝不跨阶段自动写正文 */
+        const holdAfterStages = !!stagePrepOnly;
+        let continued = (loopHold || holdAfterResume || holdAfterFix || holdAfterRewind || holdAfterStages) ? false : maybeAutoContinue(
             (completedNormally || degradeContinue) && !interruptedDraft && !onlyReasoning
         );
+        if(holdAfterStages){
+            mfAutoContinue = null;
+            if(mfScriptGoal) mfScriptGoal = null;
+            append("⏸ 本轮前期阶段（总纲/大纲/设定/分集大纲）已产出，已停下。剧本正文一个字没写；要写正文请在指令框明确说「写正文」，我会按你确认的内容接着做。", "tip");
+        }
         if(holdAfterResume){
             mfAutoContinue = null;
             if(mfScriptGoal) mfScriptGoal = null;
