@@ -18,8 +18,8 @@
   POST /api/burn-subtitles  字幕硬烧录到成片像素
   POST /api/ai/chat         LLM 代理：转发 Claude/GPT 等模型请求（含 tools 工具调用），
                             浏览器把已有算力配置随请求传入，由本机转发以绕开 CORS 并避免 Key 暴露
-  POST /api/web-search      公网搜索中转：博查 Bocha Web Search，前端传入 Key 与关键词，
-                            服务端代调并缓存结果（7天），供剧本创作台「参考剧目情报增强」使用
+  POST /api/web-search      公网搜索中转：豆包搜索 / 博查，按 provider 选择，前端传入各自的 Key 与关键词，
+                            服务端代调并缓存结果（7天），供剧本创作台「参考剧目情报增强」使用；Key 只存用户本机浏览器
 
 所有响应都带 CORS 与 Chrome Private Network Access 头；错误一律返回 JSON，
 不向外抛裸异常。被代理目标做基本 SSRF 防护。
@@ -2583,12 +2583,14 @@ def api_ai_cancel(body):
 
 
 # ----------------------------------------------------------------------------
-# 公网搜索中转：博查 Bocha Web Search（供创作台「参考剧目情报增强」使用）
-#   · Key 由前端传入，仅用于本次上游请求，绝不落盘、不写日志；
-#   · 结果按 query 做磁盘缓存（~/.manflows/web_search_cache.json，TTL 7 天），
+# 公网搜索中转：豆包搜索（火山引擎）/ 博查 Bocha（供创作台「参考剧目情报增强」使用）
+#   · 服务商由前端传 provider=doubao|bocha 决定，默认 doubao；老前端不传仍走 bocha。
+#   · Key 由前端传入，仅用于本次上游请求，绝不落盘、不写日志；每位用户自己的 Key 只存在自己浏览器。
+#   · 结果按 provider+query 做磁盘缓存（~/.manflows/web_search_cache.json，TTL 7 天），
 #     同一部剧不重复扣费；额度不足/Key 无效等错误如实回传并给中文指引。
 # ----------------------------------------------------------------------------
 BOCHA_SEARCH_URL = "https://api.bochaai.com/v1/web-search"
+DOUBAO_SEARCH_URL = "https://open.feedcoopapi.com/search_api/web_search"
 _SEARCH_CACHE_FILE = str(Path.home() / ".manflows" / "web_search_cache.json")
 _SEARCH_CACHE_TTL = 7 * 24 * 3600   # 7 天
 _SEARCH_CACHE = None
@@ -2622,7 +2624,7 @@ def _search_cache_save(cache):
 
 
 def api_web_search(body):
-    """博查搜索中转：前端传入 key + query，服务端代调并返回结构化结果。
+    """公网搜索中转：前端传入 provider(key) + query，服务端代调豆包搜索/博查并返回统一结构。
        成功与空结果都缓存（TTL 7 天），避免同一部剧重复扣费。"""
     global _SSL_UNVERIFIED
     try:
@@ -2632,6 +2634,10 @@ def api_web_search(body):
     if not isinstance(data, dict):
         return _fail("请求体格式不正确")
 
+    provider = str(data.get("provider") or "bocha").strip().lower()
+    if provider not in ("doubao", "bocha"):
+        provider = "doubao"
+    pname = "豆包搜索" if provider == "doubao" else "博查"
     query = str(data.get("query") or "").strip()
     key = str(data.get("key") or "").strip()
     if not query:
@@ -2639,8 +2645,8 @@ def api_web_search(body):
     if len(query) > 200:
         query = query[:200]
     if not key:
-        return _fail("缺少博查 API Key",
-                     "请在创作台「公网搜索」设置里填入博查 API Key（只存本机浏览器，不上传服务器）。")
+        return _fail("缺少" + pname + " API Key",
+                     "请在创作台「公网搜索」设置里填入" + pname + " API Key（只存本机浏览器，不上传服务器）。")
 
     try:
         count = max(1, min(20, int(data.get("count") or 8)))
@@ -2649,22 +2655,30 @@ def api_web_search(body):
 
     now = time.time()
     cache = _search_cache_load()
-    ck = query + "|" + str(count)
+    ck = provider + "|" + query + "|" + str(count)
     with _SEARCH_CACHE_LOCK:
         hit = cache.get(ck)
         if (isinstance(hit, dict) and isinstance(hit.get("ts"), (int, float))
                 and now - hit["ts"] < _SEARCH_CACHE_TTL and "results" in hit):
             return {"ok": True, "query": query, "results": hit["results"],
-                    "cached": True, "provider": "bocha", "total": len(hit["results"])}
+                    "cached": True, "provider": provider, "total": len(hit["results"])}
 
-    payload = json.dumps({"query": query, "summary": True,
-                          "freshness": "noLimit", "count": count},
-                         ensure_ascii=False).encode("utf-8")
+    if provider == "doubao":
+        payload = json.dumps({"Query": query, "SearchType": "web", "Count": count,
+                              "Filter": {"NeedContent": False, "NeedUrl": True},
+                              "QueryControl": {"QueryRewrite": False}},
+                             ensure_ascii=False).encode("utf-8")
+        search_url = DOUBAO_SEARCH_URL
+    else:
+        payload = json.dumps({"query": query, "summary": True,
+                              "freshness": "noLimit", "count": count},
+                             ensure_ascii=False).encode("utf-8")
+        search_url = BOCHA_SEARCH_URL
     headers = {"Content-Type": "application/json",
                "Authorization": "Bearer " + key,
                "User-Agent": UA_DESKTOP, "Accept": "*/*"}
     try:
-        req = urllib.request.Request(BOCHA_SEARCH_URL, data=payload,
+        req = urllib.request.Request(search_url, data=payload,
                                      headers=headers, method="POST")
         try:
             resp = _build_opener(_SSL_UNVERIFIED).open(req, timeout=TIMEOUT_FETCH)
@@ -2678,13 +2692,21 @@ def api_web_search(body):
         try:
             obj = json.loads(raw)
         except Exception:
-            return _fail("博查返回的不是合法 JSON：%s" % raw[:200])
+            return _fail(pname + "返回的不是合法 JSON：%s" % raw[:200])
     except urllib.error.HTTPError as e:
         code = e.code
         try:
             err_raw = e.read().decode("utf-8", "ignore")[:300]
         except Exception:
             err_raw = ""
+        if provider == "doubao":
+            if code in (401, 403):
+                return _fail("豆包搜索 API Key 无效或未开通（HTTP %s）" % code,
+                             "请确认是在火山引擎 search-infinity 控制台创建的【搜索专用】Key（不是方舟聊天 Key），复制完整后重试。")
+            if code == 429:
+                return _fail("豆包搜索免费额度已用完或被限流（HTTP 429）",
+                             "每账号每月约 500 次免费，到 https://console.volcengine.com/search-infinity 查看用量，或开通按量/套餐。")
+            return _fail("豆包搜索接口返回 HTTP %s" % code, err_raw[:200] or "请稍后重试。")
         if code == 403 or (code == 400 and "quota" in err_raw.lower()):
             return _fail("博查账户额度不足或套餐未开通（HTTP %s）" % code,
                          "Key 有效，但账户余额/套餐额度为 0。请到 https://open.bochaai.com 充值或开通套餐后重试。")
@@ -2693,30 +2715,55 @@ def api_web_search(body):
                          "请检查 Key 是否复制完整，并到 https://open.bochaai.com 确认账户状态。")
         return _fail("博查搜索接口返回 HTTP %s" % code, err_raw[:200] or "请稍后重试。")
     except Exception as e:
-        return _fail("连接博查搜索失败：%s" % _short(e),
+        return _fail("连接" + pname + "失败：%s" % _short(e),
                      "请检查本机网络（如需代理请确认代理可用）。")
 
     if not isinstance(obj, dict):
-        return _fail("博查返回格式异常")
-    holder = obj.get("data") if isinstance(obj.get("data"), dict) else obj
-    pages = holder.get("webPages", {}) if isinstance(holder, dict) else {}
-    vals = pages.get("value", []) if isinstance(pages, dict) else []
+        return _fail(pname + "返回格式异常")
+
     results = []
-    for v in vals[:count]:
-        if not isinstance(v, dict):
-            continue
-        results.append({
-            "name": str(v.get("name") or ""),
-            "url": str(v.get("url") or ""),
-            "snippet": str(v.get("snippet") or ""),
-            "summary": str(v.get("summary") or ""),
-            "siteName": str(v.get("siteName") or ""),
-        })
+    if provider == "doubao":
+        # 豆包：错误可能写在 HTTP 200 的 ResponseMetadata.Error 里，先检查
+        meta = obj.get("ResponseMetadata") if isinstance(obj.get("ResponseMetadata"), dict) else {}
+        err = meta.get("Error") if isinstance(meta.get("Error"), dict) else {}
+        if err and err.get("Code"):
+            code = str(err.get("Code"))
+            msg = str(err.get("Message") or "")
+            if "quota" in code.lower() or "limit" in msg.lower() or "429" in code:
+                return _fail("豆包搜索免费额度已用完", "到火山引擎 search-infinity 控制台查看用量，或开通按量/套餐后重试。")
+            return _fail("豆包搜索返回错误（%s）：%s" % (code, msg[:120]),
+                         "请确认用的是搜索专用 Key 且账户已开通豆包搜索。")
+        result = obj.get("Result") if isinstance(obj.get("Result"), dict) else {}
+        vals = result.get("WebResults", []) if isinstance(result.get("WebResults"), list) else []
+        for v in vals[:count]:
+            if not isinstance(v, dict):
+                continue
+            results.append({
+                "name": str(v.get("Title") or ""),
+                "url": str(v.get("Url") or ""),
+                "snippet": str(v.get("Snippet") or ""),
+                "summary": str(v.get("Summary") or v.get("Snippet") or ""),
+                "siteName": str(v.get("SiteName") or ""),
+            })
+    else:
+        holder = obj.get("data") if isinstance(obj.get("data"), dict) else obj
+        pages = holder.get("webPages", {}) if isinstance(holder, dict) else {}
+        vals = pages.get("value", []) if isinstance(pages, dict) else []
+        for v in vals[:count]:
+            if not isinstance(v, dict):
+                continue
+            results.append({
+                "name": str(v.get("name") or ""),
+                "url": str(v.get("url") or ""),
+                "snippet": str(v.get("snippet") or ""),
+                "summary": str(v.get("summary") or ""),
+                "siteName": str(v.get("siteName") or ""),
+            })
     with _SEARCH_CACHE_LOCK:
         cache[ck] = {"ts": now, "results": results}
         _search_cache_save(cache)
     return {"ok": True, "query": query, "results": results,
-            "cached": False, "provider": "bocha", "total": len(results)}
+            "cached": False, "provider": provider, "total": len(results)}
 
 
 def api_ai_chat(body):

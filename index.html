@@ -124,6 +124,9 @@
         .mf-private-row input { min-width: 0; width: 100%; padding: 5px 7px; background: var(--bg); border: 1px solid var(--border2);
                                 border-radius: 6px; color: var(--text); font-size: 11px; outline: none; }
         .mf-private-row input:focus { border-color: var(--blue); }
+        .mf-private-row select { min-width: 0; width: 100%; padding: 5px 7px; background: var(--bg); border: 1px solid var(--border2);
+                                 border-radius: 6px; color: var(--text); font-size: 11px; outline: none; }
+        .mf-private-row select:focus { border-color: var(--blue); }
         .mf-private-actions { display: flex; gap: 6px; flex-wrap: wrap; }
         .mf-private-actions button { padding: 4px 9px; min-height: 26px; border: 1px solid var(--border2); border-radius: 6px;
                                      background: var(--panel); color: var(--text); font-size: 11px; cursor: pointer; }
@@ -567,11 +570,12 @@
                     <summary>🌐 公网搜索配置（参考剧目情报增强 · 可收起）</summary>
                     <div class="mf-private-body">
                         <div class="mf-private-row"><label for="mfSearchEnabled">公网搜索开关</label><label style="display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:12px"><input type="checkbox" id="mfSearchEnabled" checked style="width:auto"> 启用（关掉后即使填了 Key 也不联网）</label></div>
-                        <div class="mf-private-row"><label for="mfBochaKey">博查 API Key</label><input type="password" id="mfBochaKey" spellcheck="false" placeholder="sk-...（只存本机浏览器，随请求发给本机服务代调）"></div>
+                        <div class="mf-private-row"><label for="mfSearchProvider">搜索服务商</label><select id="mfSearchProvider"><option value="doubao">豆包搜索（火山引擎 · 推荐）</option><option value="bocha">博查 Bocha（原方案）</option></select></div>
+                        <div class="mf-private-row"><label for="mfBochaKey" id="mfSearchKeyLabel">豆包搜索 API Key</label><input type="password" id="mfBochaKey" spellcheck="false" placeholder="粘贴你自己的搜索 Key（只存本机浏览器，随请求发给本机服务代调）"></div>
                         <div class="mf-private-row"><label for="mfSearchSvc">本机服务地址</label><input type="text" id="mfSearchSvc" spellcheck="false" placeholder="http://127.0.0.1:8788"></div>
                         <div class="mf-private-actions">
                             <button type="button" id="mfSearchTestBtn" title="用当前 Key 真搜一个关键词，验证连通与额度">🔍 测试搜索</button>
-                            <span class="fold-hint" style="font-size:11px;color:var(--muted)">开关默认开启、长期生效（刷新/新建对话都保留）。开启时写「类似《某剧》」类指令会自动搜索该剧资料、总结成情报卡给你过目；Key 与结果只走本机，不上传第三方。</span>
+                            <span class="fold-hint" style="font-size:11px;color:var(--muted)">开关默认开启、长期生效（刷新/新建对话都保留）。Key 由每位用户自行注册获取，只存在本机浏览器、随请求发给本机服务代调，不上传任何第三方服务器。<br>豆包搜索：到火山引擎 search-infinity 控制台开通并创建搜索专用 API Key（每月约 500 次免费）；博查：到 open.bochaai.com 获取。开启时写「类似《某剧》」类指令会自动搜索该剧资料、总结成情报卡给你过目。</span>
                         </div>
                     </div>
                 </details>
@@ -890,9 +894,12 @@ const STORAGE_KEY_LOCAL_BASES = "manflows_local_bases";
 /* 显式删除过的地址「墓碑」：三页共用。删除后不再被自动扫描 / 单一地址键补回，
    只有用户重新手填该地址或点「⚡ 自动接通」才恢复，避免刷新后删掉的地址反复冒出来。 */
 const STORAGE_KEY_LOCAL_BASES_REMOVED = "manflows_local_bases_removed";
-/* 公网搜索（参考剧目情报增强）：博查 API Key + 本机中转服务地址，均只存本机浏览器 localStorage。
-   默认本机服务 http://127.0.0.1:8788；部署到别的机器可改。Key 由前端随请求发给本机服务代调，不进网页源码。 */
-const STORAGE_KEY_BOCHA_KEY = "manflows_bocha_key";
+/* 公网搜索（参考剧目情报增强）：搜索服务商（豆包/博查）+ 各自 API Key + 本机中转服务地址，均只存本机浏览器 localStorage。
+   每位用户自行注册服务商并填自己的 Key，只存本机浏览器、随请求发给本机服务代调，不进网页源码、不上传第三方。
+   默认本机服务 http://127.0.0.1:8788；部署到别的机器可改。 */
+const STORAGE_KEY_SEARCH_PROVIDER = "manflows_search_provider";
+const STORAGE_KEY_BOCHA_KEY = "manflows_bocha_key";      /* 博查 Key（旧键名保留，兼容老用户） */
+const STORAGE_KEY_DOUBAO_KEY = "manflows_doubao_key";    /* 豆包搜索 Key，与博查分开存，切换服务商时各自恢复 */
 const STORAGE_KEY_SEARCH_SVC = "manflows_search_service";
 /* 公网搜索总开关：默认开启（不破坏老用户用法），存 "0" 才算关闭。刷新/新建对话都保留。 */
 const STORAGE_KEY_SEARCH_ENABLED = "manflows_search_enabled";
@@ -6552,7 +6559,17 @@ function mfDialogueDirective(){
 function mfSearchSvcBase(){
     return String(safeStorage.get(STORAGE_KEY_SEARCH_SVC) || DEFAULT_SEARCH_SVC || "").trim().replace(/\/+$/, "") || DEFAULT_SEARCH_SVC;
 }
+/* 搜索服务商：默认豆包（新用户）；老用户若已存博查 Key 却没存过 provider，仍按博查处理，不破坏原有用法。 */
+function mfSearchProvider(){
+    const saved = String(safeStorage.get(STORAGE_KEY_SEARCH_PROVIDER) || "").trim();
+    if(saved === "doubao" || saved === "bocha") return saved;
+    return mfBochaKey() ? "bocha" : "doubao";
+}
 function mfBochaKey(){ return String(safeStorage.get(STORAGE_KEY_BOCHA_KEY) || "").trim(); }
+function mfDoubaoKey(){ return String(safeStorage.get(STORAGE_KEY_DOUBAO_KEY) || "").trim(); }
+/* 取当前服务商的 Key 与显示名（统一出口，避免各处判断分散） */
+function mfSearchKey(){ return mfSearchProvider() === "doubao" ? mfDoubaoKey() : mfBochaKey(); }
+function mfSearchProviderName(){ return mfSearchProvider() === "doubao" ? "豆包搜索" : "博查"; }
 /* 公网搜索总开关：只有显式存了 "0" 才关闭；缺省/异常一律按开启处理，避免老用户升级后搜索突然失效。 */
 function mfSearchEnabled(){ return String(safeStorage.get(STORAGE_KEY_SEARCH_ENABLED) || "1") !== "0"; }
 /* 从指令里识别"参考剧名"：只有带 类似/参考/对标/像/根据…改编 等词的《X》才算参考，
@@ -6582,17 +6599,17 @@ function mfRefKeywords(title, cmd){
     const uniq = hit.filter((k,i)=> hit.indexOf(k)===i);
     return (uniq.length ? uniq.join("、") : "（指令未给出明确题材词，请补充）");
 }
-/* 调本机服务 /api/web-search 代搜博查；Key 随请求发、不落盘。返回服务原样 JSON。 */
+/* 调本机服务 /api/web-search 代搜（豆包/博查由 provider 决定）；Key 随请求发、不落盘。返回服务原样 JSON。 */
 async function mfReferenceSearch(title){
-    const key = mfBochaKey();
-    if(!key) return { ok:false, reason:"未配置博查 API Key", noKey:true };
+    const key = mfSearchKey();
+    if(!key) return { ok:false, reason:"未配置" + mfSearchProviderName() + " API Key", noKey:true };
     const base = mfSearchSvcBase();
     const ctl = new AbortController();
     const timer = setTimeout(()=>ctl.abort(), 25000);
     try{
         const r = await fetch(base + "/api/web-search", {
             method:"POST", headers:{ "Content-Type":"application/json" }, signal:ctl.signal,
-            body: JSON.stringify({ query: title + " 漫剧 剧情 讲的什么 主角 设定", key: key, count: 8 })
+            body: JSON.stringify({ query: title + " 漫剧 剧情 讲的什么 主角 设定", key: key, provider: mfSearchProvider(), count: 8 })
         });
         const j = await r.json();
         return (j && typeof j === "object") ? j : { ok:false, reason:"本机服务返回格式异常" };
@@ -6655,10 +6672,10 @@ async function mfReferenceIntelFlow(cmd, titles){
     if(!mfSearchEnabled()){
         return { card: "🌐 公网搜索开关当前为关闭状态，未联网搜索《" + title + "》。请在【算力总控 → 🌐 公网搜索配置】勾选「启用」后重试。", intel:"", disabled:true };
     }
-    const key = mfBochaKey();
+    const key = mfSearchKey();
     if(!key){
-        return { card: "🌐 检测到参考剧《" + title + "》，但未配置博查 API Key，本次未联网搜索。"
-               + "请在左栏【算力总控 → 🌐 公网搜索配置】填入 Key；也可直接在指令框补充你已知的该剧信息。",
+        return { card: "🌐 检测到参考剧《" + title + "》，但未配置" + mfSearchProviderName() + " API Key，本次未联网搜索。"
+               + "请在左栏【算力总控 → 🌐 公网搜索配置】选好服务商并填入你自己的 Key；也可直接在指令框补充你已知的该剧信息。",
                  intel:"", noKey:true };
     }
     append("🌐 正在联网搜索参考剧《" + title + "》的资料…", "tip");
@@ -6684,27 +6701,41 @@ async function mfReferenceIntelFlow(cmd, titles){
         "。请过目并可直接修改；确认后我会据此写一部原创剧，不照搬具体剧情。）";
     return { card: card, intel: body, ok:true, summarized:summarized, results:sr.results };
 }
-/* 配置 UI：Key / 本机服务地址输入即存 localStorage；测试按钮真搜一次验证连通与额度。 */
+/* 配置 UI：服务商 / Key / 本机服务地址输入即存 localStorage；测试按钮真搜一次验证连通与额度。 */
 function mfBindSearchUI(){
-    const keyEl = mfEl("mfBochaKey"), svcEl = mfEl("mfSearchSvc"), testBtn = mfEl("mfSearchTestBtn"), enabledEl = mfEl("mfSearchEnabled");
+    const provEl = mfEl("mfSearchProvider"), keyEl = mfEl("mfBochaKey"), keyLabel = mfEl("mfSearchKeyLabel"),
+          svcEl = mfEl("mfSearchSvc"), testBtn = mfEl("mfSearchTestBtn"), enabledEl = mfEl("mfSearchEnabled");
     if(enabledEl){
         enabledEl.checked = mfSearchEnabled();
         enabledEl.addEventListener("change", ()=>{ safeStorage.set(STORAGE_KEY_SEARCH_ENABLED, enabledEl.checked ? "1" : "0"); });
     }
+    /* 切换服务商：即时存选择、恢复该服务商的 Key、更新提示文案 */
+    function mfApplyProviderUI(){
+        const p = mfSearchProvider();
+        if(provEl) provEl.value = p;
+        if(keyLabel) keyLabel.textContent = (p === "doubao" ? "豆包搜索 API Key" : "博查 API Key");
+        if(keyEl) keyEl.value = mfSearchKey();
+    }
+    if(provEl) provEl.addEventListener("change", ()=>{
+        safeStorage.set(STORAGE_KEY_SEARCH_PROVIDER, provEl.value === "bocha" ? "bocha" : "doubao");
+        mfApplyProviderUI();
+    });
     if(keyEl){
-        keyEl.value = mfBochaKey();
-        keyEl.addEventListener("input", ()=>{ safeStorage.set(STORAGE_KEY_BOCHA_KEY, keyEl.value.trim()); });
+        keyEl.addEventListener("input", ()=>{
+            safeStorage.set(mfSearchProvider() === "doubao" ? STORAGE_KEY_DOUBAO_KEY : STORAGE_KEY_BOCHA_KEY, keyEl.value.trim());
+        });
     }
     if(svcEl){
         svcEl.value = safeStorage.get(STORAGE_KEY_SEARCH_SVC) || DEFAULT_SEARCH_SVC;
         svcEl.addEventListener("input", ()=>{ safeStorage.set(STORAGE_KEY_SEARCH_SVC, svcEl.value.trim()); });
     }
+    mfApplyProviderUI();
     if(testBtn) testBtn.addEventListener("click", async ()=>{
-        if(!mfBochaKey()){ append("⚠️ 请先填写博查 API Key 再测试。", "err"); return; }
-        append("🔍 正在测试公网搜索连通（关键词：测试）…", "tip");
+        if(!mfSearchKey()){ append("⚠️ 请先填写" + mfSearchProviderName() + " API Key 再测试。", "err"); return; }
+        append("🔍 正在测试" + mfSearchProviderName() + "连通（关键词：漫剧 剧情）…", "tip");
         const r = await mfReferenceSearch("漫剧 剧情");
         if(r && r.ok){
-            append("✅ 公网搜索连通正常，返回 " + (r.total || (r.results||[]).length) + " 条资料"
+            append("✅ " + mfSearchProviderName() + "连通正常，返回 " + (r.total || (r.results||[]).length) + " 条资料"
                  + (r.cached ? "（缓存）" : "") + "。", "tip");
         }else{
             append("⚠️ 公网搜索不可用：" + ((r && (r.reason || r.hint)) || "未知错误") + "。搜不到时创作仍会继续，只是没有参考剧情报。", "err");
