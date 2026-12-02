@@ -1214,6 +1214,12 @@ let mfSkillPendingCmd = null;
 let mfProjectId = "";
 let pendingText = "";
 let aiMsgDom = null;
+/* ★ 点击「开始」/回车瞬间预建的「指令 + 【AI】： + 思考倒计时」三件套。
+   目的：对齐探测（数秒）与模型首字节（十几秒）期间用户就能看到"已开工、在计时"，
+   而不是空等。sendMessage 真正发请求前会接管这些节点，不重复新建。 */
+let mfPrefabUserDom = null, mfPrefabAiDom = null;
+let mfPrefabEchoed = "";      /* 已预显的指令原文：sendMessage 据此避免重复回显【用户】 */
+let mfPrefabActive = false;   /* 本轮是否预建了占位（未接管时由 click 分支撤销） */
 let fullAiText = "";
 /* 日常对话态（未加载任何 Skill）的回复正文单独存，绝不写进 fullAiText。
    fullAiText 只代表「专业创作产物」：下载产物、送画布、技能流转弹窗、历史产物、
@@ -5367,6 +5373,9 @@ function mfTimerRender(){
     mfTimerDom.innerText = label + " ｜ 本次总耗时 " + mfElapsedText(now - mfRunStart);
 }
 function mfTimerBegin(){
+    /* 幂等：本轮已在点击入口启动过计时（prefab），不要重置起点——否则读秒会从 0 重新开始，
+       把对齐探测/连接等待的时间抹掉，用户看到的耗时偏短。 */
+    if(mfTimerDom && mfTimerId) return;
     mfRunStart = Date.now(); mfThinkStart = 0; mfWriteStart = 0;
     /* 清掉上次刷新/中断残留的静态计时行，避免显示过期的"思考中"误导用户 */
     try{ document.querySelectorAll(".mf-timer-line").forEach(n=>n.remove()); }catch(e){}
@@ -5375,6 +5384,56 @@ function mfTimerBegin(){
     if(mfTimerId) clearInterval(mfTimerId);
     mfTimerId = setInterval(mfTimerRender, 1000);
     mfTimerRender();
+}
+/* 撤销本轮计时（请求根本没发出：对齐卡/技能挂起/算力未就绪等分支）。
+   直接移除计时行，不写"本次耗时"——那会让用户以为跑过一轮。 */
+function mfTimerAbort(){
+    if(mfTimerId){ clearInterval(mfTimerId); mfTimerId = null; }
+    if(mfTimerDom){ try{ mfTimerDom.remove(); }catch(e){} mfTimerDom = null; }
+}
+/* ===== 提交瞬间占位三件套（指令 / 【AI】： / 思考倒计时） =====
+   按下回车或点「开始」的第一时间就同步显示，用户立刻知道已开工；
+   后面对齐探测、fetch 首字节再慢，也只是计时行读秒，不再出现"空窗期"。 */
+function mfPrefabShow(cmd){
+    const s = String(cmd || "").trim();
+    mfPrefabCancel();   /* 先清上一轮可能残留的占位 */
+    if(!s) return;
+    mfPrefabEchoed = s;
+    mfPrefabUserDom = append("【用户】：" + s, "user");
+    mfPrefabAiDom = append("【AI】：", "ai");
+    mfPrefabActive = true;
+    /* 计时立即以"思考中"口径开跑（而非"正在连接"），因为用户此刻就在等模型思考 */
+    if(!(mfTimerDom && mfTimerId)) mfTimerBegin();
+    if(mfThinkStart === 0){ mfThinkStart = mfRunStart; mfTimerRender(); }
+    chatScrollBottom(true);
+}
+/* 把占位交给 sendMessage 复用：返回预建的【AI】：气泡节点，指令已回显则不再重复 append。
+   返回 null 表示本轮没有有效占位（sendMessage 走原逻辑新建）。 */
+function mfPrefabTakeover(){
+    if(!mfPrefabActive) return null;
+    mfPrefabActive = false;
+    const dom = (mfPrefabAiDom && mfPrefabAiDom.isConnected) ? mfPrefabAiDom : null;
+    mfPrefabAiDom = null; mfPrefabUserDom = null;
+    return dom;
+}
+/* 收尾占位·保留指令：本轮被拦下（对齐卡/回问/技能挂起）但用户确实提交过指令时调用。
+   保留【用户】回显（提交反馈不丢），撤掉空 AI 气泡与计时行，避免"思考中"永远走不停。 */
+function mfPrefabSettle(){
+    if(!mfPrefabActive && !mfTimerDom) return;
+    mfPrefabActive = false;
+    mfPrefabEchoed = "";
+    if(mfPrefabAiDom){ try{ mfPrefabAiDom.remove(); }catch(e){} mfPrefabAiDom = null; }
+    mfPrefabUserDom = null;
+    mfTimerAbort();
+}
+/* 撤销占位（含指令回显）：仅在"这次点击其实没提交任何指令"时用（如空指令点开始）。
+   正常提交一律走 mfPrefabSettle / mfPrefabTakeover，保证指令回显不丢。 */
+function mfPrefabCancel(){
+    mfPrefabActive = false;
+    mfPrefabEchoed = "";
+    if(mfPrefabUserDom){ try{ mfPrefabUserDom.remove(); }catch(e){} mfPrefabUserDom = null; }
+    if(mfPrefabAiDom){ try{ mfPrefabAiDom.remove(); }catch(e){} mfPrefabAiDom = null; }
+    mfTimerAbort();
 }
 function mfTimerOnReasoning(){ if(!mfThinkStart){ mfThinkStart = Date.now(); mfTimerRender(); } }
 function mfTimerOnContent(){ if(!mfWriteStart){ mfWriteStart = Date.now(); mfTimerRender(); } }
@@ -7079,7 +7138,9 @@ function mfIsSingleEpisodeDirective(cmd){
 function mfEchoSubmittedCommand(cmd){
     const s = String(cmd || "").trim();
     if(!s) return;
-    append("【用户】：" + s, "user");
+    /* 点击瞬间已预显过指令：不再重复 append（含确认分支合并后的长文本——那是内部上下文，
+       用户看到的应是他自己输入的那一条）。计时/空气泡由 click handler 的 finally 统一收尾。 */
+    if(!mfPrefabActive) append("【用户】：" + s, "user");
     try{ if(typeof userInput !== "undefined" && userInput) userInput.value = ""; }catch(e){}
     chatScrollBottom(true);
 }
@@ -7593,13 +7654,24 @@ async function sendMessage(autoSourceText) {
         if(useDailyText) mfDailyAiText = msgFullText(aiMsgDom);
         else fullAiText = msgFullText(aiMsgDom);
     }else{
-        append(`【用户】：${userCmd}${autoSourceText ? "（已附带窗口内已有文字，按当前技能处理）" : ""}（附带${attachedFiles.length}个勾选文件${imgNote}）`, "user");
-        userInput.value = "";
-        aiMsgDom = append("【AI】：", "ai");
+        /* 复用点击瞬间预建的占位：指令与【AI】：气泡已在窗口里、计时已在走，不再重复新建。
+           仅当本轮没有占位（自动续写/排队接力等内部调用）才走原来的回显+新建逻辑。 */
+        const prefabAi = mfPrefabTakeover();
+        if(prefabAi){
+            aiMsgDom = prefabAi;
+            userInput.value = "";
+        }else{
+            append(`【用户】：${userCmd}${autoSourceText ? "（已附带窗口内已有文字，按当前技能处理）" : ""}（附带${attachedFiles.length}个勾选文件${imgNote}）`, "user");
+            userInput.value = "";
+            aiMsgDom = append("【AI】：", "ai");
+        }
         /* 用户手动发新指令 → 恢复跟随并回到底部看新输出；
            自动续写/断点续写不强制回底，避免打断用户上滑查看前面已写好的集。 */
         if(!isAutoContinue) chatScrollBottom(true);
     }
+    /* 计时从"气泡建立、准备发请求"这一刻就开始（而非等到响应头回来）。
+       点击入口已预设计时则幂等跳过、不重置起点，读秒连续。 */
+    mfTimerBegin();
     /* 日常态的「漏选 Skill」提醒：有文件 / 图片 / 画风预选时给一条合并提示，不阻断本次聊天。 */
     if(isDailyChat && !isResuming) mfMaybeDailyMaterialHint(userCmd, attachedFiles, refImages);
     mfResumeMode = false; mfResumeDom = null;   /* 本轮已消费续写状态；后续停止/清空不应再触发续写 */
@@ -7763,7 +7835,7 @@ async function sendMessage(autoSourceText) {
             return;
         }
         if (!response.body) { append("❌ 当前接口不支持流式输出", "err"); return; }
-        mfTimerBegin();   /* 开始读流：显示思考/吐字计时，避免用户误以为卡住反复点开始 */
+        mfTimerBegin();   /* 幂等：点击入口/发请求前已启动则跳过，避免重置读秒起点 */
         const reader = response.body.getReader();
         const decoder = new TextDecoder("utf8");
         let buffer = "";
@@ -8231,6 +8303,17 @@ function initUI(){
        （即 autoSourceText）传入，导致每次普通点击都把 "[object PointerEvent]" 当"已附带文字"
        塞进请求上下文，污染模型输入。唯一的字符串来源只有跨页/续写调用。 */
     sendMsgBtn.addEventListener("click", async ()=>{
+        /* ★ 第一时间反馈：同步预建「指令 + 【AI】： + 思考倒计时」三件套。
+           必须在下面任何 await 探测之前执行——对齐探测/模型首字节常要数秒到十几秒，
+           若等它们结束再显示，用户会以为没按成功。吐字中提交走排队/挂起卡片，不在此重复占位。 */
+        if(!isGenerating()){
+            const typedNow = String(userInput.value || "").trim();
+            if(typedNow) mfPrefabShow(typedNow);
+        }
+        /* 兜底：本 handler 的任一 return 分支若没能走到 sendMessage 接管占位（对齐卡/技能挂起/
+           换线提示等），finally 会自动收尾占位——保留指令回显、撤掉空 AI 气泡与计时行。
+           走到 sendMessage 的分支里 mfPrefabTakeover() 已把 mfPrefabActive 置 false，不受影响。 */
+        try{
         /* ★ 先输指令、后加载技能：若当前未加载技能，而指令是 1/2/3 或换线这类确认类指令，
            把它挂起并引导加载技能；技能加载成功后自动重新走本 handler（见 mfRunPendingSkillCommand）。
            ★挂起标记在自动执行前已被消费清空，本 handler 被重入时不会再次命中，不会死循环。
@@ -8481,6 +8564,10 @@ function initUI(){
             }
         }
         sendMessage();
+        }finally{
+            /* 没有真正发请求就离开：清掉"思考中"假象，保留指令回显让用户看到已提交 */
+            if(mfPrefabActive) mfPrefabSettle();
+        }
     });
     downloadAiBtn.addEventListener("click", downloadAiText);
     const sendToCanvasBtn = document.getElementById("sendToCanvasBtn");
