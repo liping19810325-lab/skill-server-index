@@ -414,6 +414,9 @@
         .ps-btn:hover { background: var(--hover); color: var(--text); }
         .ps-btn.ok { border-color: var(--green); color: #6ee7b7; }
         .ps-btn.ok:hover { background: var(--green); color: #fff; }
+        .mf-archive-bar { flex-shrink: 0; display: flex; align-items: center; gap: 8px; padding: 0 3px 5px; }
+        .mf-archive-status { font-size: 11.5px; color: var(--muted); user-select: none; }
+        .mf-archive-btn { font-size: 11.5px; padding: 4px 10px; min-height: 26px; }
         .input-wrap { flex-shrink: 0; }
         .input-row { display: flex; gap: 8px; align-items: flex-end; flex-shrink: 0; }
         .send-hint { text-align: right; font-size: 11px; color: var(--muted); padding: 2px 3px 0; user-select: none; }
@@ -739,6 +742,10 @@
             <div id="chatBox"></div>
             <button type="button" class="jump-top-btn" id="jumpTopBtn" title="回到吐字窗口内容最开头（查看大纲；点击后暂停跟随吐字）">↑ 回到开头</button>
             <button type="button" class="jump-latest-btn" id="jumpLatestBtn" title="回到末尾（吐字过程中即最新吐字那一行）">↓ 回到末尾</button>
+        </div>
+        <div class="mf-archive-bar" id="mfArchiveBar">
+            <span class="mf-archive-status" id="mfArchiveStatus">已归档：暂无</span>
+            <button type="button" class="ctrl-btn mf-archive-btn" id="mfArchiveBtn" title="不等写满20集，立即把当前窗口里未归档的剧集正文生成摘要并归档；失败会弹窗提示，不影响剧本生成">📦 立即生成摘要</button>
         </div>
         <div class="input-wrap">
             <div class="input-row">
@@ -1221,6 +1228,9 @@ let mfPrefabUserDom = null, mfPrefabAiDom = null;
 let mfPrefabEchoed = "";      /* 已预显的指令原文：sendMessage 据此避免重复回显【用户】 */
 let mfPrefabActive = false;   /* 本轮是否预建了占位（未接管时由 click 分支撤销） */
 
+/* ★ 剧本归档：当前项目的归档摘要列表 [{from,to,text,at}]，权威副本存于 IndexedDB 项目产物记录的
+   archives 字段（跨会话持久、不受 localStorage 5MB 配额限制）。内存这份是运行时镜像。 */
+let mfArchives = [];
 /* 本回合从指令框"移走"的原文：点击瞬间即清空输入框，但对齐探测/sendMessage 各分支仍需原文。
    mfInputVal() 在输入框为空时回退到这份快照；每轮点击开始与生成结束时清零，避免跨轮串味。 */
 let mfTurnCmd = "";
@@ -2637,6 +2647,7 @@ function clearCurrentPage(){
     mfResumeHoldAfter = false; mfFixEpisodeTarget = 0; mfRewindPlan = null; mfLastUploadLoopDet = null;
     mfSkillPendingCmd = null;   /* 清空本页=放弃「先输后加载」的挂起指令 */
     mfProjectId = "";   /* 清空即开新项目：下次生成会新建一条历史产物，不覆盖旧项目 */
+    mfArchives = []; mfRenderArchiveUI();   /* 归档列表随项目走：新项目不带旧剧的摘要 */
     currentSkillKey = ""; currentSkillName = ""; currentSystemPrompt = "";
     mfResetDailyState();
     fileStore = []; refImages = []; customSkillList = [];
@@ -3086,6 +3097,165 @@ function buildProgressLedger(episodeBlocks, recentN){
     });
     return lines.join("\n");
 }
+/* ===== ★ 长剧归档（每写满 20 集自动摘要，减少上下文吃满导致的复读死循环）=====
+   设计要点：
+   · 计数用"集合差"：collectWrittenEpisodeSet()（实际写出的集号）− mfArchives（已归档集号），
+     用户手动增删集后自动同步，不依赖独立累加计数器。
+   · 归档列表权威副本存 IndexedDB 项目产物记录的 archives 字段（跨会话、容量足），内存 mfArchives 为镜像。
+   · 摘要调用是"独立请求"：system 用归档助手提示词本身，绝不注入编剧 Skill（铁律 3 禁止输出解读/总结）；
+     固定 thinking=false / temperature=0.2 / max_tokens=6000 / stream=false；失败只弹窗不阻断。 */
+const MF_ARCHIVE_BATCH = 20;
+function mfArchivedEpisodeSet(){
+    const set = new Set();
+    mfArchives.forEach(a=>{
+        const from = parseInt(a && a.from,10), to = parseInt(a && a.to,10);
+        if(from>=1 && to>=from && to<=500){ for(let n=from;n<=to;n++) set.add(n); }
+    });
+    return set;
+}
+function mfUnarchivedEpisodeNos(){
+    const archived = mfArchivedEpisodeSet();
+    const written = (typeof collectWrittenEpisodeSet==="function") ? collectWrittenEpisodeSet() : new Set();
+    return Array.from(written).filter(n=>!archived.has(n)).sort((a,b)=>a-b);
+}
+/* 取待归档集的权威正文：用户手动编辑过的稿优先，与下载/续写同一口径 */
+function mfBuildArchiveInput(nos){
+    const found = new Map();
+    try{
+        collectAllAiOutputs().forEach(it=>{
+            const p = parseScriptBlocks(it.text);
+            if(!p || !p.episodes) return;
+            nos.forEach(n=>{
+                if(p.episodes.has(n) && (it.manual || !found.has(n))) found.set(n, p.episodes.get(n));
+            });
+        });
+    }catch(e){}
+    return nos.map(n=>found.get(n) || ("【第"+n+"集正文未找到】")).join("\n\n");
+}
+function mfArchivePrompt(from,to,strictFixed){
+    if(strictFixed){
+        return "你是漫剧剧本归档助手，对下面20集剧本做浓缩连续摘要，必须完整保留：全部人物设定、人物关系、当前角色状态、已埋下伏笔、未回收钩子、世界观规则、时间线、核心冲突，删掉细碎对话描写，只保留主线剧情走向；输出格式为【第1~20集归档摘要】，文本简洁，方便后续续写剧本时读取作为前置上下文。";
+    }
+    return "你是漫剧剧本归档助手，对下面第"+from+"~"+to+"集剧本做浓缩连续摘要，必须完整保留：全部人物设定、人物关系、当前角色状态、已埋下伏笔、未回收钩子、世界观规则、时间线、核心冲突，删掉细碎对话描写，只保留主线剧情走向；输出格式为【第"+from+"~"+to+"集归档摘要】，文本简洁，方便后续续写剧本时读取作为前置上下文。";
+}
+/* 归档列表写入当前项目的历史产物记录（metadata.archives），不新建记录、不动 aiResult */
+function mfSaveArchives(){
+    try{
+        let all = readHistoryRecords();
+        if(!Array.isArray(all)) all = [];
+        let idx = mfProjectId ? all.findIndex(r=>r && r.projectId===mfProjectId) : -1;
+        if(idx<0 && typeof mfProjectFingerprint==="function"){
+            const fp = mfProjectFingerprint();
+            if(fp && fp.title) idx = all.findIndex(r=>mfRecordMatchesProject(r, fp) && r.projectId);
+        }
+        if(idx<0){
+            /* 项目还没落盘（如载入历史但未生成）：先建立记录再写归档，摘要绝不丢 */
+            try{ if(typeof saveHistoryToLocal==="function") saveHistoryToLocal(); }catch(e){}
+            all = readHistoryRecords();
+            if(!Array.isArray(all)) all = [];
+            idx = mfProjectId ? all.findIndex(r=>r && r.projectId===mfProjectId) : -1;
+        }
+        if(idx<0) return false;
+        all[idx].archives = JSON.parse(JSON.stringify(mfArchives));
+        commitHistoryRecords(all);
+        return true;
+    }catch(e){ return false; }
+}
+/* 从当前项目历史记录恢复归档列表（载入历史产物 / 页面启动 / 新项目时调用） */
+function mfLoadArchives(){
+    if(typeof MF_FRESH_SESSION!=="undefined" && MF_FRESH_SESSION){ mfArchives = []; mfRenderArchiveUI(); return; }
+    try{
+        const all = readHistoryRecords();
+        let rec = mfProjectId ? all.find(r=>r && r.projectId===mfProjectId) : null;
+        if(!rec && typeof mfProjectFingerprint==="function"){
+            const fp = mfProjectFingerprint();
+            if(fp && fp.title) rec = all.find(r=>mfRecordMatchesProject(r,fp) && Array.isArray(r.archives) && r.archives.length);
+        }
+        mfArchives = (rec && Array.isArray(rec.archives))
+            ? rec.archives.filter(a=>a && typeof a.text==="string" && a.text.trim()) : [];
+    }catch(e){ mfArchives = []; }
+    mfRenderArchiveUI();
+}
+function mfRenderArchiveUI(){
+    try{
+        const el = document.getElementById("mfArchiveStatus");
+        if(!el) return;
+        if(!mfArchives.length){
+            el.textContent = "已归档：暂无";
+            el.title = "每写完 "+MF_ARCHIVE_BATCH+" 集正文会自动生成摘要并归档；也可点右侧按钮立即归档";
+        }else{
+            el.textContent = "已归档：" + mfArchives.map(a=>"第"+a.from+"-"+a.to+"集").join("、") + "摘要";
+            el.title = "这些集的原文已从续写上下文替换为归档摘要；最近未归档的集仍保留原文";
+        }
+    }catch(e){}
+}
+/* 独立摘要调用：固定参数、独立 system，失败弹窗但不阻断任何生成流程 */
+async function mfGenerateArchive(force){
+    if(typeof currentSkillKey!=="undefined" && currentSkillKey!=="a"){
+        alert("请先在上方加载【剧本创作助手V5】再归档（归档只针对剧本正文）。"); return false;
+    }
+    const un = mfUnarchivedEpisodeNos();
+    if(!un.length){
+        if(force) alert("当前窗口没有可归档的剧本正文。请先写出至少一集完整正文。");
+        return false;
+    }
+    if(!force && un.length < MF_ARCHIVE_BATCH) return false;   /* 自动档：不足 20 集不触发 */
+    const nos = un.slice(0, MF_ARCHIVE_BATCH);
+    const from = nos[0], to = nos[nos.length-1];
+    const strictFixed = !force && nos.length===MF_ARCHIVE_BATCH && from===1 && to===MF_ARCHIVE_BATCH;
+    const input = mfBuildArchiveInput(nos);
+    if(!input || !input.trim()){ if(force) alert("未取到这些集的正文，无法归档。"); return false; }
+    const prompt = mfArchivePrompt(from,to,strictFixed);
+    const userMsg = prompt + "\n\n—— 需归档剧本原文（第"+from+"~"+to+"集）——\n" + input;
+    let url, headers, model, body;
+    try{
+        if(typeof computeMode!=="undefined" && computeMode==="local"){
+            url = mfChatUrl(mfCurrentBase()); headers = mfLocalHeaders(); model = localModelName || "local";
+            /* thinking=false：本地走 MF_NO_THINK 同款字段，绝不带用户的预算档位 */
+            body = { model, messages:[{role:"user",content:userMsg}], temperature:0.2, max_tokens:6000,
+                     stream:false, chat_template_kwargs:{ enable_thinking:false } };
+        }else if(typeof computeMode!=="undefined" && computeMode==="api"){
+            if(!inpEndpoint.value.trim() || !inpKey.value.trim() || !inpModel.value.trim()){
+                if(force) alert("归档需要先在左栏配置好第三方 API 地址 / Key / 模型。"); return false;
+            }
+            url = inpEndpoint.value.trim();
+            headers = { "Content-Type":"application/json", "Authorization":"Bearer " + inpKey.value.trim() };
+            model = inpModel.value.trim();
+            body = { model, messages:[{role:"user",content:userMsg}], temperature:0.2, max_tokens:6000, stream:false };
+        }else{
+            if(force) alert("【漫流算力】尚未开放，请先在左栏切换到「本机算力」或「第三方API」再归档。");
+            return false;
+        }
+        const ctl = new AbortController();
+        const timer = setTimeout(()=>ctl.abort(), 180000);
+        let text = "";
+        try{
+            const r = await fetch(mfProxyUrl(url), { method:"POST", headers, signal:ctl.signal, body:JSON.stringify(body) });
+            if(!r.ok){ const t = await r.text().catch(()=>""); throw new Error("HTTP "+r.status+" "+t.slice(0,160)); }
+            const j = await r.json();
+            text = String((j && j.choices && j.choices[0] && j.choices[0].message
+                    && (j.choices[0].message.content || j.choices[0].message.reasoning_content)) || "").trim();
+        }finally{ clearTimeout(timer); }
+        if(!text) throw new Error("摘要接口返回为空");
+        mfArchives.push({ from, to, text, at:Date.now() });
+        mfSaveArchives();
+        mfRenderArchiveUI();
+        append("✅ 已归档第 "+from+"~"+to+" 集摘要（"+text.length+" 字）。后续续写将以这份摘要替代这些集的原文，最近未归档的集仍保留原文。", "tip");
+        return true;
+    }catch(e){
+        const msg = (e && e.message) ? e.message : String(e);
+        append("⚠️ 归档摘要生成失败："+msg+"。剧本生成不受影响，可稍后点【立即生成摘要】重试。", "err");
+        alert("归档摘要生成失败："+msg+"\n\n不影响剧本继续生成，可稍后点【立即生成摘要】重试。");
+        return false;
+    }
+}
+/* 生成正常结束后调用：未归档集数达到 20 就异步归档（不 await、不阻断自动续写） */
+function mfMaybeAutoArchive(){
+    if(typeof currentSkillKey==="undefined" || currentSkillKey!=="a") return;
+    if(mfUnarchivedEpisodeNos().length >= MF_ARCHIVE_BATCH){
+        try{ mfGenerateArchive(false); }catch(e){}
+    }
+}
 function buildContinuationContext(fullText, writtenSetOpt){
     const s = String(fullText || "").trim();
     /* 降级重试时本轮 fullText 为空，但只要有全局已写集号/权威大纲，就仍要构造精简上文 */
@@ -3105,22 +3275,34 @@ function buildContinuationContext(fullText, writtenSetOpt){
         outline = outline.slice(0, MF_CTX_OUTLINE_MAX)
                 + "\n…（大纲摘录已截断，仅保留前 " + MF_CTX_OUTLINE_MAX + " 字；续写时严格沿用其中剧名/人物/画幅/设定）";
     }
-    /* 正文只带最后 MF_CTX_RECENT_EPISODES 集，用于衔接语气与剧情进度；更早的集只进"集号清单"，不给正文。 */
+    /* 正文只带最后 MF_CTX_RECENT_EPISODES 集，用于衔接语气与剧情进度；更早的集只进"集号清单"，不给正文。
+       ★ 归档增强：已归档集的原文从"完整正文"里剥离，改由下方"归档摘要"段替代；
+          未归档的集（不足一批的新稿）继续保留原文，保证衔接不丢细节。 */
+    const archivedSet = (typeof mfArchivedEpisodeSet==="function") ? mfArchivedEpisodeSet() : new Set();
     let recent = "";
     if(titleIdx.length){
         const episodes = [];
         for(let i=0;i<titleIdx.length;i++){
+            const no = parseInt((lines[titleIdx[i]].match(/第\s*(\d+)\s*集/)||[])[1],10);
             const start = titleIdx[i];
             let end = (i+1 < titleIdx.length) ? titleIdx[i+1] : lines.length;
             let endMark = -1;
             for(let j=start+1;j<end;j++){ if(endRe.test(lines[j])){ endMark = j; break; } }
-            episodes.push(lines.slice(start, endMark >= 0 ? endMark+1 : end).join("\n").trim());
+            episodes.push({ no, text:lines.slice(start, endMark >= 0 ? endMark+1 : end).join("\n").trim() });
         }
-        recent = episodes.slice(-MF_CTX_RECENT_EPISODES).join("\n\n");
+        const fresh = episodes.filter(ep=>!(ep.no>=1 && archivedSet.has(ep.no)));
+        recent = fresh.slice(-MF_CTX_RECENT_EPISODES).map(ep=>ep.text).join("\n\n");
     }else if(!authoritative){
         /* 无集标题、无大纲：非标准结构的兜底也要封顶，防整段全文灌入 */
         recent = s.slice(0, MF_CTX_OUTLINE_MAX);
     }
+    /* ★ 已归档集的连续摘要：原文已从上方剥离，用它顶替，人物/关系/伏笔/钩子/世界观/时间线全程在线。 */
+    let archiveBlock = "";
+    try{
+        if(Array.isArray(mfArchives) && mfArchives.length){
+            archiveBlock = mfArchives.map(a=>String(a && a.text || "").trim()).filter(Boolean).join("\n\n");
+        }
+    }catch(e){}
     /* 全局已写集号：优先用传入的窗口集合（跨批累积），否则退回本批文本扫描。 */
     const written = writtenSetOpt || new Set(scanEpisodeNumbers(s));
     const writtenList = Array.from(written).sort((a,b)=>a-b);
@@ -3147,6 +3329,10 @@ function buildContinuationContext(fullText, writtenSetOpt){
     let out = "【本剧已写部分（续写上文，供衔接）】\n"
         + "—— 大纲与设定摘录（含画幅/人物/世界观，沿用，不要重出）——\n"
         + (outline || "（此前未单独出大纲，按下方已写集沿用设定）") + "\n\n";
+    if(archiveBlock){
+        out += "—— 已归档集数的连续摘要（这些集的原文已移出上下文，以本摘要为准，"
+             + "严禁把摘要里已推进的伏笔/冲突当成新情节再演）——\n" + archiveBlock + "\n\n";
+    }
     if(roadmap){
         out += "—— 全剧剧情路线图（大纲分集规划，每集该写什么；这是规划参考，不是禁写清单）——\n"
             + roadmap + "\n\n";
@@ -3160,7 +3346,8 @@ function buildContinuationContext(fullText, writtenSetOpt){
         + "★ 严禁把已经推进过的情节点（如身份已揭晓、证据已找到、某人已登场）当成新情节再演一遍，"
         + "也严禁整段整场地复读上文——这会让剧情原地打转。"
         + "注意：口头禅、标志性动作、系列化套路与反复玩梗属于正常创作手法，不受此限制，该用就用。）\n\n"
-        + "—— 最近 " + MF_CTX_RECENT_EPISODES + " 集完整正文（衔接语气与剧情进度）——\n" + recent;
+        + "—— 最近 " + MF_CTX_RECENT_EPISODES + " 集完整正文（衔接语气与剧情进度；已归档集以摘要为准）——\n"
+        + (recent || "（最近集均已归档，请以以上归档摘要与进度台账衔接）");
     return out;
 }
 /* D｜写后机械复读/死循环检测（只报警，不改内容、不阻断）。
@@ -5288,6 +5475,10 @@ function loadHistoryRecordToChat(){
     mfResetDailyState();   /* 载入历史即切换项目现场，日常记忆不跨项目带过去 */
     /* 切到这条历史产物的项目身份：载入后继续写/修改，都更新这一条，不新建产物 */
     mfProjectId = typeof rec.projectId === "string" && rec.projectId ? rec.projectId : "";
+    /* 归档列表随项目走：载入历史后恢复该项目的归档摘要，续写上下文里正确顶替旧集原文 */
+    if(Array.isArray(rec.archives)) mfArchives = rec.archives.filter(a=>a && typeof a.text==="string");
+    else mfArchives = [];
+    mfRenderArchiveUI();
     fileStore = Array.isArray(rec.fileStore) ? rec.fileStore : [];
     renderFileList();
     updateRefBadge();
@@ -7931,6 +8122,13 @@ async function sendMessage(autoSourceText) {
         if (completed && !useDailyText && !onlyReasoning && aiMsgDom && aiMsgDom.isConnected && !chatBox.dataset.stoppedDraft) setBaseMsg(aiMsgDom, true);
         const completedNormally = completed && !chatBox.dataset.stoppedDraft;
         const interruptedDraft = !!mfInterruptReason && !chatBox.dataset.stoppedDraft;  /* 非用户停止的中断 */
+        /* ★ 长剧归档：正常吐完且未中断、非日常态，未归档集数达到 20 就异步生成摘要。
+           放在此处：① saveHistoryToLocal 已执行（记录落盘，归档才有写入目标）；
+           ② completedNormally/interruptedDraft/onlyReasoning 均已定义，无 TDZ 风险；
+           ③ 不 await，与下一批续写并行，绝不阻断生成。 */
+        if (completedNormally && !interruptedDraft && !useDailyText && !onlyReasoning){
+            try{ mfMaybeAutoArchive(); }catch(e){}
+        }
         const interruptReason = mfInterruptReason;
         mfInterruptReason = "";
         delete chatBox.dataset.stoppedDraft;
@@ -8625,8 +8823,19 @@ function initUI(){
     if(downloadHistoryRecordBtn) downloadHistoryRecordBtn.addEventListener("click", downloadHistoryRecord);
     const newSessionFromHistoryBtnEl = document.getElementById("newSessionFromHistoryBtn");
     if(newSessionFromHistoryBtnEl) newSessionFromHistoryBtnEl.addEventListener("click", newSessionFromHistory);
+    /* 归档：手动按钮 + 启动时恢复归档列表（等 IndexedDB 权威历史就绪后再读，避免读到旧镜像） */
+    const archiveBtn = document.getElementById("mfArchiveBtn");
+    if(archiveBtn) archiveBtn.addEventListener("click", async ()=>{
+        if(isGenerating()){ alert("生成中暂不归档，请等本轮吐字结束。"); return; }
+        archiveBtn.disabled = true;
+        try{ await mfGenerateArchive(true); }finally{ archiveBtn.disabled = false; }
+    });
     renderHistoryBar();                 /* 先用 localStorage 镜像即时渲染（若有） */
-    if(typeof initHistoryFromDB === "function") initHistoryFromDB();  /* 再异步从 IndexedDB 恢复权威历史（长剧不丢） */
+    if(typeof initHistoryFromDB === "function"){
+        const hp = initHistoryFromDB();
+        if(hp && typeof hp.then === "function") hp.then(()=>{ try{ mfLoadArchives(); }catch(e){} });
+        else { try{ mfLoadArchives(); }catch(e){} }
+    }else{ try{ mfLoadArchives(); }catch(e){} }
 
     plusUploadBtn.addEventListener("click", ()=> fileInput.click());
     fileInput.onchange = async (e) => {
