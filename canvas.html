@@ -6024,6 +6024,13 @@ function cvStripComfyReferences(work,m,input){
        prefix 口径会命中 REF_FIELD_RE，旧逻辑看到字符串就 delete，导致 ComfyUI 报
        required_input_missing: ref_image_size。同类 size/mode/scale 配置一并保护。 */
     const REF_CFG_FIELD_RE=/^(ref_image_size|ref_image_mode|ref_image_scale|ref_video_size|ref_audio_size|image_size|video_size)$/i;
+    /* ★ 结构性图像处理节点：image 输入是必经链路，不是可替换参考。
+       outpaint / resize / 编码 / 混合等节点若被当成"参考字段"清理，下游会直接报
+       required_input_missing: image（实测 ImagePadForOutpaintTargetSize 即此情况）。
+       这类节点的 image 字段及其上游载入节点一律不参与预置参考清理。 */
+    const STRUCTURAL_IMG_CONSUMER=/^(ImagePadForOutpaint|ImageResize|ImageScale|ImageCrop|ImageBlend|ImageComposite|VAEEncode|ImageInvert|BatchImages|ImageToLatent)/i;
+    const isStructuralImgNode=node=>!!(node&&STRUCTURAL_IMG_CONSUMER.test(String(node.class_type||"")));
+    const isImageInputField=f=>/^(image|images|pixels)$/i.test(f);
     /* 会被画布连入覆盖的节点 id：每类取前 N 个（N=画布连入数），保留它们作写入通道 */
     const imgCnt=(input&&input.images||[]).length, audCnt=(input&&input.audios||[]).length, vidCnt=(input&&input.videos||[]).length;
     const keepIds=new Set();
@@ -6056,6 +6063,23 @@ function cvStripComfyReferences(work,m,input){
         if(keepIds.has(id)) return false;
         return hasChannel[loaderKind(id)]===true;   /* 该类无写入通道 → 不删，保留原样 */
     }));
+    /* ★ 必经链路保护：若某个待删载入节点被图像处理节点的 image 输入引用，
+       删掉它就会让该节点缺必填 image（报错 node_errors: ImagePadForOutpaintTargetSize / image）。
+       注意不能只保护 keepIds：新导入的 outpaint 工作流里，主图载入节点未必排在映射第一位，
+       映射只保留前 N 个时它恰好被当成"多余预置节点"删掉。这里按实际连线反向保护。 */
+    Object.keys(work||{}).forEach(id=>{
+        const node=work[id];
+        if(!isStructuralImgNode(node)) return;
+        const ins=node.inputs||{};
+        Object.keys(ins).forEach(f=>{
+            if(!isImageInputField(f)) return;
+            const v=ins[f];
+            const refs=Array.isArray(v)?(Array.isArray(v[0])?v:[v]):[];
+            refs.forEach(r=>{
+                if(Array.isArray(r)&&removeIds.has(String(r[0]))) removeIds.delete(String(r[0]));
+            });
+        });
+    });
     /* 保留节点：清空其预置默认文件名，等待下方写入画布素材覆盖 */
     keepIds.forEach(id=>{
         const node=work[id];
@@ -6069,8 +6093,10 @@ function cvStripComfyReferences(work,m,input){
     Object.keys(work||{}).forEach(id=>{
         const node=work[id];
         if(!node||!node.inputs) return;
+        const structuralImg=isStructuralImgNode(node);
         Object.keys(node.inputs).forEach(f=>{
             if(REF_CFG_FIELD_RE.test(f)) return;   /* 必填配置枚举，不是预置参考文件名 */
+            if(structuralImg&&isImageInputField(f)) return;   /* ★ 必经链路 image：保留预置连线/文件名，不清空 */
             if(!REF_FIELD_RE.test(f)) return;
             const v=node.inputs[f];
             if(Array.isArray(v)&&v.length>=1&&!Array.isArray(v[0])){
