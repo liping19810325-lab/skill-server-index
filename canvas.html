@@ -6007,109 +6007,26 @@ function applyComfySpec(wf,d,kindVideo){
     }
     return msgs.join(" · ");
 }
-/* ===== 本机算力 ComfyUI：提交前剥离「工作流 JSON 导出时自带的」参考（图/声音/视频） =====
-   规则：导出工作流里预置的参考（如 Qwen Image 2.1 的 clothing top.png 衬衫）一律不采用；
-         但画布上用户主动连入的参考要照常传给 ComfyUI。
-   难点：LoadImage/LoadAudio/LoadVideo 既是预置图的载体，也是画布参考的写入通道，不能无差别删除。
-   做法：按每类「画布连入数量」决定保留前 N 个载入节点供下方写入覆盖（并先清空其预置默认文件名），
-         其余预置载入节点连同下游连线一起清除；非载入类节点上的预置参考字段（字符串文件名）也清空。
-         这样：没连参考→该类载入节点全清，工作流走纯文/图生成；连了参考→保留对应节点并写入画布素材。
-   提示词 / seed / 画幅 / 输出节点一律不碰。返回清除的预置载入节点数。 */
+/* ===== 本机算力 ComfyUI：提交前的通用兼容处理 =====
+   画布对任何用户导入的工作流，一律「只写入、不删改」：
+   - 用户连入的图/声音/视频，按映射写入前 N 个载入节点（在 genComfy 里完成）；
+   - 工作流自带的载入节点全部原样保留，不删节点、不清连线、不清字段。
+   早期版本会删除"多余的预置载入节点"，但 API JSON 无法区分"可替换预置参考"与
+   "必经链路的一环"（outpaint/resize/编码/多参考编辑），按节点名白名单治标不治本，
+   换插件即断链（required_input_missing）。现改为通用不删改策略，兼容任意第三方节点。
+   本函数只做少量兜底修正（H3 必填枚举、KJ 缩放 GPU 兼容），提示词/seed/画幅/输出不碰。
+   返回 0 表示未剥离任何节点（兼容调用处状态显示）。 */
 function cvStripComfyReferences(work,m,input){
-    const LOADER_RE=/^(LoadImage|LoadImageMask|VHS_LoadImage|LoadImageUpload|ImageLoad|ImageInput|ImageFromBase|LoadAudio|VHS_LoadAudio|VHS_LoadAudioUpload|AudioLoad|LoadVideo|VHS_LoadVideo|VideoLoad)/i;
-    /* 参考字段：含多参考列表 ref_audios/ref_videos，及单值 image_N/ref_image/start_video 等 */
-    const REF_FIELD_RE=/^(image|image_\d+|start_image|ref_image|reference_image|image_1|image_file|audio|audio_\d+|audio_file|sound|music|video|video_\d+|video_file|start_video|ref_audio|ref_audios|ref_video|ref_videos|ref_video_audios)/i;
-    /* 配置字段白名单：名字以 ref_image 等参考词开头，但值是枚举/配置而非素材文件名，绝不能删。
-       MiniMaxH3ReferenceToVideo.ref_image_size 是必填 COMBO(默认 "match")，
-       prefix 口径会命中 REF_FIELD_RE，旧逻辑看到字符串就 delete，导致 ComfyUI 报
-       required_input_missing: ref_image_size。同类 size/mode/scale 配置一并保护。 */
-    const REF_CFG_FIELD_RE=/^(ref_image_size|ref_image_mode|ref_image_scale|ref_video_size|ref_audio_size|image_size|video_size)$/i;
-    /* ★ 结构性图像处理节点：image 输入是必经链路，不是可替换参考。
-       outpaint / resize / 编码 / 混合等节点若被当成"参考字段"清理，下游会直接报
-       required_input_missing: image（实测 ImagePadForOutpaintTargetSize 即此情况）。
-       这类节点的 image 字段及其上游载入节点一律不参与预置参考清理。 */
-    const STRUCTURAL_IMG_CONSUMER=/^(ImagePadForOutpaint|ImageResize|ImageScale|ImageCrop|ImageBlend|ImageComposite|VAEEncode|ImageInvert|BatchImages|ImageToLatent)/i;
-    const isStructuralImgNode=node=>!!(node&&STRUCTURAL_IMG_CONSUMER.test(String(node.class_type||"")));
-    const isImageInputField=f=>/^(image|images|pixels)$/i.test(f);
-    /* 会被画布连入覆盖的节点 id：每类取前 N 个（N=画布连入数），保留它们作写入通道 */
-    const imgCnt=(input&&input.images||[]).length, audCnt=(input&&input.audios||[]).length, vidCnt=(input&&input.videos||[]).length;
-    const keepIds=new Set();
-    const markKeep=(nodes,cnt)=>{
-        for(let i=0;i<Math.min(cnt||0,(nodes||[]).length);i++){
-            const cfg=nodes[i];
-            if(cfg&&cfg.node&&work[cfg.node]) keepIds.add(String(cfg.node));
-        }
-    };
-    markKeep(m&&m.imageNodes,imgCnt);
-    markKeep(m&&m.audioNodes,audCnt);
-    markKeep(m&&m.videoNodes,vidCnt);
-    /* 载入类节点里，不在保留集的 = 纯预置参考 → 删除。
-       但「画布没连入该类素材」时，工作流自带的该链路（如 LoadImage→ImageResizeKJv2→H3）
-       是必经链路，删掉会让下游必填 image/video/audio 断链 → ComfyUI 报 required_input_missing。
-       规格允许只用图、或只用视频，所以没连入的那一类必须原样保留，不能清理。 */
-    const loaderIds=Object.keys(work||{}).filter(id=>LOADER_RE.test(String((work[id]||{}).class_type||"")));
-    const loaderKind=id=>{
-        const cls=String((work[id]||{}).class_type||"");
-        if(/LoadAudio|AudioLoad|AudioInput/i.test(cls)) return "audio";
-        if(/LoadVideo|VideoLoad|VideoInput/i.test(cls)) return "video";
-        return "image";
-    };
-    /* 每类是否有有效写入通道：只有该类 keepIds 非空（能接收画布素材）时，
-       才允许删除该类多余的预置载入节点。否则（没连入该类、或映射失效没找到通道）
-       保留该类全部载入节点原样——否则会把必经链路的下游必填字段切断。 */
-    const hasChannel={image:false,audio:false,video:false};
-    loaderIds.forEach(id=>{ if(keepIds.has(id)) hasChannel[loaderKind(id)]=true; });
-    const removeIds=new Set(loaderIds.filter(id=>{
-        if(keepIds.has(id)) return false;
-        return hasChannel[loaderKind(id)]===true;   /* 该类无写入通道 → 不删，保留原样 */
-    }));
-    /* ★ 必经链路保护：若某个待删载入节点被图像处理节点的 image 输入引用，
-       删掉它就会让该节点缺必填 image（报错 node_errors: ImagePadForOutpaintTargetSize / image）。
-       注意不能只保护 keepIds：新导入的 outpaint 工作流里，主图载入节点未必排在映射第一位，
-       映射只保留前 N 个时它恰好被当成"多余预置节点"删掉。这里按实际连线反向保护。 */
-    Object.keys(work||{}).forEach(id=>{
-        const node=work[id];
-        if(!isStructuralImgNode(node)) return;
-        const ins=node.inputs||{};
-        Object.keys(ins).forEach(f=>{
-            if(!isImageInputField(f)) return;
-            const v=ins[f];
-            const refs=Array.isArray(v)?(Array.isArray(v[0])?v:[v]):[];
-            refs.forEach(r=>{
-                if(Array.isArray(r)&&removeIds.has(String(r[0]))) removeIds.delete(String(r[0]));
-            });
-        });
-    });
-    /* 保留节点：清空其预置默认文件名，等待下方写入画布素材覆盖 */
-    keepIds.forEach(id=>{
-        const node=work[id];
-        if(!node||!node.inputs) return;
-        Object.keys(node.inputs).forEach(f=>{
-            if(REF_CFG_FIELD_RE.test(f)) return;   /* 必填配置枚举，不是预置参考文件名 */
-            if(REF_FIELD_RE.test(f)&&typeof node.inputs[f]==="string") delete node.inputs[f];
-        });
-    });
-    /* 全工作流：断开指向被删节点的连线；清空参考字段里的字符串文件名；剔除连线列表中指向被删节点的项 */
-    Object.keys(work||{}).forEach(id=>{
-        const node=work[id];
-        if(!node||!node.inputs) return;
-        const structuralImg=isStructuralImgNode(node);
-        Object.keys(node.inputs).forEach(f=>{
-            if(REF_CFG_FIELD_RE.test(f)) return;   /* 必填配置枚举，不是预置参考文件名 */
-            if(structuralImg&&isImageInputField(f)) return;   /* ★ 必经链路 image：保留预置连线/文件名，不清空 */
-            if(!REF_FIELD_RE.test(f)) return;
-            const v=node.inputs[f];
-            if(Array.isArray(v)&&v.length>=1&&!Array.isArray(v[0])){
-                if(removeIds.has(String(v[0]))){ delete node.inputs[f]; return; }
-            }
-            if(typeof v==="string"){ delete node.inputs[f]; return; }
-            if(Array.isArray(v)&&v.length&&Array.isArray(v[0])){
-                const kept=v.filter(it=>!(Array.isArray(it)&&removeIds.has(String(it[0]))));
-                if(kept.length!==v.length){ if(kept.length) node.inputs[f]=kept; else delete node.inputs[f]; }
-            }
-        });
-    });
-    removeIds.forEach(id=>{ delete work[id]; });
+    /* ===== 通用原则（v2，刻意不依赖任何节点名白名单）=====
+       画布只按映射「写入用户连入的素材」，绝不删除节点、绝不清理连线、绝不删除字段。
+       原因：同一个 LoadImage 在不同工作流里既可能是"可替换的预置参考"，也可能是
+       "必经链路的一环"（outpaint / resize / 编码 / 多参考编辑 / 任意第三方节点）。
+       导出的 API JSON 没有元信息能区分二者，任何基于节点名的白名单都只能覆盖见过的机型，
+       换一个插件就失效（实测自定义 outpaint 节点会被误删 → required_input_missing）。
+       因此：用户连入的素材由 genComfy 按 m.imageNodes/audioNodes/videoNodes 顺序写入前 N 个
+       载入节点；其余节点原样保留——预置参考是否参与生成，由用户在 ComfyUI 里自己整理。
+       这样生图 / 生视频 / 图片编辑 / 任何第三方节点都不会被画布切断链路。
+       返回 0 表示没有剥离任何节点（保留返回值兼容调用处状态显示）。 */
     /* 兜底：MiniMaxH3ReferenceToVideo 新版把 ref_image_size 设为必填 COMBO(match/max)，
        旧导出或清理误删都会导致 ComfyUI 报 required_input_missing。缺则补官方默认 "match"。 */
     Object.keys(work||{}).forEach(id=>{
@@ -6133,7 +6050,7 @@ function cvStripComfyReferences(work,m,input){
         ins.upscale_method="bicubic";
         try{ console.warn("[画布兼容] 节点 "+id+" 的 lanczos 在 GPU 上不可用，已降级为 bicubic（如需保留 lanczos 请把该节点 device 设为 cpu）。"); }catch(e){}
     });
-    return removeIds.size;
+    return 0;   /* 通用策略：从不删除节点，兼容调用处对剥离数量的显示 */
 }
 /* ===== ComfyUI 生成进度 / 耗时映射 =====
    · 排队位置：轮询 /queue，新版条目 [number, prompt_id, prompt, meta, outputs]（id 在 e[1]），
