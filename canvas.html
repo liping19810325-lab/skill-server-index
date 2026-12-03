@@ -1847,7 +1847,7 @@ function paintAudios(list,n){
         meta.textContent=(a.duration?fmtDuration(a.duration)+" · ":"")+(a.size?fmtSize(a.size):(a.remote?"直链":""));
         const rm=document.createElement("button"); rm.className="a-rm"; rm.textContent="×"; rm.title="移除这段音频";
         rm.addEventListener("click",e=>{ e.stopPropagation(); n.data.audios.splice(i,1); paintAudios(list,n); scheduleSave(); });
-        top.insertBefore(badge,name); top.appendChild(name); top.appendChild(meta); top.appendChild(rm); item.appendChild(top);
+        top.appendChild(name); top.appendChild(meta); top.appendChild(rm); top.insertBefore(badge,name); item.appendChild(top);
         top.title="点击浮窗播放"; top.addEventListener("click",e=>{ e.stopPropagation(); if(Date.now()<mfMatNoClickUntil) return; openLightbox({kind:"audio",url:a.url,title:a.name||("音频 "+no)}); });
         const player=document.createElement("audio"); player.controls=true; player.preload="metadata"; player.src=a.url;
         player.addEventListener("loadedmetadata",()=>{
@@ -1874,7 +1874,7 @@ function paintAudios(list,n){
         const meta=document.createElement("span"); meta.className="a-meta"; meta.textContent="资产库";
         const rm=document.createElement("button"); rm.className="a-rm"; rm.textContent="×"; rm.title="移除这段资产库音频";
         rm.addEventListener("click",e=>{ e.stopPropagation(); n.data.assetAudios.splice(i,1); paintAudios(list,n); scheduleSave(); });
-        top.insertBefore(badge,name); top.appendChild(name); top.appendChild(meta); top.appendChild(rm); item.appendChild(top);
+        top.appendChild(name); top.appendChild(meta); top.appendChild(rm); top.insertBefore(badge,name); item.appendChild(top);
         const player=document.createElement("audio"); player.controls=true; player.preload="none"; player.src=cvAssetUrl(r.url);
         item.appendChild(player);
         cvEnableMatDrag(item,n,"assetAudios",i,()=>paintAudios(list,n));
@@ -1954,7 +1954,7 @@ function paintVideos(list,n){
         meta.textContent=(v.duration?fmtDuration(v.duration)+" · ":"")+(v.size?fmtSize(v.size):(v.remote?"直链":""));
         const rm=document.createElement("button"); rm.className="a-rm"; rm.textContent="×"; rm.title="移除这个视频";
         rm.addEventListener("click",e=>{ e.stopPropagation(); n.data.videos.splice(i,1); paintVideos(list,n); scheduleSave(); });
-        top.insertBefore(badge,name); top.appendChild(name); top.appendChild(meta); top.appendChild(rm); item.appendChild(top);
+        top.appendChild(name); top.appendChild(meta); top.appendChild(rm); top.insertBefore(badge,name); item.appendChild(top);
         top.title="点击浮窗放大播放"; top.addEventListener("click",e=>{ e.stopPropagation(); if(Date.now()<mfMatNoClickUntil) return; openLightbox({kind:"video",url:v.url,title:v.name||("视频 "+no)}); });
         const player=document.createElement("video"); player.controls=true; player.preload="metadata"; player.src=v.url;
         player.title="双击浮窗放大播放";
