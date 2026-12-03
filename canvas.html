@@ -5740,6 +5740,32 @@ function tracePromptSources(wf){
     });
     return Array.from(found.values()).sort((a,b)=>b.score-a.score).slice(0,6).map(x=>({node:x.node,field:x.field}));
 }
+/* 画布提示词落点：映射推断的 promptNodes + 工作流里「空着或像提示词」的文本字段。
+   原则：画布节点上输入的提示词优先——工作流 API 自带的提示词文本一律不参与生成。
+   做法：空的文本字段说明是「等待填入」的提示词入口，直接写画布提示词；
+   严格排除负面词节点、增强器 system 指令（长文本）、模型名/采样器/前后缀等配置枚举，
+   避免把画布提示词误写进不该写的地方导致 ComfyUI 校验失败或生成异常。 */
+function comfyPromptTargets(wf,m){
+    const neg=comfyNegativeNodes(wf);
+    const bad=/^(negative|negative_prompt|system_prompt|template|prefix|suffix|filename_prefix|ckpt_name|unet_name|vae_name|lora_name|clip_name|sampler_name|scheduler|upscale_method|device|dtype|type|sampling_mode|mtp|format|bit_depth|channels|fps|codec)$/i;
+    const instr=s=>/^\s*#|you are an? |rewrite|system prompt|prompt enhancer|输出要求/i.test(String(s||""));
+    const field=/^(prompt|positive|text|caption|description|words|source|on_false|on_true|value)$/i;
+    const out=[],seen=new Set();
+    const add=(id,f)=>{ const k=id+"|"+f; if(seen.has(k)) return; seen.add(k); out.push({node:id,field:f}); };
+    (m&&m.promptNodes||[]).forEach(t=>{ if(t&&wf[t.node]) add(t.node,t.field||"text"); });
+    Object.keys(wf||{}).forEach(id=>{
+        if(neg.has(id)) return;
+        const ins=(wf[id]||{}).inputs||{};
+        Object.keys(ins).forEach(f=>{
+            if(!field.test(f)||bad.test(f)) return;
+            const v=ins[f];
+            if(typeof v!=="string") return;
+            if(instr(v)) return;                 /* 增强器 system 指令是工作流功能逻辑，不是提示词落点 */
+            if(!v.trim()) add(id,f);             /* 空文本字段 = 等待画布提示词填入的入口 */
+        });
+    });
+    return out;
+}
 /* 反查负面提示词节点：被下游 negative / negative_prompt 输入引用的节点 id 集合 */
 function comfyNegativeNodes(wf){
     const negSet=new Set();
@@ -5906,9 +5932,9 @@ async function comfyInjectAutogrowAudio(work,audios,base,n){
     const targets=comfyH3Targets(work);
     if(!targets.length) return 0;
     const t=work[targets[0]];
-    if(!t.inputs.ref_audios||typeof t.inputs.ref_audios!=="object") t.inputs.ref_audios={};
+    /* 画布输入优先：清掉工作流 API 自带的预置 ref_audio_*，从 0 号重新注入画布声音 */
+    t.inputs.ref_audios={};
     let baseIdx=0;
-    Object.keys(t.inputs.ref_audios).forEach(k=>{ const mm=/ref_audio_(\d+)/.exec(k); if(mm) baseIdx=Math.max(baseIdx,+mm[1]+1); });
     let written=0;
     for(let i=0;i<audios.length&&baseIdx+i<3;i++){
         const a=audios[i];
@@ -5927,10 +5953,10 @@ async function comfyInjectAutogrowVideo(work,videos,base,n){
     const targets=comfyH3Targets(work);
     if(!targets.length) return 0;
     const t=work[targets[0]];
-    if(!t.inputs.ref_videos||typeof t.inputs.ref_videos!=="object") t.inputs.ref_videos={};
-    if(!t.inputs.ref_video_audios||typeof t.inputs.ref_video_audios!=="object") t.inputs.ref_video_audios={};
+    /* 画布输入优先：清掉工作流 API 自带的预置 ref_video_* / ref_video_audio_*，从 0 号重新注入画布视频 */
+    t.inputs.ref_videos={};
+    t.inputs.ref_video_audios={};
     let baseIdx=0;
-    Object.keys(t.inputs.ref_videos).forEach(k=>{ const mm=/ref_video_(\d+)/.exec(k); if(mm) baseIdx=Math.max(baseIdx,+mm[1]+1); });
     let written=0;
     for(let i=0;i<videos.length&&baseIdx+i<3;i++){
         const v=videos[i];
@@ -6080,9 +6106,9 @@ function cvStripComfyReferences(work,m,input){
        "必经链路的一环"（outpaint / resize / 编码 / 多参考编辑 / 任意第三方节点）。
        导出的 API JSON 没有元信息能区分二者，任何基于节点名的白名单都只能覆盖见过的机型，
        换一个插件就失效（实测自定义 outpaint 节点会被误删 → required_input_missing）。
-       因此：用户连入的素材由 genComfy 按 m.imageNodes/audioNodes/videoNodes 顺序写入前 N 个
-       载入节点；其余节点原样保留——预置参考是否参与生成，由用户在 ComfyUI 里自己整理。
-       这样生图 / 生视频 / 图片编辑 / 任何第三方节点都不会被画布切断链路。
+       因此：用户连入的素材由 genComfy 按 m.imageNodes/audioNodes/videoNodes 顺序
+       「覆盖全部」同类载入节点（素材不足则循环复用），工作流 API 自带的预置素材一律不参与生成。
+       只覆盖文件名字段、不删节点不清连线，生图 / 生视频 / 图片编辑 / 任何第三方节点都不会断链。
        返回 0 表示没有剥离任何节点（保留返回值兼容调用处状态显示）。 */
     /* 兜底：MiniMaxH3ReferenceToVideo 新版把 ref_image_size 设为必填 COMBO(match/max)，
        旧导出或清理误删都会导致 ComfyUI 报 required_input_missing。缺则补官方默认 "match"。 */
@@ -6193,8 +6219,9 @@ async function genComfy(n,input){
     const strippedRefs=cvStripComfyReferences(work,m,input);
     /* 提示词可能分布在多个节点（Switch 的 on_false / LLM 扩写分支 / PrimitiveString），
        全部都写一遍，才不会出现「改了提示词却仍出默认图」。 */
-    let targets=(m.promptNodes.length)?m.promptNodes
-        :(m.promptNode&&wf[m.promptNode]?[{node:m.promptNode,field:m.promptField||"text"}]:[]);
+    let targets=comfyPromptTargets(wf,m);
+    if(!targets.length&&m.promptNode&&wf[m.promptNode])
+        targets=[{node:m.promptNode,field:m.promptField||"text"}];
     /* 目标里混进负面词节点时剔除（全被剔除则保留原目标——尊重手工指定的映射） */
     const negTargets=targets.filter(t=>!comfyNegativeNodes(wf).has(t.node));
     if(negTargets.length) targets=negTargets;
@@ -6233,37 +6260,52 @@ async function genComfy(n,input){
         work[t.node].inputs[t.field||"text"]=input.prompt;
         written++;
     });
-    /* 参考写入：画布主动连入的图/声音/视频照常上传写入（预置的默认节点/字段已在上方清除）。
-       由于 cvStripComfyReferences 按连入数保留了前 N 个节点，这里的 work[cfg.node] 就是写入通道。 */
-    let imgWritten=0,audWritten=0,vidWritten=0;
+    /* 参考写入：画布输入优先——工作流 API 自带的预置素材一律不参与生成。
+       规则：画布连入的素材按映射顺序写进「全部」同类载入节点；素材数少于节点数时循环复用
+       （例：画布 2 张图 / 工作流 10 个 LoadImage → 10 个入口全部写画布图，预置图一个不剩）。
+       不删节点、不清连线：只覆盖载入节点的文件名字段，链路完整，兼容任意第三方节点。
+       画布没连该类素材时保留工作流原样（工作流自身需要这些预置素材才能跑通）。 */
+    const pick=(arr,i)=>arr.length?(arr[i%arr.length]):null;
+    const uploadMany=async(items,prefix,extOf)=>{
+        const names=[];
+        for(let i=0;i<(items||[]).length;i++){
+            const it=items[i];
+            if(!it||!it.url) continue;
+            const ext=extOf(it);
+            names.push(await comfyUploadFile(base,it.url,prefix+(i+1)+ext));
+        }
+        return names;
+    };
+    const imgNames=[];
+    for(let i=0;i<(input.images||[]).length;i++) imgNames.push(await comfyUploadImage(base,input.images[i],i));
+    let imgWritten=0;
     for(let i=0;i<(m.imageNodes||[]).length;i++){
-        if(!input.images[i]) break;
+        const src=pick(imgNames,i); if(!src) break;
         const cfg=m.imageNodes[i];
         if(!work[cfg.node]) continue;
-        const name=await comfyUploadImage(base,input.images[i],i);
         if(!work[cfg.node].inputs) work[cfg.node].inputs={};
-        work[cfg.node].inputs[cfg.field||"image"]=name;
+        work[cfg.node].inputs[cfg.field||"image"]=src;
         imgWritten++;
     }
     /* 声音 / 视频参考：同样走 /upload/image 通用通道上传，再写进 LoadAudio / LoadVideo 的文件字段 */
+    const audNames=await uploadMany(input.audios,"manflows_audio_",it=>(String(it.name||"").match(/\.[a-z0-9]+$/i)||[".mp3"])[0]);
+    let audWritten=0;
     for(let i=0;i<(m.audioNodes||[]).length;i++){
-        if(!input.audios[i]) break;
+        const src=pick(audNames,i); if(!src) break;
         const cfg=m.audioNodes[i];
-        if(!work[cfg.node]||!input.audios[i].url) continue;
-        const ext=(String(input.audios[i].name||"").match(/\.[a-z0-9]+$/i)||[".mp3"])[0];
-        const name=await comfyUploadFile(base,input.audios[i].url,"manflows_audio_"+(i+1)+ext);
+        if(!work[cfg.node]) continue;
         if(!work[cfg.node].inputs) work[cfg.node].inputs={};
-        work[cfg.node].inputs[cfg.field||"audio"]=name;
+        work[cfg.node].inputs[cfg.field||"audio"]=src;
         audWritten++;
     }
+    const vidNames=await uploadMany(input.videos,"manflows_video_",it=>(String(it.name||"").match(/\.[a-z0-9]+$/i)||[".mp4"])[0]);
+    let vidWritten=0;
     for(let i=0;i<(m.videoNodes||[]).length;i++){
-        if(!input.videos[i]) break;
+        const src=pick(vidNames,i); if(!src) break;
         const cfg=m.videoNodes[i];
-        if(!work[cfg.node]||!input.videos[i].url) continue;
-        const ext=(String(input.videos[i].name||"").match(/\.[a-z0-9]+$/i)||[".mp4"])[0];
-        const name=await comfyUploadFile(base,input.videos[i].url,"manflows_video_"+(i+1)+ext);
+        if(!work[cfg.node]) continue;
         if(!work[cfg.node].inputs) work[cfg.node].inputs={};
-        work[cfg.node].inputs[cfg.field||"video"]=name;
+        work[cfg.node].inputs[cfg.field||"video"]=src;
         vidWritten++;
     }
     (m.seedNodes||[]).forEach(s=>{
