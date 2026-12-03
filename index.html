@@ -1238,6 +1238,12 @@ function mfInputVal(){
     const v = String((typeof userInput !== "undefined" && userInput) ? userInput.value || "" : "");
     return v || mfTurnCmd;
 }
+/* ★ 轮次快照（断点续传的正确粒度 = 「吐字窗口这一轮」，剧本集数续写只是它的一个特例）：
+   点击开始/回车瞬间冻结本轮原指令原文 + 阶段判定 + 技能，跨中断/停止/刷新存活，
+   点「开始」恢复时原样带回，避免模型拿不到原指令、反过来问剧名/集数/时长/落点。
+   与 mfTurnCmd 的区别：mfTurnCmd 是本回合临时快照（finally 即清），mfTurnSnapshot 跨中断存活并随现场落盘。
+   结构：{ cmd, stagePrepOnly, stages, skillKey, at }。正常完工后清空，中断/停止/刷新时保留。 */
+let mfTurnSnapshot = null;
 let fullAiText = "";
 /* 日常对话态（未加载任何 Skill）的回复正文单独存，绝不写进 fullAiText。
    fullAiText 只代表「专业创作产物」：下载产物、送画布、技能流转弹窗、历史产物、
@@ -2545,6 +2551,10 @@ function snapshotLiveSession(){
         /* 吐字中标记：刷新/隐藏时若正在生成，记下"被打断"事实，供新页面自动断点续写。
            generating 用 abortController 判定（它只在请求存活期间非空），正常结束/用户停止都会清空。 */
         generating: !!abortController,
+        /* 轮次快照：本轮原指令原文 + 阶段判定，跨刷新存活，供「吐字窗口这一轮」断点续传。
+           深拷贝避免运行时对象被后续逻辑改动后写进快照时已失真。 */
+        mfTurnSnapshot: (typeof mfTurnSnapshot !== "undefined" && mfTurnSnapshot && typeof mfTurnSnapshot === "object")
+            ? JSON.parse(JSON.stringify(mfTurnSnapshot)) : null,
         savedAt: Date.now()
     };
 }
@@ -2594,6 +2604,10 @@ function restoreLiveSession(){
            只有"上次生成中 + 确实吐出了半截稿"才值得续；空稿没有可接的内容，交给用户重新发指令。 */
         /* 只给「专业创作产物」保留断点续写：日常聊天被刷新打断不弹创作态的续写确认稿。 */
         mfWasGenerating = !!s.generating && !!(s.fullAiText && String(s.fullAiText).trim());
+        /* 轮次快照恢复：结构合法（有非空 cmd 字符串）才接受，避免损坏快照把续传指令污染成空/乱值。 */
+        mfTurnSnapshot = (s.mfTurnSnapshot && typeof s.mfTurnSnapshot === "object"
+            && typeof s.mfTurnSnapshot.cmd === "string" && s.mfTurnSnapshot.cmd.trim())
+            ? s.mfTurnSnapshot : null;
         currentSkillKey = typeof s.currentSkillKey === "string" ? s.currentSkillKey : "";
         currentSkillName = typeof s.currentSkillName === "string" ? s.currentSkillName : "";
         currentSystemPrompt = typeof s.currentSystemPrompt === "string" ? s.currentSystemPrompt : "";
@@ -2641,6 +2655,7 @@ function clearCurrentPage(){
     abortController = null; pendingText = ""; aiMsgDom = null; baseMsgDom = null;
     fullAiText = ""; mfDailyAiText = ""; chatBox.innerHTML = "";
     mfAutoContinue = null; mfScriptGoal = null; mfInterruptReason = ""; mfWasGenerating = false; mfClarifyPending = null;
+    mfTurnSnapshot = null;   /* 轮次快照随清空本页一并丢弃，避免新对话点开始被旧指令的续传态接管 */
     /* #15：清空本页=等同新建对话，断点续写态也必须清干净，否则清空后点「开始」会被旧续写锚点接管。
        （sendQueue 已由上方 stopGenerate() 清空；画幅是面板物理按钮的全局态，按最高优先级保留不动。） */
     mfResumeMode = false; mfResumeDom = null; mfResumeUserNote = "";
@@ -3812,6 +3827,11 @@ function resumeDirective(){
 }
 function buildResumeContext(partialText){
     const p = String(partialText || "").trim();
+    /* ★ 轮次快照：断点续传不只是"剧本续写"，也可能是首轮规划（总纲/大纲/设定）在思考中/首字前就断了。
+       此时 p 为空、窗口里也没有可接的正文，旧文案"请从下一集接着写"会把模型带偏到根本不存在的集数。
+       先读快照判断本轮性质，下面据此选择"接着写正文"还是"按原指令重新执行其点名阶段"。 */
+    const snap = (typeof mfTurnSnapshot !== "undefined" && mfTurnSnapshot && typeof mfTurnSnapshot === "object") ? mfTurnSnapshot : null;
+    const prepRound = !!(snap && snap.stagePrepOnly);   // 本轮原指令只要前期阶段
     /* ★ 关键修复：以前只把"最后半截稿"当上下文交给模型，前 30 集的剧名/人物/大纲/画幅全丢了，
        模型只能凭空编新剧（用户实测：刷新后续写成全新题材）。现在按自动续写同款方式，
        聚合窗口内全部 AI 产物，构造"权威大纲 + 已写集清单 + 最近正文"的完整上文。 */
@@ -3823,6 +3843,16 @@ function buildResumeContext(partialText){
             const written = collectWrittenEpisodeSet();
             anchor = buildContinuationContext(all || extractCreativeBody(p) || p, written);
         }catch(e){ anchor = ""; }
+    }
+    /* ★ 首轮规划中断且无半截稿：本轮没有正文可"接续"，明确告诉模型按上方【用户】里的原指令
+       重新执行点名的前期阶段即可，不要问剧名/集数、也不要凭空进正文。 */
+    if(prepRound && !p){
+        return "【本轮为前期规划阶段中断续传（无已吐正文）】\n"
+            + "这一轮本就只做总纲/大纲/设定等前期规划，尚未吐出任何正文。请直接按【用户】消息里给出的本轮原始指令，"
+            + "重新执行用户点名的阶段即可：完整沿用原指令里的剧名、人物、集数划分与所有设定，不要重新发问，"
+            + "只交付用户点名的阶段，剧本正文一个字都不写，产出即停。\n\n"
+            + "—— 窗口内已交付的规划内容（若有，供沿用，不要矛盾）——\n"
+            + (anchor || "（窗口内暂无已交付的规划内容，完全以本轮原始指令为准）");
     }
     return "【本剧已写部分（断点续写上文，沿用原剧名/设定/画幅，不要重出、不要改）】\n"
         + (anchor || "（未取得结构化上文，请以「中断前已生成内容」为准并严格沿用其设定；若其中也无剧名/设定，先问用户，不要自创）")
@@ -7640,8 +7670,21 @@ async function sendMessage(autoSourceText) {
         mfAutoContinue = null;
     }
     const isAutoContinue = !!mfAutoContinue;
+    /* ★ 断点续传的正确粒度 = 「吐字窗口这一轮」：把本轮原指令原文带回，不再硬编码空话。
+       旧代码写死"从中断处继续完成本次任务"，模型拿不到用户最初输入（剧名/集数/阶段/女主设定全丢），
+       只能反过来问"剧名叫啥、写几集、每集多长"——正是用户踩的坑。现在优先读轮次快照原文。
+       保留"断点续写"框架让 resumeDirective 接管；快照里 stagePrepOnly 时明确写出阶段边界，
+       resumeDirective 开头的"用户明确指令优先"会让位，不会跨阶段写出正文。 */
+    const snapTurnCmd = (typeof mfTurnSnapshot !== "undefined" && mfTurnSnapshot && typeof mfTurnSnapshot.cmd === "string")
+        ? mfTurnSnapshot.cmd.trim() : "";
+    const snapTurnPrep = !!(typeof mfTurnSnapshot !== "undefined" && mfTurnSnapshot && mfTurnSnapshot.stagePrepOnly);
     const userCmd = isResuming
-        ? ("【断点续写】从中断处继续完成本次任务" + (mfResumeUserNote ? "\n【用户对续写的修正（最高优先级，覆盖上文对应处）】\n" + mfResumeUserNote : ""))
+        ? ("【断点续写·本轮原始指令（务必沿用，不要重新发问）】\n"
+            + (snapTurnCmd || "（原指令快照缺失，以吐字窗口已生成内容与下方要求为准）")
+            + "\n【续传要求】这是上一轮因中断未完成的同一任务，原指令如上；严格按原指令继续，"
+            + "不要重新询问剧名/集数/每集时长/分集大纲，不要另起炉灶。"
+            + (snapTurnPrep ? "\n【阶段边界·最高优先级】原指令只要前期阶段（总纲/大纲/设定/分集大纲）：只交付点名的阶段，剧本正文一个字都不写，产出即停。" : "")
+            + (mfResumeUserNote ? "\n【用户对续写的修正（最高优先级，覆盖上文对应处）】\n" + mfResumeUserNote : ""))
         : mfInputVal().trim();
     /* 日常对话态：未加载任何 Skill，且不是断点续写 / 自动续写 / 跨页接力任务。
        本分支下不注入任何专业流水线规则，只按普通聊天发请求。 */
@@ -7661,7 +7704,16 @@ async function sendMessage(autoSourceText) {
           普通修改/续写指令：若带明确集数区间也更新目标，否则保留原目标。 */
     const stagePlan = (currentSkillKey === "a" && !isAutoContinue && !isResuming)
         ? mfParseProductionStages(userCmd) : null;
-    const stagePrepOnly = !!(stagePlan && stagePlan.prepOnly);   /* 本轮只要前期阶段：不建锚点、不自动续写正文 */
+    /* ★ 续传轮的阶段边界从轮次快照读回（isResuming 时 stagePlan 不解析，否则会误判成"要写正文"）。
+       这样首轮规划中断后续传，仍锁定"只出前期阶段、正文一个字不写、产出即停"。 */
+    const stagePrepOnly = !!(stagePlan && stagePlan.prepOnly) || (isResuming && snapTurnPrep);
+    /* 把阶段判定补写进轮次快照：这样即使本轮在思考中/首字前就中断，
+       续传时也能据它继续锁定「只出前期阶段、正文一个字不写」，不会因快照丢失而跨阶段写出正文。 */
+    if(mfTurnSnapshot && !isResuming && !isAutoContinue){
+        mfTurnSnapshot.stagePrepOnly = stagePrepOnly;
+        mfTurnSnapshot.stages = (stagePlan && stagePlan.stages) ? stagePlan.stages.slice() : [];
+        mfTurnSnapshot.skillKey = currentSkillKey || "";
+    }
     if(currentSkillKey === "a" && !stagePrepOnly && !isAutoContinue && !isResuming && !isFixEpisode && !isRewind){
         const g = parseScriptGoalFromCommand(userCmd);
         const singleEpOp = typeof mfIsSingleEpisodeDirective === "function" && mfIsSingleEpisodeDirective(userCmd);
@@ -8155,6 +8207,9 @@ async function sendMessage(autoSourceText) {
         if (completed && !useDailyText && !onlyReasoning && aiMsgDom && aiMsgDom.isConnected && !chatBox.dataset.stoppedDraft) setBaseMsg(aiMsgDom, true);
         const completedNormally = completed && !chatBox.dataset.stoppedDraft;
         const interruptedDraft = !!mfInterruptReason && !chatBox.dataset.stoppedDraft;  /* 非用户停止的中断 */
+        /* ★ 用户人为停止（非内部清理）：stopGenerate 会设 stoppedDraft=1。捕获下来，
+           让"停止后点开始"也能像中断一样出续传确认稿并带回本轮原指令，而不是掉进冷启动对齐卡。 */
+        const stoppedByUser = !!chatBox.dataset.stoppedDraft;
         /* ★ 长剧归档：正常吐完且未中断、非日常态，未归档集数达到 20 就异步生成摘要。
            放在此处：① saveHistoryToLocal 已执行（记录落盘，归档才有写入目标）；
            ② completedNormally/interruptedDraft/onlyReasoning 均已定义，无 TDZ 风险；
@@ -8294,6 +8349,13 @@ async function sendMessage(autoSourceText) {
                会继承旧目标，被 maybeAutoContinue 误判成续写、凭空吐出一整批新集。
                中断场景（interruptedDraft）保留目标，供下面 mfOfferInterruptedResume / 断点续写使用。 */
             if(!interruptedDraft && mfScriptGoal) mfScriptGoal = null;
+            /* 中断确认稿统一读取本轮原指令原文（轮次快照），用于向用户展示"会按原话继续"。
+               只取前 120 字做摘要，避免长指令把确认稿撑爆；续传真正带回全文是在 sendMessage 的 userCmd。 */
+            const interpOrigCmd = (typeof mfTurnSnapshot !== "undefined" && mfTurnSnapshot && typeof mfTurnSnapshot.cmd === "string")
+                ? mfTurnSnapshot.cmd.trim() : "";
+            const interpOrigBrief = interpOrigCmd
+                ? "· 你本轮的原指令：「" + (interpOrigCmd.length > 120 ? interpOrigCmd.slice(0, 120) + "…" : interpOrigCmd) + "」\n"
+                : "";
             if(interruptedDraft && currentSkillKey === "a" && !!mfScriptGoal){
                 /* 剧本任务被意外中断：出"确认后续写"的理解稿，等用户点开始再带全文续写 */
                 mfOfferInterruptedResume(interruptReason);
@@ -8305,16 +8367,32 @@ async function sendMessage(autoSourceText) {
                 /* #8：非剧本技能中断也要兑现"点开始继续"的承诺——设 resume 确认态，
                    让下次点「开始」走断点续写分支（buildResumeContext 对非剧本返回中断前内容接着写），
                    而不是把点开始当成全新指令另起炉灶。 */
-                const brief = "检测到生成中断（" + interruptReason + "）。已生成的内容都保留在窗口里。\n"
-                    + "· 点「开始」我会带上中断前已生成的内容，接着往下完成本次任务，不另起炉灶；\n"
+                const brief = "检测到生成中断（" + interruptReason + "）。你本轮的原指令与已生成内容都保留着。\n"
+                    + interpOrigBrief
+                    + "· 点「开始」我会按这条原指令、并带上中断前已生成的内容接着完成，不另起炉灶、不重新问剧名/集数；\n"
                     + "· 若要改需求，直接把修正写进指令框再点开始。";
                 mfClarifyPending = { cmd: "【中断续写确认】继续完成本次任务", brief: brief, advice: "", resume: true };
                 append("⏸ 生成已中断，开工前先跟你确认：\n\n" + brief, "tip");
+            }else if(stoppedByUser && interpOrigCmd && !mfClarifyPending){
+                /* ★ 人为停止且本轮有原指令快照：兑现"点开始继续"——出续传确认稿，带回原话，
+                   不再掉进冷启动对齐卡去问剧名/集数/时长。pauseGenerate 已走上面的中断分支，这里兜纯 stopGenerate 场景。 */
+                const brief = "你已停止生成。本轮的原指令与已生成内容都保留着。\n"
+                    + "· 你本轮的原指令：「" + (interpOrigCmd.length > 120 ? interpOrigCmd.slice(0, 120) + "…" : interpOrigCmd) + "」\n"
+                    + "· 点「开始」我会按这条原指令、带上窗口里已生成的内容接着完成，不另起炉灶、不重新问剧名/集数；\n"
+                    + "· 若要改需求，直接把修正写进指令框再点开始；彻底放弃请用「清空本页」。";
+                mfClarifyPending = { cmd: "【续写确认】继续完成本次任务", brief: brief, advice: "", resume: true };
+                append("⏸ 已停止，开工前先跟你确认：\n\n" + brief, "tip");
             }
             /* 当前吐字结束后，自动接力执行下一条排队指令。setTimeout 让调用栈清空；
                用户点停止时队列已清空，这里自然无事可做。 */
             if(sendQueue.length) setTimeout(()=>{ drainSendQueue(); }, 0);
         }
+        /* ★ 轮次快照清理：只有"本轮真正正常吐完"才丢弃（下一轮是全新指令，不该继承旧快照）。
+           网络中断/异常/用户停止一律保留，供用户点「开始」续传时原样带回本轮原指令——
+           ★ 不能用 interruptedDraft 判断：纯用户停止时它为 false（stopGenerate 清了原因、设了 stoppedDraft），
+             会把快照误清，恰好毁掉"人为停止后续传"这个场景。completedNormally 才是可靠的"干净完成"信号。
+           注意 isResuming 的续传轮正常完成后同样清掉——任务已完成，快照使命结束。 */
+        if(completedNormally) mfTurnSnapshot = null;
     }
 }
 
@@ -8552,6 +8630,15 @@ function initUI(){
             if(typedNow){
                 mfPrefabShow(typedNow);
                 mfTurnCmd = typedNow;    /* 原文入快照：下面各分支照常能读到 */
+                /* ★ 冻结轮次快照：此刻输入框还带着原指令，一旦指令含糊或中途断网/停止/刷新，
+                   后续「点开始续传」就靠这份快照把原话原样带回，不再问剧名/集数/时长。
+                   阶段判定在 sendMessage 里补写（此处尚未解析）。
+                   ★ 若当前处于待确认态（续写确认/对齐理解稿），用户此刻输入的多半是"确认/修正"，
+                     原指令仍在旧快照里，绝不能被"1"/"改成横屏"这类词覆盖——否则又丢了原话。 */
+                const hasPendingNow = !!(typeof mfClarifyPending !== "undefined" && mfClarifyPending && typeof mfClarifyPending === "object");
+                if(!hasPendingNow || !mfTurnSnapshot){
+                    mfTurnSnapshot = { cmd: typedNow, stagePrepOnly: false, stages: [], skillKey: currentSkillKey || "", at: Date.now() };
+                }
                 try{ userInput.value = ""; }catch(e){}   /* ★ 按下即清空：指令已转移到吐字窗口 */
             }
         }
