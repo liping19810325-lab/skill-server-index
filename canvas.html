@@ -3747,7 +3747,7 @@ const skillTextCache = {};   /* 内存缓存：同一会话内每个技能只拉
 const CV_FALLBACK_SKILL = {
     b:"Seedance 2.0 生视频分镜标准：每镜头 ≤15 秒；写清画面主体、动作、运镜、光线氛围与构图；台词逐字保留，不新增剧情；以情绪转折或说话人切换分段。",
     c:"GPT Image 单条生图提示词规范：固定四段英文段名各独占一行——scene:（用途与构图）/ subject:（主体静态外观定式）/ details:（材质、光照、色彩、取景，末句写全剧统一画风）/ constraints:（硬约束与一致性）；四段各 2–5 句中文，不堆形容词；正文里禁写模型名、像素尺寸、--ar 等平台参数；不虚构外观，不改原意。只输出一条完整提示词。",
-    d:"MiniMax H3 Ref2VA 生视频分镜标准：每镜头 ≤15 秒；写清主体描述、动作时序、运镜、光影与构图；台词逐字保留，不新增剧情；以情绪转折或说话人切换分段。",
+    d:"MiniMax H3 Ref2VA 六段式单条提示词规范（技能服务器离线内置兜底，对应官方六段逐段规范）：\n1. 只输出【一条】完整提示词，严格按固定顺序写满六段；段名逐字用英文、独占一行、不加中文译名/括注/Markdown、不写成 key: value：\n1. subject_definitions　2. summary　3. retention_analysis　4. detailed_description　5. overall_soundscape　6. non_diegetic_music\n2. subject_definitions：参考图用「<Picture N> 是…的…参考图」；主体用「<Subject N> 是…」；写 2–3 个稳定静态外观特征 + 服装/发型/五官/质感。说话人写「(S1) 是…的声音身份」+ 音色/年龄感/语速/气息；若用户提供音色参考音频，必须写「如果提供了 <Audio 1>，以该音频作为声音参考，但不得复制音频中的原话」，<Audio N> 只用于音色/语气/语速，不用于音乐风格；有 <Video N> 时写只参考动作、不参考原演员身份、不使用原视频声音。\n3. summary：按播放顺序写 2–4 句连贯过程，交代第一帧状态与结尾画面，禁用「电影感/震撼/唯美」空词、禁写时间段。\n4. retention_analysis：写清角色/场景/道具/空间/动作/画面风格/对白口型七类一致性，每句台词从开口到末字在同一镜头内完整说完、句中不切镜。\n5. detailed_description：先写整体镜头设计（景别/运镜/结束构图），再分 1–3 个时间段，格式「X.X—Y.Y 秒：镜头N，一句概括」；按主体动作→表情细节→物件变化→镜头行为→台词顺序写。台词独立成行，格式「(S1) [Chinese]台词原文」，逐字来自用户原文。末尾写角色动画要求与对白与口型同步要求。\n6. overall_soundscape：环境声音/人物对白/动作音效/声音混音四类，末句固定「本组不使用任何背景配乐。」\n7. non_diegetic_music：固定写「N/A。本组不使用任何背景配乐、旋律、乐器、人声演唱或片尾乐句；画面声音仅由环境声音、人物对白与动作音效构成。」\n8. 全中文；六段英文段名、(S1)、[Chinese]、N/A、<Picture N>/<Audio N>/<Video N> 为官方固定语法、不得翻译；禁输出剧本解析/分镜表/自检/解释/代码块；只输出这一条完整提示词。",
     e:"Midjourney 单条生图提示词规范：一段连贯英文描述（约 40–80 词），按 Subject / Medium / Environment / Lighting / Color / Mood / Composition 按需取，不列字段清单；描述句禁中文、禁 :: 权重、禁量化字段；参数一律放末尾且固定顺序 --ar <画幅> --raw --sref <STYLE_REF> --no <排除项>，参数之后不得再有英文正文；禁 --q / --style raw / --v 等旧版参数。只输出一条完整提示词。",
     /* 本地 ComfyUI 工作流专用规范：技能库只有 b/c/d/e 四种第三方规范，本地工作流的模型不在其中，
        这两条内置规范让「AI提示词」在本地算力下也能把简单提示词优化成所选模型族专用格式（不请求技能服务器）。 */
@@ -3914,17 +3914,47 @@ async function aiPromptRefine(n){
     setLlmNote(n,"⏳ 目标模型「"+t.model+"」→ "+sk.label+"，正在调用大语言模型…","busy");
     try{
         let rule="把用户原文整理成结构清晰、指令明确的一条标准提示词，保留全部原意，不新增内容。";
-        /* 本地算力：规范来自内置 CV_FALLBACK_SKILL（b/c/d/e/f/g），不请求技能服务器——
-           技能库只有第三方模型的 b/c/d/e，本地 ComfyUI 工作流模型族（FLUX/Wan/可灵/混元等）以内置规范为准。 */
-        if(sk.local && sk.type && CV_FALLBACK_SKILL[sk.type]){
-            rule="下面是「"+sk.label+"」的单条提示词规范，请把它作为唯一书写标准：\n---- 单条提示词规范 ----\n"+CV_FALLBACK_SKILL[sk.type]+"\n---- 规范结束 ----";
-        }else if(sk.type){
+        /* 技能服务器上真实存在的规范 key：b=Seedance / c=GPT Image / d=MiniMax H3 六段式 / e=Midjourney。
+           关键：本地算力识别到 d（MiniMax H3 工作流）时也必须拉服务器完整六段式技能——完整技能里才有
+           <Picture N>/<Audio N>/(S1) 音色绑定规则，内置一句话版做不到，这是「男声参考不生效」的根因之一。
+           f/g 是本地 ComfyUI 工作流专用规范、服务器没有，直接用内置，避免两次 10 秒超时拖慢体验。
+           fetchSkillText 内部已做「服务器失败 → CV_FALLBACK_SKILL[type]」兜底，d 的兜底版也是六段式。 */
+        const SERVER_SKILL_TYPES=new Set(["b","c","d","e"]);
+        if(sk.type && SERVER_SKILL_TYPES.has(sk.type)){
             const got=await fetchSkillText(sk.type);
             if(got.ok){
                 rule="下面是「"+sk.label+"」技能里【单条提示词规范】章节原文，请把它作为唯一书写标准：\n---- 单条提示词规范 ----\n"+cvAiSingleRule(got.text)+"\n---- 规范结束 ----";
                 if(got.fallback) setLlmNote(n,"⏳ 技能服务器暂时不可用，已用内置精简的「"+sk.label+"」继续调用大语言模型…","busy");
             }else{
                 setStatus("技能服务器不可用，已改用内置精简规范继续","busy");
+            }
+        }else if(sk.type && CV_FALLBACK_SKILL[sk.type]){
+            /* 本地 ComfyUI 工作流专用规范（f/g）：服务器没有，用内置 */
+            rule="下面是「"+sk.label+"」的单条提示词规范，请把它作为唯一书写标准：\n---- 单条提示词规范 ----\n"+CV_FALLBACK_SKILL[sk.type]+"\n---- 规范结束 ----";
+        }
+        /* 素材感知：转换器原先只看到提示词节点的文字，不知道画布上连了哪些素材。
+           即使 H3 完整技能里有 <Audio N> 音色绑定规则，转换器也不会主动写出绑定——
+           这是「上传男声参考却仍出女声」的根因之一。这里从目标生成节点的直接连入素材统计数量，
+           注入 system，要求按规范引用真实素材（尤其音频必须绑定说话人）。
+           统计口径与生成时 collectInputs 完全一致：只认直接连到生成节点的素材。 */
+        let matHint="";
+        if(t.node && typeof collectInputs==="function"){
+            const ci=collectInputs(t.node)||{};
+            const ni=(ci.images||[]).length+(ci.assetImages||[]).length;
+            const na=(ci.audios||[]).length+(ci.assetAudios||[]).length;
+            const nv=(ci.videos||[]).length;
+            if(ni||na||nv){
+                matHint="\n\n———— 用户本次连入的参考素材（最高优先级，不得凭空增减或忽略）————\n"+
+                    "用户已在画布把素材连线到本次生成节点：参考图 "+ni+" 张、音色参考音频 "+na+" 段、动作参考视频 "+nv+" 条。这些是真实存在的素材，必须在提示词里按对应模型规范引用。\n";
+                if(sk.type==="d"){
+                    matHint+="这是 MiniMax H3 六段式任务，按以下规则把真实素材写进六段正文（不另列元数据行）：\n"+
+                        "① 每个音频按 <Audio 1>"+(na>1?"…<Audio "+na+">":"")+" 编号，在 subject_definitions 里写明是哪个说话人的音色参考，例：「(S1) 是…的声音身份……如果提供了 <Audio 1>，以该音频作为声音参考，但不得复制音频中的原话」；<Audio N> 只借音色/语气/语速，不复制原台词、不用于背景音乐。\n"+
+                        "② 每个参考图写「<Picture N> 是…的…参考图」并指明与 <Subject N> 的指向关系；参考视频写 <Video N> 并声明只参考动作/运镜、不使用原视频声音。\n"+
+                        "③ retention_analysis 里写明 <Audio N> 保留音色、忽略原台词。\n"+
+                        (na?"④ 本次有 "+na+" 段音频参考，务必写成音色绑定并指定给对应说话人；绝不能忽略不写——否则模型会用默认音色（这正是出成女声的原因）。画面人物性别与音色不必一致，按用户连入的音频音色生成。\n":"");
+                }else{
+                    matHint+="按该模型的规范把这些素材写进提示词；不要虚构未提供素材的引用标记。\n";
+                }
             }
         }
         const sys=rule+"\n\n———— 本次任务（优先级高于上面技能里的其它章节）————\n"+
@@ -3933,7 +3963,8 @@ async function aiPromptRefine(n){
             "2. 若目标是生视频模型（Seedance / MiniMax H3），这一条视频提示词内部按技能规范包含多个子分镜是允许的，但整体仍只是一条提示词，不得拆成多条分别输出。\n"+
             "3. 只采用上面给出的「单条提示词规范」（段落结构、要素顺序、参数段写法、禁混用其它模型语法等）；技能中关于「全剧资产台账必须写满」「每条资产一块」「分组输出」「逐条交付」等多条交付契约，本次一律忽略。\n"+
             "4. 严格在用户原文基础上改写：剧情、人物、场景、台词的本意一个都不改，不新增资产、剧情、台词或配乐说明；只做格式规范化与模型语法适配。\n"+
-            "5. 只输出改写后的这一条提示词正文，不要解释、标题、前后缀或代码块。";
+            "5. 只输出改写后的这一条提示词正文，不要解释、标题、前后缀或代码块。"+
+            (matHint?("\n6. 下面【用户本次连入的参考素材】是本轮真实存在的素材，必须按规范在提示词里引用；这种引用不算第 4 条禁止的「新增内容」，其优先级高于第 4 条。若本节未列出某类素材，就不要凭空写该类引用标记。"+matHint):"");
         const r=await llmSplitText(text,sys);
         if(!r.ok){
             const why=(r.tried||[]).slice(0,2).join("；")||"没有可用模型";
