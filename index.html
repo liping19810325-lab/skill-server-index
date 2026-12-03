@@ -3946,6 +3946,30 @@ function mfIsPostSkillCommand(cmd){
     if(/^[1１①一2２②二3３③三]$/.test(s)) return true;
     return mfHasRewindIntent(s);
 }
+/* ★ 识别「先输了大段创作委托、却还没加载技能」的场景（普通用户高频踩坑）。
+   窄口径：必须含剧名《…》且带创作语境，或含明确创作动词+创作对象，才挂起。
+   ——绝不能把「怎么接通本机算力」「检测这个剧本有没有重复剧情」这类问题挂起，
+     否则用户加载技能后会突然开始写剧本，误伤正常闲聊/问答。 */
+function mfLooksLikeCreationCommission(cmd){
+    const s = String(cmd||"").trim();
+    if(!s) return false;
+    /* 1) 先排除提问/检查/操作类：即便里面出现「剧本」二字也不挂起 */
+    if(/^(?:怎么|如何|为什么|为啥|能否|能不能|是否|请问|什么是|查一下|检查一下|检测|诊断|帮我看看|解释|介绍一下|翻译|对比|区别)/.test(s)) return false;
+    if(/(?:怎么|如何|为什么|能否|能不能|是否).{0,24}(?:接通|配置|设置|安装|部署|连接|使用)/.test(s)) return false;
+    if(/(?:讲什么|什么意思|是谁写的|剧情介绍|赏析|评价|怎么样)/.test(s) && !/(?:我要|我想|请|帮我|帮忙).{0,8}(?:写|做|创作|续写)/.test(s)) return false;
+    /* 2) 强信号 A：剧名书名号 + 创作语境词 */
+    const hasTitle = /《[^》]{2,60}》/.test(s);
+    const creationContext = /(?:漫剧|短剧|剧本|大纲|总纲|分集|设定|第\s*\d+\s*集|\d+\s*集|\d+\s*季|写|做|创作|续写|男主|女主|主角)/.test(s);
+    if(hasTitle && creationContext) return true;
+    /* 3) 强信号 B：明确创作动词 + 创作对象（剧/漫剧/大纲/集数等） */
+    const hasCreateVerb = /(?:我要|我想|请|帮我|帮忙|准备|打算)?\s*(?:写|创作|做|编|拍|产出|生成|续写)/.test(s);
+    const hasScriptObject = /(?:漫剧|短剧|剧本|大纲|总纲|分集|设定|第\s*\d+\s*集|\d+\s*集|\d+\s*季)/.test(s);
+    if(hasCreateVerb && hasScriptObject) return true;
+    /* 4) 规模/阶段信号只在已有剧名或创作动词时加成，避免「100集是什么概念」被误挂起 */
+    const hasScale = /(?:分|共|写|做|计划|准备)\s*[一二三四五六七八九十\d]+\s*(?:季|集)/.test(s);
+    if((hasScale || /先(?:做|出)|只要(?:大纲|总纲)/.test(s)) && (hasTitle || hasCreateVerb)) return true;
+    return false;
+}
 /* 技能加载成功后：若有「先输后加载」的挂起指令，恢复指令框并复用「开始」按钮入口自动执行。
    ★复用 sendMsgBtn.click() 而不是另写一份发送逻辑——与手动点开始走完全相同的 handler，
    确保对齐/确认/换线/续写各分支行为一致，绝不出现两条路径分叉。
@@ -8646,17 +8670,21 @@ function initUI(){
            换线提示等），finally 会自动收尾占位——保留指令回显、撤掉空 AI 气泡与计时行。
            走到 sendMessage 的分支里 mfPrefabTakeover() 已把 mfPrefabActive 置 false，不受影响。 */
         try{
-        /* ★ 先输指令、后加载技能：若当前未加载技能，而指令是 1/2/3 或换线这类确认类指令，
-           把它挂起并引导加载技能；技能加载成功后自动重新走本 handler（见 mfRunPendingSkillCommand）。
+        /* ★ 先输指令、后加载技能：若当前未加载技能，指令是 1/2/3/换线这类确认类指令，
+           或是一整段创作委托（剧名/设定/集数/阶段），都挂起并引导加载技能；
+           技能加载成功后自动重新走本 handler（见 mfRunPendingSkillCommand）。
            ★挂起标记在自动执行前已被消费清空，本 handler 被重入时不会再次命中，不会死循环。
-           普通问题（检查类/闲聊）不匹配 mfIsPostSkillCommand，行为不变。 */
+           普通问题（检查类/闲聊/怎么接通算力）两类判定都不匹配，行为不变。 */
         if(!currentSkillKey){
             const pendingTyped = mfInputVal().trim();
-            if(mfIsPostSkillCommand(pendingTyped)){
+            const isConfirmCmd = mfIsPostSkillCommand(pendingTyped);
+            const isCreation = !isConfirmCmd && mfLooksLikeCreationCommission(pendingTyped);
+            if(isConfirmCmd || isCreation){
                 mfSkillPendingCmd = { cmd: pendingTyped, at: Date.now() };
                 mfEchoSubmittedCommand(pendingTyped);   /* 指令已送出：回显到吐字窗口并清空指令框（原文已存 pending，技能加载后自动执行） */
-                append("📌 已记下你的指令「" + pendingTyped + "」。请先加载剧本技能（点上方技能按钮 → 选「在本页加载技能」），"
-                     + "加载完成后我会自动按这条指令开始，不用再输入一次。", "tip");
+                append(isCreation
+                    ? ("📌 检测到你要创作剧本：「" + (pendingTyped.length>60 ? pendingTyped.slice(0,60)+"…" : pendingTyped) + "」。请先加载【剧本创作助手】技能，加载完成后我会自动按这条指令开始，不用再输入一次。")
+                    : ("📌 已记下你的指令「" + pendingTyped + "」。请先加载剧本技能（点上方技能按钮 → 选「在本页加载技能」），加载完成后我会自动按这条指令开始，不用再输入一次。"), "tip");
                 return;   /* 原文已存 mfSkillPendingCmd，等技能加载后自动恢复执行 */
             }
         }
