@@ -6133,7 +6133,62 @@ function cvStripComfyReferences(work,m,input){
         ins.upscale_method="bicubic";
         try{ console.warn("[画布兼容] 节点 "+id+" 的 lanczos 在 GPU 上不可用，已降级为 bicubic（如需保留 lanczos 请把该节点 device 设为 cpu）。"); }catch(e){}
     });
-    return 0;   /* 通用策略：从不删除节点，兼容调用处对剥离数量的显示 */
+    return 0;   /* 本函数只做兼容兜底，不删节点；预置素材由 cvTrimComfyRefBranches 处理 */
+}
+/* ===== 画布输入优先：裁掉工作流 API 里「用不到」的预置素材分支 =====
+   工作流模板建 N 个素材入口只是为了健全功能（如 Qwen 编辑流预置 10 个 LoadImage），
+   实际用户连几张就只让几张入口工作。做法（不依赖任何节点名，通用）：
+     ① 每类素材按映射顺序取前 K 个（K=画布连入数）为「保留」，其余为「待删起点」；
+     ② 从待删起点正向求可达集 C，从保留起点正向求可达集 R；
+     ③ DEL = C - R（只服务多余素材、且不被保留链路使用的节点才删，必经链路不会被误删）；
+     ④ 清理所有指向 DEL 的连线，再删节点 —— 杜绝 required_input_missing 断链。
+   画布没连该类素材时该类全部保留（没有替换素材，删掉会让工作流缺必填输入）。 */
+function cvTrimComfyRefBranches(work,m,input){
+    const keep=new Set(), drop=[];
+    const put=(list,n)=>{
+        (list||[]).forEach((cfg,i)=>{
+            const id=cfg&&cfg.node?String(cfg.node):"";
+            if(!id||!work[id]) return;
+            if(n>0&&i<n) keep.add(id);
+            else if(n>0&&i>=n&&!keep.has(id)) drop.push(id);
+            else if(n===0) keep.add(id);   /* 没连该类素材：全部保留，不删 */
+        });
+    };
+    put(m.imageNodes,(input.images||[]).length);
+    put(m.audioNodes,(input.audios||[]).length);
+    put(m.videoNodes,(input.videos||[]).length);
+    if(!drop.length) return 0;
+    const refsOf=v=>Array.isArray(v)?(Array.isArray(v[0])?v:[v]):[];
+    const forward=(starts)=>{
+        const seen=new Set(starts),stack=[...starts];
+        while(stack.length){
+            const id=stack.pop();
+            Object.keys(work).forEach(oid=>{
+                if(seen.has(oid)) return;
+                const ins=work[oid].inputs||{};
+                const uses=Object.keys(ins).some(f=>refsOf(ins[f]).some(r=>Array.isArray(r)&&String(r[0])===id));
+                if(uses){ seen.add(oid); stack.push(oid); }
+            });
+        }
+        return seen;
+    };
+    const R=forward([...keep]), C=forward(drop);
+    const del=[...C].filter(id=>!R.has(id)&&work[id]);
+    if(!del.length) return 0;
+    const delSet=new Set(del);
+    Object.keys(work).forEach(id=>{
+        if(delSet.has(id)) return;
+        const ins=work[id].inputs||{};
+        Object.keys(ins).forEach(f=>{
+            const v=ins[f],rs=refsOf(v);
+            if(!rs.length) return;
+            if(!Array.isArray(v[0])){ if(delSet.has(String(v[0]))) delete ins[f]; return; }
+            const kept=v.filter(it=>!(Array.isArray(it)&&delSet.has(String(it[0]))));
+            if(kept.length!==v.length){ if(kept.length) ins[f]=kept; else delete ins[f]; }
+        });
+    });
+    del.forEach(id=>{ delete work[id]; });
+    return del.length;
 }
 /* ===== ComfyUI 生成进度 / 耗时映射 =====
    · 排队位置：轮询 /queue，新版条目 [number, prompt_id, prompt, meta, outputs]（id 在 e[1]），
@@ -6216,7 +6271,8 @@ async function genComfy(n,input){
        但画布上用户主动连入的图/声音/视频照常写入、传给 ComfyUI。
        cvStripComfyReferences 按每类连入数量保留写入通道节点，只删多余的预置节点与字段；
        下方原有写入逻辑保持不动。提示词 / seed / 画幅 / 输出节点不受影响。 */
-    const strippedRefs=cvStripComfyReferences(work,m,input);
+    const strippedRefs=cvStripComfyReferences(work,m,input)
+        +cvTrimComfyRefBranches(work,m,input);   /* 画布连几张素材就只保留几个入口，其余预置分支裁掉 */
     /* 提示词可能分布在多个节点（Switch 的 on_false / LLM 扩写分支 / PrimitiveString），
        全部都写一遍，才不会出现「改了提示词却仍出默认图」。 */
     let targets=comfyPromptTargets(wf,m);
@@ -6260,52 +6316,36 @@ async function genComfy(n,input){
         work[t.node].inputs[t.field||"text"]=input.prompt;
         written++;
     });
-    /* 参考写入：画布输入优先——工作流 API 自带的预置素材一律不参与生成。
-       规则：画布连入的素材按映射顺序写进「全部」同类载入节点；素材数少于节点数时循环复用
-       （例：画布 2 张图 / 工作流 10 个 LoadImage → 10 个入口全部写画布图，预置图一个不剩）。
-       不删节点、不清连线：只覆盖载入节点的文件名字段，链路完整，兼容任意第三方节点。
-       画布没连该类素材时保留工作流原样（工作流自身需要这些预置素材才能跑通）。 */
-    const pick=(arr,i)=>arr.length?(arr[i%arr.length]):null;
-    const uploadMany=async(items,prefix,extOf)=>{
-        const names=[];
-        for(let i=0;i<(items||[]).length;i++){
-            const it=items[i];
-            if(!it||!it.url) continue;
-            const ext=extOf(it);
-            names.push(await comfyUploadFile(base,it.url,prefix+(i+1)+ext));
-        }
-        return names;
-    };
-    const imgNames=[];
-    for(let i=0;i<(input.images||[]).length;i++) imgNames.push(await comfyUploadImage(base,input.images[i],i));
+    /* 参考写入：画布输入优先——多余的预置素材入口已由 cvTrimComfyRefBranches 裁掉，
+       这里只需把画布素材按映射顺序写进剩下的前 K 个入口（K=画布连入数），不多不少。 */
     let imgWritten=0;
-    for(let i=0;i<(m.imageNodes||[]).length;i++){
-        const src=pick(imgNames,i); if(!src) break;
-        const cfg=m.imageNodes[i];
-        if(!work[cfg.node]) continue;
+    for(let i=0;i<(input.images||[]).length;i++){
+        const cfg=(m.imageNodes||[])[i];
+        if(!cfg||!work[cfg.node]) continue;
+        const name=await comfyUploadImage(base,input.images[i],i);
         if(!work[cfg.node].inputs) work[cfg.node].inputs={};
-        work[cfg.node].inputs[cfg.field||"image"]=src;
+        work[cfg.node].inputs[cfg.field||"image"]=name;
         imgWritten++;
     }
     /* 声音 / 视频参考：同样走 /upload/image 通用通道上传，再写进 LoadAudio / LoadVideo 的文件字段 */
-    const audNames=await uploadMany(input.audios,"manflows_audio_",it=>(String(it.name||"").match(/\.[a-z0-9]+$/i)||[".mp3"])[0]);
     let audWritten=0;
-    for(let i=0;i<(m.audioNodes||[]).length;i++){
-        const src=pick(audNames,i); if(!src) break;
-        const cfg=m.audioNodes[i];
-        if(!work[cfg.node]) continue;
+    for(let i=0;i<(input.audios||[]).length;i++){
+        const cfg=(m.audioNodes||[])[i], it=input.audios[i];
+        if(!cfg||!work[cfg.node]||!it||!it.url) continue;
+        const ext=(String(it.name||"").match(/\.[a-z0-9]+$/i)||[".mp3"])[0];
+        const name=await comfyUploadFile(base,it.url,"manflows_audio_"+(i+1)+ext);
         if(!work[cfg.node].inputs) work[cfg.node].inputs={};
-        work[cfg.node].inputs[cfg.field||"audio"]=src;
+        work[cfg.node].inputs[cfg.field||"audio"]=name;
         audWritten++;
     }
-    const vidNames=await uploadMany(input.videos,"manflows_video_",it=>(String(it.name||"").match(/\.[a-z0-9]+$/i)||[".mp4"])[0]);
     let vidWritten=0;
-    for(let i=0;i<(m.videoNodes||[]).length;i++){
-        const src=pick(vidNames,i); if(!src) break;
-        const cfg=m.videoNodes[i];
-        if(!work[cfg.node]) continue;
+    for(let i=0;i<(input.videos||[]).length;i++){
+        const cfg=(m.videoNodes||[])[i], it=input.videos[i];
+        if(!cfg||!work[cfg.node]||!it||!it.url) continue;
+        const ext=(String(it.name||"").match(/\.[a-z0-9]+$/i)||[".mp4"])[0];
+        const name=await comfyUploadFile(base,it.url,"manflows_video_"+(i+1)+ext);
         if(!work[cfg.node].inputs) work[cfg.node].inputs={};
-        work[cfg.node].inputs[cfg.field||"video"]=src;
+        work[cfg.node].inputs[cfg.field||"video"]=name;
         vidWritten++;
     }
     (m.seedNodes||[]).forEach(s=>{
