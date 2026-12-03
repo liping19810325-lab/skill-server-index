@@ -170,6 +170,11 @@
     .img-grid .thumb{position:relative;width:62px;height:62px;border-radius:6px;overflow:hidden;border:1px solid var(--border2);}
     .img-grid img{width:100%;height:100%;object-fit:cover;cursor:zoom-in;}
     .img-grid .rm{position:absolute;right:1px;top:1px;width:17px;height:17px;border:none;border-radius:4px;background:rgba(220,38,38,.9);color:#fff;font-size:11px;line-height:1;cursor:pointer;padding:0;}
+    /* 素材编号徽标：图片角标 / 声音·视频条目前的圆牌，编号与提示词 @Image N / @Audio N / @Video N 对齐 */
+    .mat-badge{position:absolute;left:2px;bottom:2px;z-index:2;background:rgba(17,24,39,.85);color:#fff;font-size:10px;line-height:1.35;padding:1px 4px;border-radius:4px;pointer-events:none;font-weight:600;}
+    .mat-badge.inline{position:static;display:inline-block;flex-shrink:0;background:#374151;color:#e5e7eb;padding:1px 5px;font-size:10px;line-height:1.5;border-radius:4px;margin-right:2px;font-weight:600;}
+    .mat-drag{cursor:grab;} .mat-drag:active{cursor:grabbing;} .mat-drag.mf-dragging{opacity:.45;}
+    .mat-drop-target{outline:2px solid #60a5fa;outline-offset:1px;}
     .upload-zone{border:1px dashed var(--border2);border-radius:8px;padding:12px;text-align:center;font-size:11px;color:var(--muted);cursor:pointer;}
     .upload-zone:hover{border-color:var(--purple);color:#c4b5fd;}
     /* 声音参考节点 */
@@ -595,7 +600,7 @@
             <li><b>🖼 历史结果</b>：顶栏「历史结果」按钮可回看之前成功生成的所有图片 / 视频（跨画布共享、只存本机，最多 60 条），点缩略图浮窗预览，<b>预览时按 <code>←</code> <code>→</code> 方向键或滚动鼠标滚轮，可连续切换全部历史图片 / 视频（首尾循环，Esc 关闭）</b>，每条右侧的「加载参考」可把该图 / 视频直接放进画布，成为对应的参考图节点 / 视频参考节点，也可整面板清空。blob 临时链接不会入档。</li>
         </ul>
         <h2>多参考素材怎么生效（异步任务型网关）</h2>
-        <p>连入声音或视频参考节点、且生成类型选「生视频」时，按 <code>-multi</code> 多模态格式提交（部分服务商需自行选 <code>-multi</code> 版本模型）；本地文件先经 <code>POST /v1/files/upload</code> 换成 24 小时有效的直链，再按官方文档一起写进 <code>metadata.content</code>：图片 <code>{"type":"image_url","image_url":{"url":"…"}}</code>、视频 <code>{"type":"video_url","video_url":{"url":"…"}}</code>、音频 <code>{"type":"audio_url","audio_url":{"url":"…"}}</code>。官方上限：图 ≤9 张、视频 ≤3 个（MP4，单个 ≤50MB）、音频 ≤3 段；一旦传了 <code>content</code>，它会整体覆盖顶层 <code>images</code>，所以代码会把参考图也一起转成 content 数组。多模态提示词里可用 <code>@Image 1</code>、<code>@Video 1</code> 指代素材。<code>generate_audio</code> 是「是否生成配音」的开关，不是声音参考，不要混用。若用本地 ComfyUI，声音/视频参考目前只作为素材留在画布上，需工作流本身带对应输入节点才能用。</p>
+        <p>连入声音或视频参考节点、且生成类型选「生视频」时，按 <code>-multi</code> 多模态格式提交（部分服务商需自行选 <code>-multi</code> 版本模型）；本地文件先经 <code>POST /v1/files/upload</code> 换成 24 小时有效的直链，再按官方文档一起写进 <code>metadata.content</code>：图片 <code>{"type":"image_url","image_url":{"url":"…"}}</code>、视频 <code>{"type":"video_url","video_url":{"url":"…"}}</code>、音频 <code>{"type":"audio_url","audio_url":{"url":"…"}}</code>。官方上限：图 ≤9 张、视频 ≤3 个（MP4，单个 ≤50MB）、音频 ≤3 段；一旦传了 <code>content</code>，它会整体覆盖顶层 <code>images</code>，所以代码会把参考图也一起转成 content 数组。多模态提示词里可用 <code>@Image 1</code>、<code>@Video 1</code> 指代素材。<b>素材编号就标在每张图角上、每段声音/视频条目前的圆牌里（图1 / 音1 / 视1）</b>，编号按「加入节点的先后 + 节点在画布里的先后」排，和真正提交给模型的文件顺序一致：<b>先所有本地图片、再资产库图片（追加末尾）</b>，声音同理。提示词里写「图1的女孩穿上图2的衣服」时，直接对照角标即可。<b>想换顺序：直接把素材拖到同类另一条素材上，位置对调、编号自动重排</b>（只在同一种素材内生效，图片↔图片、声音↔声音、视频↔视频；拖完会存盘）。<code>generate_audio</code> 是「是否生成配音」的开关，不是声音参考，不要混用。若用本地 ComfyUI，声音/视频参考目前只作为素材留在画布上，需工作流本身带对应输入节点才能用。</p>
         <h2>鼠标与快捷键（贴近常用画布习惯）</h2>
         <ul>
             <li><b>框选</b>：在空白处按住左键拖出蓝框，框到的节点全部选中；按 <code>Shift</code> 拖框可追加选择，<code>Ctrl/⌘</code> 或 <code>Shift</code> 点节点可加减单个。</li>
@@ -1690,30 +1695,103 @@ function buildImageBody(body,n){
     const grid = document.createElement("div"); grid.className="img-grid"; body.appendChild(grid);
     paintImages(grid,n);
 }
+/* 素材全局编号：节点角标「图N / 音N / 视N」严格对齐提交给模型的文件顺序。
+   顺序与 collectInputs + cvResolveAssetInputs 完全一致：
+     图片 = 各 image 节点普通图（节点顺序）→ result 节点图片（占位，不在参考节点显示）→ 各 image 节点资产库图（运行时追加末尾）
+     声音 = 各 audio 节点音频 → 各 audio 节点资产库音频（追加末尾）
+     视频 = 各 video 节点视频（节点顺序）
+   未连线的素材也占位，保证编号稳定、不因拉线/拔线跳变。 */
+function cvMaterialSerials(){
+    const map = {};
+    let im=0, au=0, vi=0;
+    const put=(n,field,i,no)=>{ map[n.id+"|"+field+"|"+i]=no; };
+    canvas.nodes.forEach(n=>{ if(n.type==="image") (n.data.images||[]).forEach((u,i)=>put(n,"images",i,++im)); });
+    canvas.nodes.forEach(n=>{ if(n.type==="result" && n.data && n.data.kind==="image" && n.data.url) im++; });
+    canvas.nodes.forEach(n=>{
+        if(n.type==="image") (Array.isArray(n.data.assetImages)?n.data.assetImages:[]).forEach((r,i)=>{ if(r&&r.originalUrl) put(n,"assetImages",i,++im); });
+    });
+    canvas.nodes.forEach(n=>{
+        if(n.type==="audio") (n.data.audios||[]).forEach((a,i)=>{ if(a&&a.url) put(n,"audios",i,++au); });
+    });
+    canvas.nodes.forEach(n=>{
+        if(n.type==="audio") (Array.isArray(n.data.assetAudios)?n.data.assetAudios:[]).forEach((r,i)=>{ if(r&&r.url) put(n,"assetAudios",i,++au); });
+    });
+    canvas.nodes.forEach(n=>{
+        if(n.type==="video") (n.data.videos||[]).forEach((v,i)=>{ if(v&&v.url) put(n,"videos",i,++vi); });
+    });
+    return map;
+}
+/* 素材拖拽换位：把某条素材拖到同类另一条上，数组顺序对调/插入，编号随之重排。
+   ★三处隔离：① mousedown stopPropagation 防带动整个节点；② dragstart 写入自有 dataTransfer 类型，
+     stage 的 drop 只认 files（拖的是 DOM 元素、files 为空）故不会误触发画布导入；③ 拖完短暂抑制 click，防误开浮窗。 */
+let mfMatDragFrom=null, mfMatNoClickUntil=0;
+function cvEnableMatDrag(host,node,field,index,afterMove){
+    host.classList.add("mat-drag");
+    host.draggable=true;
+    host.addEventListener("mousedown",e=>{ e.stopPropagation(); });   /* 不带动节点拖动 */
+    host.addEventListener("dragstart",e=>{
+        e.stopPropagation();
+        mfMatDragFrom={nodeId:node.id,field:field,index:index};
+        host.classList.add("mf-dragging");
+        try{ e.dataTransfer.setData("text/plain",""); e.dataTransfer.effectAllowed="move"; }catch(err){}
+    });
+    host.addEventListener("dragend",e=>{
+        e.stopPropagation(); host.classList.remove("mf-dragging");
+        mfMatDragFrom=null; mfMatNoClickUntil=Date.now()+350;
+    });
+    host.addEventListener("dragover",e=>{
+        if(!mfMatDragFrom || mfMatDragFrom.field!==field || mfMatDragFrom.nodeId!==node.id) return;
+        e.preventDefault(); e.stopPropagation(); host.classList.add("mat-drop-target");
+        try{ e.dataTransfer.dropEffect="move"; }catch(err){}
+    });
+    host.addEventListener("dragleave",e=>{ host.classList.remove("mat-drop-target"); });
+    host.addEventListener("drop",e=>{
+        e.preventDefault(); e.stopPropagation(); host.classList.remove("mat-drop-target");
+        const f=mfMatDragFrom; mfMatDragFrom=null; mfMatNoClickUntil=Date.now()+350;
+        if(!f || f.field!==field || f.nodeId!==node.id || f.index===index) return;
+        const arr=node.data[field];
+        if(!Array.isArray(arr) || f.index<0 || f.index>=arr.length || index<0 || index>=arr.length) return;
+        const moved=arr.splice(f.index,1)[0];
+        arr.splice(index,0,moved);
+        scheduleSave();
+        afterMove();
+    });
+}
 function paintImages(grid,n){
     grid.innerHTML = "";
+    const serials = cvMaterialSerials();
     const imgs = n.data.images || [];
     imgs.forEach((src,i)=>{
+        const no = serials[n.id+"|images|"+i] || (i+1);
         const wrap = document.createElement("div"); wrap.className="thumb";
-        const img = document.createElement("img"); img.src = src; img.alt = "参考图 "+(i+1);
-        img.title="点击浮窗放大预览";
-        img.addEventListener("click",e=>{ e.stopPropagation(); openLightbox({kind:"image",url:src,title:"参考图 "+(i+1)}); });
+        const img = document.createElement("img"); img.src = src; img.alt = "图片"+no;
+        img.title="点击浮窗放大预览（提示词里可用 图"+no+" / @Image "+no+" 指代）；拖到别的图上可换位";
+        img.addEventListener("click",e=>{ e.stopPropagation(); if(Date.now()<mfMatNoClickUntil) return; openLightbox({kind:"image",url:src,title:"图片"+no}); });
+        const badge=document.createElement("span"); badge.className="mat-badge"; badge.textContent="图"+no;
+        badge.title="这张是第 "+no+" 张图片，提示词里写「图"+no+"」或「@Image "+no+"」即可指代；拖到别的图上可换位";
         const rm = document.createElement("button"); rm.className="rm"; rm.textContent="×";
         rm.title="移除这张图";
         rm.addEventListener("click",e=>{ e.stopPropagation(); n.data.images.splice(i,1); paintImages(grid,n); scheduleSave(); });
-        wrap.appendChild(img); wrap.appendChild(rm); grid.appendChild(wrap);
+        wrap.appendChild(img); wrap.appendChild(badge); wrap.appendChild(rm);
+        cvEnableMatDrag(wrap,n,"images",i,()=>paintImages(grid,n));
+        grid.appendChild(wrap);
     });
     /* 资产库引用：节点里也只显示 thumbs 小图，不载入 originals 原图 */
     const refs=Array.isArray(n.data.assetImages)?n.data.assetImages:[];
     refs.forEach((r,i)=>{
+        const no=serials[n.id+"|assetImages|"+i] || (imgs.length+i+1);
         const wrap=document.createElement("div"); wrap.className="thumb cv-asset-thumb";
         const img=document.createElement("img"); img.src=cvAssetUrl(r.thumbUrl||r.originalUrl);
         img.loading="lazy"; img.alt=r.name||"资产库图片";
-        img.title="资产库低质量预览："+(r.category||"")+" / "+(r.name||"")+" · 运行时载入高清原图";
-        img.addEventListener("click",e=>{ e.stopPropagation(); openLightbox({kind:"image",url:img.src,title:"资产库预览（低质量）："+(r.name||"")}); });
+        img.title="资产库低质量预览："+(r.category||"")+" / "+(r.name||"")+" · 运行时载入高清原图（第 "+no+" 张，提示词可用 图"+no+" 指代）";
+        img.addEventListener("click",e=>{ e.stopPropagation(); if(Date.now()<mfMatNoClickUntil) return; openLightbox({kind:"image",url:img.src,title:"资产库预览（低质量）："+(r.name||"")}); });
+        const badge=document.createElement("span"); badge.className="mat-badge"; badge.textContent="图"+no;
+        badge.title="这张是第 "+no+" 张图片；拖到别的图上可换位";
         const rm=document.createElement("button"); rm.className="rm"; rm.textContent="×"; rm.title="移除这张资产库图片";
         rm.addEventListener("click",e=>{ e.stopPropagation(); n.data.assetImages.splice(i,1); paintImages(grid,n); scheduleSave(); });
-        wrap.appendChild(img); wrap.appendChild(rm); grid.appendChild(wrap);
+        wrap.appendChild(img); wrap.appendChild(badge); wrap.appendChild(rm);
+        cvEnableMatDrag(wrap,n,"assetImages",i,()=>paintImages(grid,n));
+        grid.appendChild(wrap);
     });
     if(!imgs.length && !refs.length){ const t=document.createElement("div"); t.className="mini-line"; t.textContent="暂无参考图"; grid.appendChild(t); }
 }
@@ -1750,18 +1828,22 @@ function buildAudioBody(body,n){
 }
 function paintAudios(list,n){
     list.innerHTML="";
+    const serials=cvMaterialSerials();
     const arr=n.data.audios||[];
     arr.forEach((a,i)=>{
+        const no=serials[n.id+"|audios|"+i] || (i+1);
         const item=document.createElement("div"); item.className="audio-item";
         const top=document.createElement("div"); top.className="a-top";
+        const badge=document.createElement("span"); badge.className="mat-badge inline";
+        badge.textContent="音"+no; badge.title="这段是第 "+no+" 段声音，提示词里写「声音"+no+"」或「@Audio "+no+"」即可指代；拖到别的声音上可换位";
         const name=document.createElement("span"); name.className="a-name";
-        name.textContent=a.name||("音频 "+(i+1)); name.title=a.name||"";
+        name.textContent=a.name||("音频 "+no); name.title=a.name||"";
         const meta=document.createElement("span"); meta.className="a-meta";
         meta.textContent=(a.duration?fmtDuration(a.duration)+" · ":"")+(a.size?fmtSize(a.size):(a.remote?"直链":""));
         const rm=document.createElement("button"); rm.className="a-rm"; rm.textContent="×"; rm.title="移除这段音频";
         rm.addEventListener("click",e=>{ e.stopPropagation(); n.data.audios.splice(i,1); paintAudios(list,n); scheduleSave(); });
-        top.appendChild(name); top.appendChild(meta); top.appendChild(rm); item.appendChild(top);
-        top.title="点击浮窗播放"; top.addEventListener("click",e=>{ e.stopPropagation(); openLightbox({kind:"audio",url:a.url,title:a.name||("音频 "+(i+1))}); });
+        top.insertBefore(badge,name); top.appendChild(name); top.appendChild(meta); top.appendChild(rm); item.appendChild(top);
+        top.title="点击浮窗播放"; top.addEventListener("click",e=>{ e.stopPropagation(); if(Date.now()<mfMatNoClickUntil) return; openLightbox({kind:"audio",url:a.url,title:a.name||("音频 "+no)}); });
         const player=document.createElement("audio"); player.controls=true; player.preload="metadata"; player.src=a.url;
         player.addEventListener("loadedmetadata",()=>{
             if(!a.duration && isFinite(player.duration)){
@@ -1770,21 +1852,28 @@ function paintAudios(list,n){
                 scheduleSave(true);
             }
         });
-        item.appendChild(player); list.appendChild(item);
+        item.appendChild(player);
+        cvEnableMatDrag(item,n,"audios",i,()=>paintAudios(list,n));
+        list.appendChild(item);
     });
     /* 资产库引用：只存直链用于在线试听，运行时才下载音频原文件 */
     const refs=Array.isArray(n.data.assetAudios)?n.data.assetAudios:[];
     refs.forEach((r,i)=>{
+        const no=serials[n.id+"|assetAudios|"+i] || (arr.length+i+1);
         const item=document.createElement("div"); item.className="audio-item cv-asset-audio";
         const top=document.createElement("div"); top.className="a-top";
-        const name=document.createElement("span"); name.className="a-name"; name.textContent=r.name||("音频 "+(i+1));
-        name.title="资产库："+(r.category||"")+" / "+(r.name||"")+" · 运行时下载音频原文件";
+        const badge=document.createElement("span"); badge.className="mat-badge inline";
+        badge.textContent="音"+no; badge.title="这段是第 "+no+" 段声音；拖到别的声音上可换位";
+        const name=document.createElement("span"); name.className="a-name"; name.textContent=r.name||("音频 "+no);
+        name.title="资产库："+(r.category||"")+" / "+(r.name||"")+" · 运行时下载音频原文件（第 "+no+" 段）";
         const meta=document.createElement("span"); meta.className="a-meta"; meta.textContent="资产库";
         const rm=document.createElement("button"); rm.className="a-rm"; rm.textContent="×"; rm.title="移除这段资产库音频";
         rm.addEventListener("click",e=>{ e.stopPropagation(); n.data.assetAudios.splice(i,1); paintAudios(list,n); scheduleSave(); });
-        top.appendChild(name); top.appendChild(meta); top.appendChild(rm); item.appendChild(top);
+        top.insertBefore(badge,name); top.appendChild(name); top.appendChild(meta); top.appendChild(rm); item.appendChild(top);
         const player=document.createElement("audio"); player.controls=true; player.preload="none"; player.src=cvAssetUrl(r.url);
-        item.appendChild(player); list.appendChild(item);
+        item.appendChild(player);
+        cvEnableMatDrag(item,n,"assetAudios",i,()=>paintAudios(list,n));
+        list.appendChild(item);
     });
     if(!arr.length && !refs.length){ const t=document.createElement("div"); t.className="mini-line"; t.textContent="暂无声音参考"; list.appendChild(t); }
 }
@@ -1846,21 +1935,25 @@ function buildVideoBody(body,n){
 }
 function paintVideos(list,n){
     list.innerHTML="";
+    const serials=cvMaterialSerials();
     const arr=n.data.videos||[];
     arr.forEach((v,i)=>{
+        const no=serials[n.id+"|videos|"+i] || (i+1);
         const item=document.createElement("div"); item.className="audio-item";
         const top=document.createElement("div"); top.className="a-top";
+        const badge=document.createElement("span"); badge.className="mat-badge inline";
+        badge.textContent="视"+no; badge.title="这段是第 "+no+" 个视频，提示词里写「视频"+no+"」或「@Video "+no+"」即可指代；拖到别的视频上可换位";
         const name=document.createElement("span"); name.className="a-name";
-        name.textContent=v.name||("视频 "+(i+1)); name.title=v.name||"";
+        name.textContent=v.name||("视频 "+no); name.title=v.name||"";
         const meta=document.createElement("span"); meta.className="a-meta";
         meta.textContent=(v.duration?fmtDuration(v.duration)+" · ":"")+(v.size?fmtSize(v.size):(v.remote?"直链":""));
         const rm=document.createElement("button"); rm.className="a-rm"; rm.textContent="×"; rm.title="移除这个视频";
         rm.addEventListener("click",e=>{ e.stopPropagation(); n.data.videos.splice(i,1); paintVideos(list,n); scheduleSave(); });
-        top.appendChild(name); top.appendChild(meta); top.appendChild(rm); item.appendChild(top);
-        top.title="点击浮窗放大播放"; top.addEventListener("click",e=>{ e.stopPropagation(); openLightbox({kind:"video",url:v.url,title:v.name||("视频 "+(i+1))}); });
+        top.insertBefore(badge,name); top.appendChild(name); top.appendChild(meta); top.appendChild(rm); item.appendChild(top);
+        top.title="点击浮窗放大播放"; top.addEventListener("click",e=>{ e.stopPropagation(); if(Date.now()<mfMatNoClickUntil) return; openLightbox({kind:"video",url:v.url,title:v.name||("视频 "+no)}); });
         const player=document.createElement("video"); player.controls=true; player.preload="metadata"; player.src=v.url;
         player.title="双击浮窗放大播放";
-        player.addEventListener("dblclick",e=>{ e.stopPropagation(); openLightbox({kind:"video",url:v.url,title:v.name||("视频 "+(i+1))}); });
+        player.addEventListener("dblclick",e=>{ e.stopPropagation(); if(Date.now()<mfMatNoClickUntil) return; openLightbox({kind:"video",url:v.url,title:v.name||("视频 "+no)}); });
         player.addEventListener("loadedmetadata",()=>{
             if(!v.duration && isFinite(player.duration)){
                 v.duration=player.duration;
@@ -1868,7 +1961,9 @@ function paintVideos(list,n){
                 scheduleSave(true);
             }
         });
-        item.appendChild(player); list.appendChild(item);
+        item.appendChild(player);
+        cvEnableMatDrag(item,n,"videos",i,()=>paintVideos(list,n));
+        list.appendChild(item);
     });
     if(!arr.length){ const t=document.createElement("div"); t.className="mini-line"; t.textContent="暂无视频参考"; list.appendChild(t); }
 }
