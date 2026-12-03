@@ -7908,9 +7908,23 @@ async function sendMessage(autoSourceText) {
         userContent = combinedContent;
     }
     /* 日常对话态：中性 system + 最近 4 轮聊天记忆；专业态沿用原来的技能 system，一行不变。 */
+    /* 分阶段加固：用户本轮只要前期阶段(总纲/大纲/设定/分集大纲)时，把"正文一个字都不写、做完即停"
+       直接拼进 system 顶部，与 Skill 顶层 description 同级——旧版 Skill 的"最终只交付大纲+正文"身份定义
+       权重高于用户消息，此前仅靠 user 侧 plan 指令压不住，才会出完大纲继续写正文。仅剧本技能生效。 */
+    let sysForRequest = currentSystemPrompt || "你是专业漫剧编剧，严格按照用户要求创作";
+    if(!isDailyChat && currentSkillKey === "a" && stagePrepOnly && typeof mfParseProductionStages === "function"){
+        const _sp = mfParseProductionStages(userCmd || "");
+        const _NM = {1:"总纲",2:"大纲",3:"设定",4:"分集大纲"};
+        const _picked = ((_sp && _sp.stages) || []).filter(n=>n>=1 && n<=4).map(n=>_NM[n]);
+        const _scope = _picked.length ? _picked.join("、") : "前期规划";
+        sysForRequest = "【本轮交付范围·最高优先级（覆盖技能内任何“最终只交付大纲+正文”的默认表述）】"
+            + "本轮只产出用户点名的前期阶段：" + _scope + "。剧本正文一个字都不写，产出即停，"
+            + "不写批次状态行、不追问是否继续写正文；必须等用户下一轮明确要求正文才进入正文阶段。\n\n"
+            + sysForRequest;
+    }
     const messagesArr = isDailyChat
         ? [{ role: "system", content: MF_DAILY_SYS }, ...mfDailyChatMemory]
-        : [{ role: "system", content: currentSystemPrompt || "你是专业漫剧编剧，严格按照用户要求创作" }];
+        : [{ role: "system", content: sysForRequest }];
     /* 连续对话：把「修改基准」的大纲设定 + 最近一集作为上文回灌（仅剧本技能、仅设过基准时）。
        放在 system 之后、本轮指令之前，让模型明确这是同一部剧的已有稿、本轮是增量修改。 */
     /* 自动续写时不注入"修改基准"上文（那套措辞是给增量修改用的，会误导续写），
