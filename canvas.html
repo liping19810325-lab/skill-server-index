@@ -159,6 +159,10 @@
     .node-body .two>*{flex:1;min-width:0;}
     .wf-item{font-size:11px;color:#d1d5db;padding:4px 0;border-bottom:1px dashed var(--border2);}
     .node-body .mini-line{font-size:10.5px;color:var(--muted);margin-top:5px;display:flex;justify-content:space-between;}
+    .gen-btn-row{display:flex;gap:6px;margin-top:8px;}
+    .gen-btn-row .run-btn{width:auto;flex:1;margin-top:0;}
+    .gen-cancel-btn{padding:8px 10px;border:none;border-radius:7px;background:#b91c1c;color:#fff;font-size:12px;cursor:pointer;white-space:nowrap;}
+    .gen-cancel-btn:disabled{background:#4b5563;cursor:not-allowed;}
     .node-body .run-btn{width:100%;margin-top:8px;padding:8px;border:none;border-radius:7px;background:var(--green);color:#fff;font-size:12px;cursor:pointer;}
     .node-body .run-btn:disabled{background:#4b5563;cursor:not-allowed;}
     .gen-status{font-size:10.5px;line-height:1.5;margin-top:7px;color:var(--muted);white-space:pre-wrap;word-break:break-all;max-height:110px;overflow:auto;}
@@ -1208,9 +1212,10 @@ async function loadCanvas(){
 function resetRuntimeFlags(){
     seenSourceIds=new Set(); selectedId=null; selectedIds=new Set();
     cvNotes.clear();                       /* 节点内提示只属于当前会话，换/开画布不继承 */
-    /* 换/开画布：丢弃本机 ComfyUI 排队队列与运行锁（旧画布的排队不应带过来） */
+    /* 换/开画布：丢弃生成排队队列与运行锁（旧画布的排队不应带过来） */
     if(typeof cvGenQueue!=="undefined"&&Array.isArray(cvGenQueue)) cvGenQueue.length=0;
     if(typeof cvGenActive!=="undefined"){ cvGenActive=false; cvGenActiveId=null; }
+    if(typeof cvGenCtrl!=="undefined") cvGenCtrl=null;
     canvas.nodes.forEach(n=>{
         if(n.data && n.data.sourceId) seenSourceIds.add(n.data.sourceId);
         /* 上次生成被中途关闭时 busy/queued 可能残留 true，恢复为可运行状态 */
@@ -2213,13 +2218,20 @@ function buildGenerateBody(body,n){
     quick.appendChild(rb); quick.appendChild(qb); advBody.appendChild(quick);
     body.appendChild(adv);
 
+    const runRow=document.createElement("div"); runRow.className="gen-btn-row";
     const run = document.createElement("button"); run.className="run-btn"; run.textContent="▶ 运行生成";
     if(d.busy){ run.disabled=true; run.textContent="生成中…"; }
     else if(d.queued){
         const pos=cvQueueIndexOf(n);
         run.disabled=true; run.textContent="排队中"+(pos>=0?(" "+(pos+1)+"/"+cvGenQueue.length):"");
     }
-    body.appendChild(run);
+    const cancel=document.createElement("button"); cancel.className="gen-cancel-btn"; cancel.textContent="■ 取消";
+    const canCancel=!!(d.busy||d.queued);   /* 生成中 / 排队中才允许取消 */
+    cancel.disabled=!canCancel;
+    cancel.title=canCancel?"取消本次生成或排队":"没有正在进行的任务";
+    cancel.addEventListener("click",e=>{ e.stopPropagation(); cvCancelGen(n); });
+    runRow.appendChild(run); runRow.appendChild(cancel);
+    body.appendChild(runRow);
     const st = document.createElement("div"); st.className="gen-status"; st.textContent = d.status||""; body.appendChild(st);
 
     function refreshTip(){
@@ -5126,9 +5138,43 @@ function resolveKey(n){
     const p=profileForNode(n)||currentProfile();
     return p?(p.key||""):"";
 }
-async function postJson(url,key,body,timeoutMs,extraHeaders){
+/* ===== 生成任务的中断上下文 =====
+   每个正在「真正执行」的生成节点持有一个 AbortController，取消时把它 abort，
+   让在途 fetch 立即失败，避免用户点了取消还要空等 2 分钟超时。
+   - 本机算力：abort 本地请求 + ComfyUI /interrupt 让服务端停跑；
+   - 第三方 / 漫流：请求已发出，abort 只停本地等待，服务商侧可能仍扣积分/token。
+   注意：postJson/getJson 也被非生成用途调用（探测、资产库等），这些调用没有 ctx，行为不变。 */
+let cvGenCtrl=null;   /* {nodeId,ctrl,billed:boolean} 当前运行节点的中断上下文 */
+function cvGenAbortError(){ const e=new Error("__CV_GEN_ABORTED__"); e.cvGenAborted=true; return e; }
+/* 轮询 sleep：取消时立即结束等待并抛取消错误，不让用户点取消后还空等一个轮询间隔 */
+function cvGenSleep(n,ms){
+    return new Promise((resolve,reject)=>{
+        const sig=cvGenSignal(n);
+        const done=()=>{ clearTimeout(t); if(sig) sig.removeEventListener("abort",onAbort); resolve(); };
+        const onAbort=()=>{ clearTimeout(t); reject(cvGenAbortError()); };
+        const t=setTimeout(done,ms);
+        if(sig){ if(sig.aborted) onAbort(); else sig.addEventListener("abort",onAbort,{once:true}); }
+    });
+}
+function cvGenSignal(n){
+    if(!cvGenCtrl||!n||cvGenCtrl.nodeId!==n.id) return null;
+    return cvGenCtrl.ctrl.signal;
+}
+function cvLinkAbort(ctrl,n){
+    const sig=cvGenSignal(n);
+    if(!sig) return null;
+    const relay=()=>{ try{ ctrl.abort(); }catch(e){} };
+    if(sig.aborted) ctrl.abort(); else sig.addEventListener("abort",relay,{once:true});
+    return ()=>{ try{ sig.removeEventListener("abort",relay); }catch(e){} };
+}
+/* 把被中断的 fetch 统一转成可识别的取消错误，供生成流程显示「已取消」而非「生成失败」 */
+function cvThrowIfAborted(n){
+    if(cvGenCtrl&&cvGenCtrl.nodeId===n.id&&cvGenCtrl.ctrl.signal.aborted) throw cvGenAbortError();
+}
+async function postJson(url,key,body,timeoutMs,extraHeaders,node){
     const ctrl=new AbortController();
     const t=setTimeout(()=>ctrl.abort(),timeoutMs||120000);
+    const unlink=cvLinkAbort(ctrl,node);
     try{
         const headers=Object.assign({"Content-Type":"application/json"},extraHeaders||{});
         if(key&&!headers["Authorization"]) headers["Authorization"]="Bearer "+key;
@@ -5137,11 +5183,15 @@ async function postJson(url,key,body,timeoutMs,extraHeaders){
         let data; try{ data=JSON.parse(txt); }catch(e){ data={_raw:txt}; }
         if(!res.ok) throw new Error("HTTP "+res.status+"："+txt.slice(0,600));
         return data;
-    }finally{ clearTimeout(t); }
+    }catch(e){
+        if(ctrl.signal.aborted&&cvGenCtrl&&cvGenCtrl.nodeId===node?.id) throw cvGenAbortError();
+        throw e;
+    }finally{ clearTimeout(t); if(unlink) unlink(); }
 }
-async function getJson(url,key,extraHeaders,timeoutMs){
+async function getJson(url,key,extraHeaders,timeoutMs,node){
     const ctrl=new AbortController();
     const t=setTimeout(()=>ctrl.abort(),timeoutMs||30000);
+    const unlink=cvLinkAbort(ctrl,node);
     try{
         const headers=Object.assign({},extraHeaders||{});
         if(key&&!headers["Authorization"]) headers["Authorization"]="Bearer "+key;
@@ -5150,7 +5200,10 @@ async function getJson(url,key,extraHeaders,timeoutMs){
         let data; try{ data=JSON.parse(txt); }catch(e){ data={_raw:txt}; }
         if(!res.ok) throw new Error("HTTP "+res.status+"："+txt.slice(0,400));
         return data;
-    }finally{ clearTimeout(t); }
+    }catch(e){
+        if(ctrl.signal.aborted&&cvGenCtrl&&cvGenCtrl.nodeId===node?.id) throw cvGenAbortError();
+        throw e;
+    }finally{ clearTimeout(t); if(unlink) unlink(); }
 }
 /* 把创作台的 LLM 接口地址（如 https://你的域名/v1/chat/completions）
    归一到 Base URL 层（https://你的域名），供生图 / 生视频端点拼接。 */
@@ -5377,17 +5430,18 @@ async function genSeedance(n,input){
         if((input.audios||[]).length||(input.videos||[]).length) setStatus("声音/视频参考只在「生视频」时生效，生图已忽略","busy");
         pollTpl=base+"/v1/image/generations/{id}";
     }
-    const submit=await postJson(submitUrl,q.key,body,120000,headers);
+    const submit=await postJson(submitUrl,q.key,body,120000,headers,n);
     const tid=submit.id||submit.task_id||getPath(submit,"data.id")||getPath(submit,"data.task_id");
     if(!tid) throw new Error("接口没有返回任务 ID，原始响应："+JSON.stringify(submit).slice(0,600));
     const url=pollTpl.replace("{id}",encodeURIComponent(String(tid)));
     const pc=pollConfig(n);
     setGenStatus(n,"任务 "+tid+" 已提交，等待生成…","busy");
     for(let i=0;i<pc.max;i++){
-        await new Promise(r=>setTimeout(r,pc.interval*1000));
+        await cvGenSleep(n,pc.interval*1000);
+        cvThrowIfAborted(n);
         let j,st="";
-        try{ j=await getJson(url,q.key,headers,30000); }
-        catch(e){ setGenStatus(n,"查询失败重试中："+e.message,"busy"); continue; }
+        try{ j=await getJson(url,q.key,headers,30000,n); }
+        catch(e){ if(e&&e.cvGenAborted) throw e; setGenStatus(n,"查询失败重试中："+e.message,"busy"); continue; }
         if(video){
             st=String(j.status||getPath(j,"data.status")||"").toLowerCase();
             if(st==="completed"||st==="succeeded"||st==="success"){
@@ -5415,7 +5469,7 @@ async function genOpenai(n,input){
     const url=base+"/v1/images/generations";
     const body={prompt:input.prompt,n:1,size:q.size};
     if(q.model) body.model=q.model;
-    const d=await postJson(url,q.key,body,120000,parseHeaders(n.data));
+    const d=await postJson(url,q.key,body,120000,parseHeaders(n.data),n);
     return parseGenResponse(d,"image");
 }
 /* 预设 3：阿里百炼 Qwen Image 2.1 异步生图 */
@@ -5427,7 +5481,7 @@ async function genDashscope(n,input){
     const json=renderTemplate(QWEN_IMAGE_TEMPLATE,input,{model:q.model,size:q.size});
     let body; try{ body=JSON.parse(json); }catch(e){ throw new Error("Qwen 请求体生成失败："+e.message); }
     const headers=Object.assign({"X-DashScope-Async":"enable"},parseHeaders(n.data));
-    let d=await postJson(url,q.key,body,120000,headers);
+    let d=await postJson(url,q.key,body,120000,headers,n);
     d=await pollTask(n,d,q.key,headers,{
         pollUrl:"https://dashscope.aliyuncs.com/api/v1/tasks/{{task_id}}",
         taskIdPath:"output.task_id", statusPath:"output.task_status",
@@ -5463,11 +5517,12 @@ async function genLocalLlm(n,input){
     body.chat_template_kwargs={enable_thinking:false};
     const auth=cvLocalModelAuth();   /* 本地模式 Llama Key / 私有模式 Strata Key；留空则不带 Authorization */
     let j;
-    try{ j=await postJson(url,"",body,120000,auth); }
+    try{ j=await postJson(url,"",body,120000,auth,n); }
     catch(e){
+        if(e&&e.cvGenAborted) throw e;
         if(!/^HTTP 400/.test(String((e&&e.message)||""))) throw e;
         const retry=Object.assign({},body); delete retry.chat_template_kwargs;
-        j=await postJson(url,"",retry,120000,auth);
+        j=await postJson(url,"",retry,120000,auth,n);
     }
     const pickText=(v)=>{
         if(v==null) return "";
@@ -5511,11 +5566,12 @@ async function genChat(n,input){
     /* 部分本地 / 第三方推理服务默认开启思考、只回 reasoning_content，显式关闭才能拿到正文 */
     body.chat_template_kwargs={enable_thinking:false};
     let j;
-    try{ j=await postJson(url,key,body,120000,headers); }
+    try{ j=await postJson(url,key,body,120000,headers,n); }
     catch(e){
+        if(e&&e.cvGenAborted) throw e;
         if(!/^HTTP 400/.test(String((e&&e.message)||""))) throw e;
         const retry=Object.assign({},body); delete retry.chat_template_kwargs;
-        j=await postJson(url,key,retry,120000,headers);
+        j=await postJson(url,key,retry,120000,headers,n);
     }
     const pickText=(v)=>{
         if(v==null) return "";
@@ -5611,10 +5667,11 @@ async function pollTask(n,submitResp,key,extraHeaders,cfg){
     const interval=Math.max(1,Number(d.pollInterval)||DEFAULT_POLL.pollInterval);
     const max=Math.max(1,Number(d.maxPoll)||DEFAULT_POLL.maxPoll);
     for(let i=0;i<max;i++){
-        await new Promise(r=>setTimeout(r,interval*1000));
+        await cvGenSleep(n,interval*1000);
+        cvThrowIfAborted(n);
         let j;
-        try{ j=await getJson(url,key,extraHeaders,30000); }
-        catch(e){ setGenStatus(n,"查询失败重试中："+e.message); continue; }
+        try{ j=await getJson(url,key,extraHeaders,30000,n); }
+        catch(e){ if(e&&e.cvGenAborted) throw e; setGenStatus(n,"查询失败重试中："+e.message); continue; }
         const st=String(getPath(j,d.statusPath||DEFAULT_POLL.statusPath)||"").toUpperCase();
         if(ok.includes(st)) return j;
         if(fail.includes(st)) throw new Error("任务失败（"+st+"）："+JSON.stringify(j).slice(0,500));
@@ -5629,7 +5686,7 @@ async function genGenericJson(n,input){
     const extra=parseHeaders(n.data);
     const json=renderTemplate(n.data.bodyTemplate||DEFAULT_BODY_TEMPLATE,input,q);
     let body; try{ body=JSON.parse(json); }catch(e){ throw new Error("请求体模板替换后不是合法 JSON："+e.message+"\n"+json.slice(0,500)); }
-    let d=await postJson(url,q.key,body,120000,extra);
+    let d=await postJson(url,q.key,body,120000,extra,n);
     d=await pollTask(n,d,q.key,extra);
     return parseGenResponse(d);
 }
@@ -6224,7 +6281,7 @@ async function genComfy(n,input){
     n.data.lastInject=injectMsg+(specMsg?(" · "+specMsg):"");   /* 轮询状态会覆盖中途提示，摘要并入完成消息 */
     setGenStatus(n,"["+tpl.name+"] "+n.data.lastInject,"busy");
     const clientId="manflows_"+Math.random().toString(36).slice(2,10);
-    const submit=await postJson(base+"/prompt","",{prompt:work,client_id:clientId},30000,auth);
+    const submit=await postJson(base+"/prompt","",{prompt:work,client_id:clientId},30000,auth,n);
     if(submit.error) throw new Error("ComfyUI 拒绝工作流："+JSON.stringify(submit.error).slice(0,500));
     const pid=submit.prompt_id;
     if(!pid) throw new Error("ComfyUI 未返回 prompt_id："+JSON.stringify(submit).slice(0,300));
@@ -6233,7 +6290,8 @@ async function genComfy(n,input){
     const MAX_COMFY_POLL=900;
     const wantVideo=tpl.kind==="video";
     for(let i=0;i<MAX_COMFY_POLL;i++){
-        await new Promise(r=>setTimeout(r,2000));
+        await cvGenSleep(n,2000);
+        cvThrowIfAborted(n);
         /* 服务端真实队列位置 + 本地计时：把「排队 / 执行中 / 已用时间」映射到生成节点状态区 */
         const qp=await cvComfyQueuePos(base,auth,pid);
         const waited=Date.now()-submitAt;
@@ -6279,13 +6337,13 @@ async function genComfy(n,input){
     n.data.lastGenCost={execMs:null,totalMs:Date.now()-submitAt,failed:true};
     throw new Error("等待 ComfyUI 结果超时（30 分钟）。请检查队列、显存或输出节点；若 ComfyUI 里还在跑，跑完后可在 ComfyUI 历史记录里取结果。任务ID："+pid);
 }
-/* ===== 本机算力 ComfyUI 生成任务 FIFO 队列 =====
-   规则：仅「本机算力 + ComfyUI 工作流」生成节点串行排队；第三方 API / 本机 LLM / 漫流算力
-   不受影响，仍按原逻辑即时执行（可并发）。排队顺序 = 用户点击「运行生成」的先后。
-   - 点运行时若已有本机 ComfyUI 任务在跑（或自己已在队列），不再重复提交，只入队等待；
-   - 上一个完成（成功/失败）后，调度器自动取出队首开始生成，显示「排队中·第N位」进度。 */
-const cvGenQueue=[];              // 等待中的本机 ComfyUI 节点 id：[{id}]
-let cvGenActive=false;            // 是否有本机 ComfyUI 任务正在真正运行
+/* ===== 生成任务 FIFO 队列（全引擎统一串行）=====
+   规则：所有生成节点（本机算力 / 第三方 API / 漫流算力）串行执行，避免本机显卡或服务商并发冲突。
+   - 空闲时点「运行生成」直接开跑；已有任务在跑或队列非空时再点，先询问是否加入排队；
+   - 确认后入队等待，取消提交则本次不发送、不扣费；
+   - 上一个完成（成功/失败/取消）后，调度器自动取出队首，显示「排队中·第N位」进度。 */
+const cvGenQueue=[];              // 等待中的生成节点 id：[{id}]
+let cvGenActive=false;            // 是否有任务正在真正运行
 let cvGenActiveId=null;           // 当前真正运行的节点 id（防同一节点重复点）
 function cvIsLocalComfyGen(n){
     return !!(n&&n.type==="generate"&&n.data&&n.data.engine==="comfyui"&&!cvIsLocalLlm(n));
@@ -6295,13 +6353,16 @@ function cvSetRunBtn(n,disabled,text){
     const box=document.querySelector('.node[data-id="'+n.id+'"]'); if(!box) return;
     const b=box.querySelector(".run-btn"); if(b){ b.disabled=disabled; b.textContent=text; }
     const a=box.querySelector('.node-actions .act-run'); if(a){ a.disabled=disabled; a.style.opacity=disabled?"0.5":""; }
+    /* 取消按钮：生成中 / 排队中可用；空闲禁用。用 data.busy/data.queued 为准（比按钮文字可靠） */
+    const c=box.querySelector(".gen-cancel-btn");
+    if(c){ const on=!!(n.data.busy||n.data.queued); c.disabled=!on; c.title=on?"取消本次生成或排队":"没有正在进行的任务"; }
 }
 /* 重新编号并显示所有排队节点的「第N位」；队首被取走后调用一次即可同步后面位次 */
 function cvRefreshQueueLabels(){
     cvGenQueue.forEach((q,i)=>{
         const n=canvas.nodes.find(x=>x.id===q.id); if(!n) return;
         n.data.queued=true;
-        setGenStatus(n,"排队中·第"+(i+1)+"位（本机算力队列）","busy");
+        setGenStatus(n,"排队中·第"+(i+1)+"位（生成队列）","busy");
         cvSetRunBtn(n,true,"排队中 "+(i+1)+"/"+cvGenQueue.length);
     });
 }
@@ -6316,7 +6377,7 @@ function cvGenPump(){
     cvRefreshQueueLabels();
     cvRunGenerateNow(n);   /* 内部 finally 会清 cvGenActive 并再次 pump */
 }
-/* 入口：本机 ComfyUI 走 FIFO 队列；其它引擎保持原即时逻辑 */
+/* 入口：全引擎统一 FIFO 串行。有任务在跑 / 队列非空时先询问是否加入排队。 */
 async function runGenerate(n){
     if(n.data.busy) return;
     if(n.data.engine==="manflow"){
@@ -6324,15 +6385,63 @@ async function runGenerate(n){
         setGenStatus(n,"漫流算力即将开放，暂未接入，未发起任何请求","err");
         return;
     }
-    if(cvIsLocalComfyGen(n)){
-        if(cvGenActiveId===n.id||cvQueueIndexOf(n)>=0) return;   /* 自己正在跑或已在队列 */
-        n.data.queued=true;
-        cvGenQueue.push({id:n.id});
+    if(cvGenActiveId===n.id||cvQueueIndexOf(n)>=0) return;   /* 自己正在跑或已在队列 */
+    const someoneBusy=cvGenActive||cvGenQueue.length>0;
+    if(someoneBusy){
+        const ok=await cvConfirm(
+            "当前有生成任务正在进行或排队。是否把本次任务加入排队？\n\n"+
+            "• 确认：加入排队，前面的任务结束后自动开始\n"+
+            "• 取消：不提交本次任务，不产生任何费用",
+            "加入生成排队");
+        if(!ok){
+            setGenStatus(n,"已取消加入排队（本次未提交，不产生费用）","busy");
+            cvSetRunBtn(n,false,"▶ 运行生成");
+            return;
+        }
+    }
+    n.data.queued=true;
+    cvGenQueue.push({id:n.id});
+    cvRefreshQueueLabels();
+    cvGenPump();
+}
+
+/* ===== 取消：区分排队中 / 生成中，以及本机算力 vs 第三方/漫流 ===== */
+async function cvCancelGen(n){
+    if(!n) return;
+    /* ① 排队中：直接移出队列，请求还没发出，不扣任何费用 */
+    const qi=cvQueueIndexOf(n);
+    if(qi>=0){
+        cvGenQueue.splice(qi,1);
+        n.data.queued=false;
         cvRefreshQueueLabels();
-        cvGenPump();
+        setGenStatus(n,"已退出排队（未提交，不产生费用）","busy");
+        cvSetRunBtn(n,false,"▶ 运行生成");
+        scheduleSave();
         return;
     }
-    await cvRunGenerateNow(n);
+    if(!n.data.busy||cvGenActiveId!==n.id) return;   /* 不是当前运行任务，无可取消 */
+    const local=n.data.engine==="comfyui";          /* 本机算力（含本机 LLM），可真正中断 */
+    if(!local){
+        /* ② 第三方 API / 漫流算力：请求已发出，停本地等待不能追回服务商侧的调用 */
+        const ok=await cvConfirm(
+            "本次请求已经发给服务商，取消只会停止本页等待与轮询，不能追回已产生的积分 / token 费用。\n\n"+
+            "是否仍要取消本地等待？",
+            "取消生成 · 费用提醒");
+        if(!ok) return;
+    }
+    /* ③ 本机算力：先让 ComfyUI 服务端停跑（若已提交 prompt），再中断本地在途请求 */
+    if(local&&!cvIsLocalLlm(n)){
+        try{
+            const base=cvComfyBaseUrl()||COMFY_DEFAULT;
+            const auth=cvPrivateAuth("comfy");
+            await postJson(base.replace(/\/+$/,"")+"/interrupt","",{},8000,auth);
+        }catch(e){}
+    }
+    if(cvGenCtrl&&cvGenCtrl.nodeId===n.id){
+        cvGenCtrl.billed=!local;   /* 供 finally 显示费用提醒 */
+        cvGenCtrl.ctrl.abort();
+    }
+    setGenStatus(n,local?"已取消：本机任务已停止":"已取消本地等待：服务商可能仍会扣积分/token","busy");
 }
 /* 真正执行一次生成（原 runGenerate 主体）。本机 ComfyUI 任务由队列调度器调用。 */
 async function cvRunGenerateNow(n){
@@ -6344,6 +6453,8 @@ async function cvRunGenerateNow(n){
     }
     n.data.lastGenCost=null;   /* 本次重跑先清上次耗时，失败时才不会误显示旧数据 */
     n.data.busy=true; refreshNodeDom(n.id); selectNode(n.id);
+    /* 建立本次运行的中断上下文：取消按钮 abort 后，在途请求与轮询 sleep 立即解除 */
+    cvGenCtrl={nodeId:n.id,ctrl:new AbortController(),billed:false};
     const input=collectInputs(n);
     /* NAS 资产库引用：选中时只记引用，这里才下载 originals / voices 原文件，且只放进本次 input，不写回画布存档 */
     if((input.assetImages&&input.assetImages.length)||(input.assetAudios&&input.assetAudios.length)){
@@ -6404,16 +6515,23 @@ async function cvRunGenerateNow(n){
         refreshNodeDom(r.id); scheduleSave();
         if(el("historyPanel").classList.contains("show")&&historyMode==="raw") renderHistoryRaw();
     }catch(e){
-        console.error(e);
-        const r=resultNodeFor(n);
-        r.data={kind:"text",text:"生成失败：\n"+(e&&e.message?e.message:String(e))};
-        const fc=n.data.lastGenCost?(" · 耗时 "+fmtCost(n.data.lastGenCost.totalMs)):"";
-        setGenStatus(n,"生成失败"+fc+"："+(e&&e.message?e.message:e),"err");
-        refreshNodeDom(r.id); scheduleSave();
+        /* 取消：不写「生成失败」到结果节点，状态已在 cvCancelGen 里说明（本机已停 / 第三方可能扣费） */
+        if(e&&e.cvGenAborted){
+            console.warn("[画布] 生成已取消："+n.id);
+        }else{
+            console.error(e);
+            const r=resultNodeFor(n);
+            r.data={kind:"text",text:"生成失败：\n"+(e&&e.message?e.message:String(e))};
+            const fc=n.data.lastGenCost?(" · 耗时 "+fmtCost(n.data.lastGenCost.totalMs)):"";
+            setGenStatus(n,"生成失败"+fc+"："+(e&&e.message?e.message:e),"err");
+            refreshNodeDom(r.id);
+        }
+        scheduleSave();
     }finally{
         n.data.busy=false;
+        cvGenCtrl=null;   /* 释放中断上下文，避免影响后续任务 */
         cvSetRunBtn(n, false, "▶ 运行生成");   /* 同时复位 .run-btn 与头部 ▶，避免选择器找错层级 */
-        /* 本机算力队列任务完成：释放队列锁，调度下一个排队节点 */
+        /* 任务结束：释放队列锁，调度下一个排队节点 */
         if(cvGenActiveId===n.id){ cvGenActive=false; cvGenActiveId=null; }
         scheduleSave();
         cvGenPump();
