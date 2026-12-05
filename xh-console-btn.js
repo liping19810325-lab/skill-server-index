@@ -1,0 +1,46 @@
+/* 漫流四工作台通用：悬浮「总控台」入口按钮
+ * 默认打开 /control/dashboard（新标签页）；若 URL 带 mfApi 则用其作为总控台根地址，
+ * 保证从总控台跳转过来的浏览器能回到同一个后端实例。 */
+(function () {
+  if (window.__XH_CONSOLE_BTN__) return;
+  window.__XH_CONSOLE_BTN__ = true;
+
+  function consoleBase() {
+    var q = new URLSearchParams(location.search);
+    var api = q.get("mfApi") || "";
+    return api.replace(/\/+$/, "") || "";
+  }
+  function dashboardUrl() {
+    var base = consoleBase();
+    var path = "/control/dashboard";
+    return base ? base + path : path;
+  }
+
+  function ensure() {
+    if (document.getElementById("xhConsoleBtn")) return;
+    var css = document.createElement("style");
+    css.textContent =
+      "#xhConsoleBtn{position:fixed;left:14px;bottom:14px;z-index:99999;" +
+      "display:flex;align-items:center;gap:6px;padding:9px 13px;border-radius:22px;" +
+      "background:#1e3a5f;color:#fff;border:1px solid rgba(255,255,255,.22);" +
+      "font:500 12px/1 system-ui,-apple-system,sans-serif;cursor:pointer;" +
+      "text-decoration:none;box-shadow:0 3px 12px rgba(0,0,0,.28);opacity:.92;" +
+      "transition:opacity .15s,transform .15s;}\n" +
+      "#xhConsoleBtn:hover{opacity:1;transform:translateY(-1px);}\n" +
+      "#xhConsoleBtn .xh-dot{width:8px;height:8px;border-radius:50%;background:#3ee8a0;" +
+      "box-shadow:0 0 0 3px rgba(62,232,160,.18);}";
+    document.head.appendChild(css);
+
+    var a = document.createElement("a");
+    a.id = "xhConsoleBtn";
+    a.href = dashboardUrl();
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.title = "打开漫流星核总控台（新标签页）";
+    a.innerHTML = '<span class="xh-dot"></span>总控台';
+    document.body.appendChild(a);
+  }
+
+  if (document.body) ensure();
+  else document.addEventListener("DOMContentLoaded", ensure);
+})();

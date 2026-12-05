@@ -754,15 +754,35 @@ if(!clientId){
   localStorage.setItem(CID_KEY,clientId);
 }
 var clientToken=clientId; // 配了 XINGHE_TENANT_SECRET 时由 /api/identity 返回签名值
+/* 子路径挂载：页面在 /control/ 下时，API/WebSocket 请求自动加 /control 前缀。
+   支持两种方式：① 从 <meta name="xh-base"> 读取；② 从当前 URL 路径自动推断。 */
+var API_BASE=(function(){
+  var m=document.querySelector('meta[name="xh-base"]');
+  if(m&&m.content) return m.content.replace(/\/+$/,'');
+  var p=location.pathname;
+  var i=p.indexOf('/control');
+  return (i>=0)?'/control':'';
+})();
 (function initIdentity(){
   try{
+    function withPrefix(u){
+      if(API_BASE&&typeof u==='string'&&u.charAt(0)==='/') return API_BASE+u;
+      return u;
+    }
     var of=window.fetch;
     window.fetch=function(u,o){
       o=o||{};
       if(typeof u==='string'&&u.charAt(0)==='/'){
         var h=Object.assign({},o.headers);h['X-Client-Id']=clientToken;o.headers=h;
       }
-      return of(u,o);
+      return of(withPrefix(u),o);
+    };
+    var OW=window.WebSocket;
+    window.WebSocket=function(url,protocols){
+      if(API_BASE&&typeof url==='string'){
+        url=url.replace('://'+location.host+'/','://'+location.host+API_BASE+'/');
+      }
+      return protocols?new OW(url,protocols):new OW(url);
     };
     fetch('/api/identity').then(function(r){return r.json();}).then(function(d){
       if(d&&d.client_token){clientToken=d.client_token;}

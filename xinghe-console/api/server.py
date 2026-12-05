@@ -113,6 +113,35 @@ async def auth_guard(request: Request, call_next):
     return await call_next(request)
 
 
+# v0.8：公网子路径挂载支持。设置 XINGHE_PATH_PREFIX=/control 后，
+# 形如 /control/runs、/control/files/xxx 的请求会被改写成 /runs、/files/xxx，
+# 后端 43 个路由无需任何改动；本地直连（不带前缀）也照常工作。
+# 该中间件后注册 → 位于 auth_guard 外层 → 最先执行，后续逻辑看到干净路径。
+_PATH_PREFIX = (os.getenv("XINGHE_PATH_PREFIX", "") or "").strip().rstrip("/")
+if _PATH_PREFIX and not _PATH_PREFIX.startswith("/"):
+    _PATH_PREFIX = "/" + _PATH_PREFIX
+
+
+class PathPrefixStripASGI:
+    """ASGI 级：HTTP 与 WebSocket 握手都剥前缀（@app.middleware('http') 不覆盖 WS）。"""
+
+    def __init__(self, asgi_app):
+        self.asgi_app = asgi_app
+
+    async def __call__(self, scope, receive, send):
+        if _PATH_PREFIX and scope.get("type") in ("http", "websocket"):
+            p = scope.get("path", "")
+            if p.startswith(_PATH_PREFIX + "/") or p == _PATH_PREFIX:
+                scope["path"] = p[len(_PATH_PREFIX):] or "/"
+                raw = scope.get("raw_path", b"")
+                if raw:
+                    scope["raw_path"] = raw[len(_PATH_PREFIX.encode()):] or b"/"
+        await self.asgi_app(scope, receive, send)
+
+
+app.add_middleware(PathPrefixStripASGI)
+
+
 def tenant_of(request: Request) -> tuple[str, bool]:
     return getattr(request.state, "tenant_id", DEFAULT_ID), bool(getattr(request.state, "is_admin", False))
 

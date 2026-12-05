@@ -1,0 +1,25 @@
+services:
+  xinghe-console:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: xinghe-console
+    restart: unless-stopped
+    ports:
+      # 仅本机暴露给 Cloudflare Tunnel 的Connector；不直接对公网开放
+      - "127.0.0.1:8800:8000"
+    volumes:
+      # 任务台账、SQLite、产物文件全部持久化到 NAS
+      - ./data:/app/data
+    environment:
+      - TZ=Asia/Shanghai
+      - XINGHE_DATA_DIR=/app/data
+      - XINGHE_PATH_PREFIX=/control
+      # 开放试用：不设 auth_token；管理员接口用下面这个 token（改成你自己的随机串）
+      - XINGHE_AUTH_TOKEN=
+      # 浏览器匿名身份签名密钥：设了才启用签名，改它会让老浏览器身份失效
+      - XINGHE_TENANT_SECRET=
+      # 公网 CORS 白名单正则（默认已放行 manflows.com 及子域，可用这个覆盖）
+      - XINGHE_CORS_REGEX=^https?://([a-z0-9-]+\.)*manflows\.(com|cn)(:\d+)?$
+      # 公网部署务必 mock=false（真连你的算力）；本地调试可设 1
+      - XINGHE_MOCK=0
