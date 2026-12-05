@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -540,6 +540,12 @@ async def status():
 @app.get("/pools")
 async def pools():
     return engine.pools.snapshot()
+
+
+@app.get("/")
+async def root():
+    """根路径自动跳转到总控台（兼容 /control 与 /control/ 访问）。"""
+    return RedirectResponse(url=f"{_PATH_PREFIX}/dashboard")
 
 
 @app.get("/dashboard", response_class=HTMLResponse)
