@@ -36,7 +36,7 @@
     a.href = dashboardUrl();
     a.target = "_blank";
     a.rel = "noopener noreferrer";
-    a.title = "打开漫流星核总控台（新标签页）";
+    a.title = "打开漫流AI自动化总控台（新标签页）";
     a.innerHTML = '<span class="xh-dot"></span>总控台';
     document.body.appendChild(a);
   }

@@ -1,5 +1,5 @@
 /* ============================================================
-   漫流星核 ⇄ 漫流编导创作台 / 导演画布 接续脚本
+   漫流AI自动化总控台 ⇄ 漫流编导创作台 / 导演画布 接续脚本
    ------------------------------------------------------------
    这两个页面原来是"人往里粘内容"。现在总控台的工位跑完一单，
    人点「在创作台接着改 / 在导演画布排」，就带 ?mfRun=<run_id> 打开，
@@ -21,9 +21,9 @@
   var from = q.get("mfFrom") || "";
   if (!runId || from !== "xinghe") return;
 
-  /* v0.8：工作台独立部署在 manflows.com 时，总控台 API 根地址和身份从 URL 带过来。
-     同源部署时留空即走相对路径。 */
-  var API = (q.get("mfApi") || "").replace(/\/+$/, "");
+  /* v0.8.1：mfBase = 总控台 API 根（含 /control 前缀），由总控台拼好带过来；
+     老链接只有 mfApi（站点根）时回退兼容。同源部署留空即走相对路径。 */
+  var API = (q.get("mfBase") || q.get("mfApi") || "").replace(/\/+$/, "");
   var CID = q.get("mfCid") || "";
   function apiUrl(path) { return API + path; }
   function authHeaders(extra) {
@@ -35,7 +35,8 @@
   window.XINGHE_API = API;
   window.XINGHE_CID = CID;
 
-  var isCanvas = /canvas\.html$/i.test(location.pathname);
+  /* 公网画布走 /canvas（/canvas.html 会 308 到 /canvas），两种路径都认 */
+  var isCanvas = /(?:^|\/)canvas(?:\.html)?$/i.test(location.pathname);
 
   /* 工位 id → 中文名（后端 pack.yaml 里的 stations 顺序） */
   var STN = { script: "剧本创作", review: "人工审核", image_prompt: "图片提示词",
@@ -144,7 +145,7 @@
     var payload = {
       id: "xh_" + runId,
       ts: Date.now(),
-      title: "星核 · " + (d.title || runId.slice(-8)),
+      title: "漫流AI · " + (d.title || runId.slice(-8)),
       skillKey: "xinghe",
       target: "new",
       text: buildText(d),              // 旧链路保留：兼容未升级的画布
@@ -158,8 +159,15 @@
         banner(ok ? "已投递「" + nodes.length + "」条有序工作流到画布" : "投递失败：本地存储不可用", ok ? "ok" : "err");
         return;
       }
-      var url = "./canvas.html?mfRun=" + encodeURIComponent(runId) +
-        "&mfFrom=xinghe&mfNewDoc=" + encodeURIComponent(payload.id);
+      /* 二次跳转必须把 mfBase / mfCid / mfApi 透传下去，否则画布页再入时
+         身份丢失，「回写总控台」会 fetch 到空地址。 */
+      var pass = "mfRun=" + encodeURIComponent(runId) +
+        "&mfFrom=xinghe&mfNewDoc=" + encodeURIComponent(payload.id) +
+        "&mfStation=" + encodeURIComponent(station) +
+        "&mfApi=" + encodeURIComponent(q.get("mfApi") || "") +
+        "&mfBase=" + encodeURIComponent(API) +
+        "&mfCid=" + encodeURIComponent(CID);
+      var url = location.pathname.replace(/(?:^|\/)canvas(?:\.html)?$/i, "/canvas.html") + "?" + pass;
       location.replace(url);
     });
   }
@@ -168,7 +176,7 @@
   function intoCreative(d) {
     var shots = d.shots || [];
     var lines = [];
-    lines.push("接着这一单往下改（来自漫流星核 · 工位：" + (STN[station] || station || "剧本创作") + "）");
+    lines.push("接着这一单往下改（来自漫流AI自动化总控台 · 工位：" + (STN[station] || station || "剧本创作") + "）");
     lines.push("剧名：" + (d.title || ""));
     lines.push("画风：" + (d.style || ""));
     lines.push("请保留以上设定，按下面的分镜继续深化：镜头画面更具体、台词更口语，人物外貌前后一致。");
@@ -196,7 +204,7 @@
         ta.style.boxShadow = hi;
         setTimeout(function () { ta.style.boxShadow = ""; }, 5200);
         var t = document.createElement("div");
-        t.textContent = "星核已填入 " + shots.length + " 个镜头 · 改完点「开始」";
+        t.textContent = "漫流AI已填入 " + shots.length + " 个镜头 · 改完点「开始」";
         t.style.cssText = "position:absolute;right:6px;top:-24px;z-index:999;background:rgba(8,18,26,.95);" +
           "border:1px solid #28e6cd;color:#d6fff8;border-radius:5px;padding:2px 8px;font-size:10.5px;" +
           "font-family:-apple-system,'PingFang SC',system-ui,sans-serif;pointer-events:none;transition:opacity .6s";

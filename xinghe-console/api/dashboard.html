@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>漫流星核 AI 自动化总控台</title>
+<title>漫流AI自动化总控台</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='13' fill='none' stroke='%2328e6cd' stroke-width='2'/><circle cx='16' cy='16' r='4' fill='%2328e6cd'/></svg>">
 <style>
@@ -469,7 +469,7 @@ a.gear.nav{color:#9fc6dc}
 <body>
 <div class="wrap">
   <div class="head">
-    <div class="brand"><b>漫流星核AI自动化总控台</b><span>MANLIU XINGHE · AI AUTOMATION CONTROL CENTER</span></div>
+    <div class="brand"><b>漫流AI自动化总控台</b><span>MANLIU AI · AI AUTOMATION CONTROL CENTER</span></div>
     <div class="link"><span class="dot" id="netDot"></span><span id="netText">连接中</span></div>
     <button class="srcBtn" id="srcBtn" title="点开：三档算力来源，每档都能存多套地址">
       <i>算力</i><b id="srcBtnLabel">本机 / 局域网</b><em id="srcBtnPreset"></em><em>▾</em>
@@ -1276,16 +1276,28 @@ function appUrl(key,pid){
   for(var i=0;i<apps.length;i++)if(apps[i].key===key)return apps[i].url;
   return '';
 }
+/* v0.8.1：创作台 / 画布直接用公网已上线的原版页面，不再用总控台里的旧副本。
+   要换域名只改这里；自定义外部工作台（绝对 URL）仍按包里配置走。 */
+var STUDIO_PUBLIC='https://www.manflows.com';
+var STUDIO_MAP={creative:STUDIO_PUBLIC+'/',canvas:STUDIO_PUBLIC+'/canvas.html'};
+function studioUrl(which,url){
+  if(STUDIO_MAP[which])return STUDIO_MAP[which];
+  if(url&&/^https?:\/\//i.test(url))return url;
+  return url||'';
+}
 function openStudio(which,url){
   var rid=stnRunId;
   if(!rid){
     var cand=allRuns.filter(function(r){return r.pack_id===flowPack;});
     rid=cand.length?cand[0].run_id:'';
   }
-  var base=url||appUrl(which,flowPack);
+  var base=studioUrl(which,url||appUrl(which,flowPack));
   if(!base){toast('当前行业包没有配这个工作台');return;}
+  /* mfApi=站点根（给「总控台」悬浮按钮回跳用），mfBase=API 根（含 /control，给桥接脚本取/回写产物用） */
+  var apiRoot=(location.origin+API_BASE).replace(/\/+$/,'');
   var q='?mfRun='+encodeURIComponent(rid||'')+'&mfStation='+encodeURIComponent(stnSid||'')
-    +'&mfFrom=xinghe&mfApi='+encodeURIComponent(location.origin)+'&mfCid='+encodeURIComponent(clientToken);
+    +'&mfFrom=xinghe&mfApi='+encodeURIComponent(location.origin)
+    +'&mfBase='+encodeURIComponent(apiRoot)+'&mfCid='+encodeURIComponent(clientToken);
   var label=which;
   var apps=appsOf(flowPack);
   for(var j=0;j<apps.length;j++)if(apps[j].key===which)label=apps[j].label;

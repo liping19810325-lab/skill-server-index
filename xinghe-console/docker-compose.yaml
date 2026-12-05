@@ -1,0 +1,20 @@
+# v0.8.1 - root redirect fix
+services:
+  xinghe-console:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+    container_name: xinghe-console
+    restart: unless-stopped
+    ports:
+      - "8800:8000"
+    volumes:
+      - ./data:/app/data
+      - ./api/dashboard.html:/app/api/dashboard.html:ro
+      - ./web:/app/web:ro
+    environment:
+      - TZ=Asia/Shanghai
+      - XINGHE_DATA_DIR=/app/data
+      - XINGHE_PATH_PREFIX=/control
+      - XINGHE_MOCK=0
+      - XINGHE_CORS_REGEX=^https?://([a-z0-9-]+\.)*manflows\.(com|cn)(:\d+)?$
