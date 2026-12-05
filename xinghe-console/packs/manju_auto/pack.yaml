@@ -1,0 +1,103 @@
+id: manju_auto
+name: 漫流自动化包
+version: 0.7.0
+entry: graph:build
+state: state:ManjuAutoState
+description: 一集1分钟：总纲→大纲→设定→分集大纲→剧本正文→资产生图提示词→资产逐项生图→生视频提示词拆分→逐条参考生视频。
+requires:
+- llm
+- comfy
+options:
+  human_review: false
+  episode_count: 1
+  episode_seconds: 60
+  shots_per_scene: 2
+  asset_prompt_mode: general
+  image_width: 1024
+  image_height: 1024
+  video_duration: 5
+  video_workflow: ./packs/manju/workflows/h3_ref2v.json
+  workflow_dir: ./packs/manju/workflows
+  max_assets: 4
+  max_videos: 2
+stations:
+- id: premise
+  name: 总纲
+  en: PREMISE
+  group: 前期 · 策划
+  desc: 一句话需求 → 分季主线、世界观、核心冲突
+  pool: gpu
+  out: 总纲文档
+- id: outline
+  name: 大纲
+  en: OUTLINE
+  group: 前期 · 策划
+  desc: 总纲 → 单季节奏、起承转合、高潮分布
+  pool: gpu
+  out: 大纲文档
+- id: setting
+  name: 设定
+  en: SETTING
+  group: 前期 · 策划
+  desc: 大纲 → 人物/场景/道具设定，逐项编号
+  pool: gpu
+  out: 设定表（带编号）
+- id: episode
+  name: 分集大纲
+  en: EPISODE
+  group: 前期 · 策划
+  desc: 设定 → 每集梗概、钩子、时长分配
+  pool: gpu
+  out: 分集表
+- id: script
+  name: 剧本正文
+  en: SCRIPT
+  group: 中期 · 剧本
+  desc: 分集大纲 → 逐场正文、台词、分镜
+  pool: gpu
+  out: 剧本正文
+- id: asset_prompt
+  name: 资产生图提示词
+  en: ASSET PROMPT
+  group: 中期 · 资产
+  desc: 设定+正文 → 人物/场景/道具逐项生图提示词
+  pool: gpu
+  out: 提示词清单
+- id: asset_image
+  name: 资产生图
+  en: ASSET IMAGE
+  group: 中期 · 资产
+  desc: 每个编号资产一条提示词，逐条调 ComfyUI 生图
+  pool: gpu
+  out: 资产图
+- id: video_prompt
+  name: 生视频提示词
+  en: VIDEO PROMPT
+  group: 后期 · 视频
+  desc: 剧本 → 按集/场/分镜编号拆分，素材清单带资产锚点
+  pool: gpu
+  out: 视频词清单
+- id: video
+  name: 参考生视频
+  en: VIDEO
+  group: 后期 · 视频
+  desc: 每条视频词匹配资产图作参考，逐条调 H3 r2v 出片
+  pool: gpu
+  out: 镜头视频
+- id: publish
+  name: 成品打包
+  en: PACKAGE
+  group: 后期 · 成片
+  desc: 汇总所有工位产物，出预览页
+  pool: ''
+  out: 成品包
+apps:
+- key: creative
+  label: 创作台
+  url: /studio/creative/index.html
+  desc: 漫流编导创作台
+- key: canvas
+  label: 导演画布
+  url: /studio/creative/canvas.html
+  desc: 漫流导演画布
+is_default: true

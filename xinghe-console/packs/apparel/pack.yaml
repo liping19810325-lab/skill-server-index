@@ -1,0 +1,45 @@
+id: apparel
+name: 服装设计生产包
+version: 0.1.0
+entry: graph:build
+state: state:ApparelState
+description: 一句话 → 款式设计说明 → AI 款式图 → 工艺单/入库单 → 推送仓储或电商后台。用于验证底座可跨行业复用。
+requires: [llm, comfy, tts, sink]
+options:
+  human_review: false
+  image_width: 832
+  image_height: 1216
+
+stations:
+  - id: brief
+    name: 需求解析
+    en: BRIEF
+    group: 前期 · 设计
+    desc: 一句话需求拆成款式、面料、场景、目标人群
+    pool: gpu
+    out: 设计说明
+  - id: render
+    name: 款式出图
+    en: IMAGE
+    group: 中期 · 出图
+    desc: 按设计说明出正面款式图
+    pool: gpu
+    out: 款式图
+  - id: spec
+    name: 工艺单
+    en: SPEC
+    group: 后期 · 工艺
+    desc: 出工艺单与入库单，能直接给版房和仓库
+    pool: ""
+    out: 工艺单
+  - id: publish
+    name: 推送
+    en: PUBLISH
+    group: 后期 · 工艺
+    desc: 推给仓储或电商后台
+    pool: net
+    out: 回执
+
+# 这个包还没有配套工作台，选中它时大屏不出现创作台/画布按钮
+apps: []
+is_default: false

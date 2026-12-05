@@ -400,6 +400,7 @@
         <div class="tb-sep"></div>
         <div class="doc-tabs" id="docTabs"></div>
         <button class="tb-btn" id="newDocBtn" title="新建一份空白画布">＋ 新建画布</button>
+        <button class="tb-btn" id="xhSyncBtn" title="把画布里改过的提示词/参考回写给总控台这一单" style="display:none">↩ 回写总控台</button>
         <div class="doc-wrap">
             <button class="tb-btn" id="moreDocsBtn" title="查看全部画布、改名与删除">更多画布 ▾</button>
             <div class="doc-menu" id="docMenu"></div>
@@ -4806,10 +4807,88 @@ async function addImages(n,files){
 }
 
 /* ============ 创作台产物交接 ============ */
+/* ============ 星核有序工作流：一条资产/镜头词 = 提示词→参考→生成 三节点组 ============ */
+/* 把画布里星核节点链的改动回写总控台：改过的提示词 / 换的参考图 / 视频 / 音频 */
+async function xingheSyncBack(){
+    const runId=new URLSearchParams(location.search).get("mfRun")||"";
+    if(!runId){ alert("这一单没有关联总控台任务"); return; }
+    const edits={asset_prompts:[],video_prompts:[]};
+    (canvas.nodes||[]).forEach(n=>{
+        if(!n||!n.data||!n.data.xingheCode) return;
+        const code=n.data.xingheCode;
+        const kind=n.data.xingheKind||(code.charAt(0)==="E"?"video":"image");
+        const arr=kind==="video"?edits.video_prompts:edits.asset_prompts;
+        let row=arr.find(x=>x.code===code);
+        if(!row){ row={code:code}; arr.push(row); }
+        if(n.type==="prompt"){ row.prompt=n.data.text||""; row.text=row.prompt; }
+        if(n.type==="image"||n.type==="video"||n.type==="audio"){
+            const key=n.type==="image"?"images":(n.type==="video"?"videos":"audios");
+            row.refs=(n.data[key]||[]).map((x,i)=>x&&x.name?x.name:((n.data.assetImages||n.data.assetAudios||[])[i]&&((n.data.assetImages||n.data.assetAudios)[i].name))||String(i+1));
+        }
+        if(n.type==="generate"&&n.data.seconds) row.duration=Number(n.data.seconds)||5;
+    });
+    const total=edits.asset_prompts.length+edits.video_prompts.length;
+    if(!total){ alert("画布里没有星核节点链，没有可回写的产物"); return; }
+    if(!confirm("把画布里 "+total+" 条改动回写总控台这一单？只更新产物内容，不改变任务状态。")) return;
+    let ok=0;
+    for(const [field,value] of Object.entries(edits)){
+        if(!value.length) continue;
+        try{
+            const _api=window.XINGHE_API||"";
+            const _h={"Content-Type":"application/json"};
+            if(window.XINGHE_CID)_h["X-Client-Id"]=window.XINGHE_CID;
+            const r=await fetch(_api+"/studio/inbox/"+encodeURIComponent(runId),{
+                method:"POST",headers:_h,
+                body:JSON.stringify({field:field,value:value,source:"canvas",note:"画布按编号回写 "+value.length+" 条"})
+            });
+            const d=await r.json();
+            if(!r.ok) throw new Error(d.detail||("HTTP "+r.status));
+            ok++;
+        }catch(e){ alert("回写 "+field+" 失败："+e.message); }
+    }
+    if(ok){ setStatus("已回写总控台 "+ok+" 类产物","ok"); }
+}
+function buildXingheChain(payload){
+    const list=Array.isArray(payload.xingheNodes)?payload.xingheNodes:[];
+    if(!list.length) return false;
+    const baseX=80, baseY=80, colW=380, rowH=250, perRow=4;
+    let made=0, firstResult=null;
+    list.forEach((item,idx)=>{
+        const col=idx%perRow, row=Math.floor(idx/perRow);
+        const x=baseX+col*colW, y=baseY+row*rowH;
+        const kind=item.type==="video"?"video":"image";
+        const pn=newNode("prompt",x,y,{text:item.text||"",sourceId:payload.id||"",xingheCode:item.code||"",xingheKind:kind});
+        pn.title=(item.title||item.code||("节点"+(idx+1)));
+        /* 参考节点：视频词把引用资产编号记进 text，用户可在画布里换成实际图片/视频/音频 */
+        let rn=null;
+        if(kind==="image"){
+            rn=newNode("image",x+250,y,{images:[],assetImages:[],xingheCode:item.code||""});
+            rn.title="参考图 · "+(item.code||"");
+        }else{
+            rn=newNode("video",x+250,y,{videos:[],xingheCode:item.code||""});
+            rn.title="参考视频 · "+(item.code||"");
+            if(item.refs&&item.refs.length) rn.data.xingheRefs=item.refs.slice();
+        }
+        const gn=newNode("generate",x,y+96,{engine:(canvas.settings&&canvas.settings.defaultEngine)||"comfyui",
+            xingheCode:item.code||"",xingheKind:kind});
+        gn.title=(kind==="video"?"生视频 · ":"生图 · ")+(item.code||"");
+        if(item.duration&&kind==="video") gn.data.seconds=String(item.duration);
+        addEdge(pn.id,gn.id); addEdge(rn.id,gn.id);
+        if(!firstResult) firstResult=gn.id;
+        made++;
+    });
+    renderAll();
+    if(firstResult) selectNode(firstResult);
+    scheduleSave();
+    setStatus("已按编号排好 "+made+" 条星核工作流","ok");
+    return true;
+}
 function addFromPayload(payload, reuseSeedPrompt){
     if(!payload||!payload.text) return false;
     if(payload.id && seenSourceIds.has(payload.id)) return false;
     if(payload.id) seenSourceIds.add(payload.id);
+    /* 星核有序节点链优先：一次建好全部编号工作流 */
+    if(payload.xingheNodes && payload.xingheNodes.length && buildXingheChain(payload)) return true;
     /* 「送到画布 → 新建画布」：默认两节点里已有一个空的、连到生成节点的提示词节点，
        把产物直接写进去，不再额外建第三个节点；其它情况仍按原逻辑新建并自动连线。 */
     let n=null;
@@ -7208,5 +7287,6 @@ async function initUI(){
 if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",initUI,{once:true});
 else initUI();
 </script>
+<script src="./mf-bridge.js"></script>
 </body>
 </html>

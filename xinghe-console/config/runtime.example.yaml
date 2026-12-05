@@ -1,0 +1,46 @@
+# 这是「基座后台 / 算力来源浮窗」保存出来的样子，给需要手改的人对照。
+# 真实运行时由面板写 config/runtime.yaml（已从交付包里排除），启动时 overlay 覆盖 base.yaml。
+app:
+  mock: false            # 接真机就关掉模拟
+  compute_source: private   # local | private | api
+  compute_preset: pc1a2b3   # 当前选中的那套预设；空 = 用这一档的默认地址
+  max_concurrent_runs: 4    # v0.6：持久化队列全局并发
+
+routing:
+  policy: local_first       # local_first | cost_first | quality_first
+
+security:
+  auth_token: ""            # 上公网必填；本机试用可留空
+  allowed_origins: [http://127.0.0.1:8100, http://localhost:8100]
+  proxy_allow_hosts: []     # 只放行这些后缀域名走 /api/llm-proxy
+
+pools:
+  gpu: 1
+  cpu: 2
+  net: 4
+
+connectors:              # 当前生效的地址（切预设时被整块替换）；默认与 base.yaml 的私有算力档一致
+  llm: {base_url: "https://llama.manflows.com/", model: "qwen3.8-flash-next-iq3_s", api_key: ""}
+  comfy: {base_url: "https://comfyui.manflows.com", provider: "comfyui"}
+  tts: {base_url: "https://tts.manflows.cn", voice: "zh_CN-huayan-medium"}
+
+# 用户自己存的几套地址：同一档可以存任意多套
+compute_sources:
+  private:
+    presets:
+      - id: pc1a2b3
+        name: 客户机房 A
+        note: 华东客户，反代出公网
+        connectors:
+          llm: {base_url: "https://gpu-a.manflows.cn/v1", model: "qwen3-32b"}
+          comfy: {base_url: "https://comfy-a.manflows.cn"}
+          tts: {base_url: "https://tts-a.manflows.cn", voice: "zh_female_shuangkuai"}
+  local:
+    presets:
+      - id: pl0c4l1
+        name: 家里 3080Ti
+        note: 局域网直连
+        connectors:
+          llm: {base_url: "http://192.168.1.20:8080/v1", model: "qwen3-32b"}
+          comfy: {base_url: "http://192.168.1.20:8188"}
+          tts: {base_url: "http://192.168.1.20:5000", voice: "zh_CN-huayan-medium"}

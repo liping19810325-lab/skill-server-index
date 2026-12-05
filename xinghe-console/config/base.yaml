@@ -1,0 +1,153 @@
+app:
+  # 总控台名称（大屏左上角、接口文档标题）
+  name: 漫流星核AI自动化总控台
+  version: 0.8.0
+  data_dir: ./data
+  # 持久化队列的全局并发上限（每个租户还有自己的 limits.concurrent_runs）
+  max_concurrent_runs: 4
+  # v0.8 开放试用限流：匿名租户默认并发 + 每租户最多排队数
+  # 一台机器 GPU 池=1，全局并发 4 是排队入口；单人默认同时跑 1 个、最多再排 3 个
+  default_tenant_concurrency: 1
+  max_queue_per_tenant: 3
+  # true = 离线模拟模式：不连任何外部服务，生成占位图/静音音频/假JSON
+  # false = 真实模式，按 connectors 里的地址去调真模型
+  mock: false
+  max_retries: 2
+  node_timeout: 600
+  # 全局默认是否开启人工审核断点（行业包 / 单次请求都可覆盖）
+  human_review: false
+  # 当前使用的算力来源：
+  #   local   本机 / 局域网   —— 人在公司，机器就在旁边
+  #   private 私有算力·公网   —— 显卡留在公司，出差在外经内网穿透接回来
+  #   api     第三方付费 API
+  compute_source: private
+
+# ---------------------------------------------------------------------------
+# 算力来源预设：总控台右上角一键切换，切换时整块替换下面的 connectors
+#   local   —— 本机 / 局域网：ComfyUI + vLLM + Piper 就跑在这台机或同网段机器上
+#   private —— 私有算力·通外网：卡还在公司机房，外面套一层内网穿透 / 反代（HTTPS 域名），
+#              出差、在客户现场、在家都能接回来；地址填穿透后的域名，别填 127.0.0.1
+#   api     —— 不想买卡，按量付费调第三方（火山方舟 / 即梦 / MiniMax 等）
+# ---------------------------------------------------------------------------
+compute_sources:
+  local:
+    label: 本机 / 局域网
+    desc: 机器就在手边（本机或同网段 192.168.x），ComfyUI 生图 + vLLM 跑模型 + Piper 配音，零调用费
+    connectors:
+      llm:
+        # 与「漫流编导创作台 / 导演画布」的本机/局域网模式完全一致：
+        # 网页默认 http://127.0.0.1:8080，请求自动补 /v1/chat/completions
+        base_url: http://127.0.0.1:8080/v1
+        api_key: ""   # 本机 llama-server 一般无需密钥；有密钥在参数面板填
+        model: qwen3.8-flash-next-iq3_s
+        timeout: 300
+      comfy:
+        base_url: http://127.0.0.1:8188
+        workflow: ./packs/manju/workflows/qwen_image_21.json
+        provider: comfyui
+        timeout: 900
+      tts:
+        base_url: http://127.0.0.1:5000
+        voice: zh_CN-huayan-medium
+        timeout: 180
+
+  private:
+    label: 私有算力·公网
+    desc: 显卡还在公司机房，走内网穿透/反代出公网；出差、客户现场照样用，数据不出自己机器
+    connectors:
+      llm:
+        # 与创作台/画布「本机算力通外网（Strata）」一致；端口服务实际返回 qwen3.8-flash-next-iq3_s
+        base_url: https://llama.manflows.com/
+        api_key: ""
+        model: qwen3.8-flash-next-iq3_s
+        timeout: 300
+      comfy:
+        base_url: https://comfyui.manflows.com
+        workflow: ./packs/manju/workflows/qwen_image_21.json
+        provider: comfyui
+        timeout: 900
+      tts:
+        base_url: https://tts.manflows.cn
+        api_key: ""
+        voice: zh_CN-huayan-medium
+        timeout: 180
+
+  api:
+    label: 第三方 API
+    desc: 不买显卡，按 token / 按张付费（OpenAI 兼容协议，换 provider 即可接别家）
+    connectors:
+      llm:
+        base_url: https://ark.cn-beijing.volces.com/api/v3
+        api_key: ""
+        model: doubao-seed-1-6-250615
+        timeout: 300
+      comfy:
+        # provider=openai 时走 /v1/images/generations，可接即梦/豆包/MiniMax 的生图接口
+        base_url: https://ark.cn-beijing.volces.com/api/v3
+        api_key: ""
+        model: doubao-seedream-4-0-250828
+        provider: openai
+        workflow: ""
+        timeout: 300
+      tts:
+        base_url: ""
+        api_key: ""
+        voice: zh_female_shuangkuai
+        timeout: 180
+
+# 资源池：同一时刻能并行跑几个重任务，避免 ComfyUI 和 LLM 抢显存
+pools:
+  gpu: 1
+  cpu: 2
+  net: 4
+
+# 连接器：当前生效的地址（切换算力来源时自动覆盖，也可在面板里手改）
+connectors:
+  llm:
+    # 默认随 compute_source=private（家里算力）；可在参数面板一键切回本机/局域网
+    base_url: https://llama.manflows.com/
+    api_key: ""
+    model: qwen3.8-flash-next-iq3_s
+    timeout: 300
+  comfy:
+    base_url: https://comfyui.manflows.com
+    workflow: ./packs/manju/workflows/qwen_image_21.json
+    provider: comfyui
+    timeout: 900
+  tts:
+    base_url: http://127.0.0.1:5000
+    voice: zh_CN-huayan-medium
+    timeout: 180
+  sink:
+    # 漫流导演台接收接口，留空则只落本地目录
+    base_url: ""
+
+# 租户：每个客户一份，可覆盖连接器和并发上限
+tenants:
+  demo:
+    name: 演示租户
+    limits:
+      concurrent_runs: 2
+  manflow:
+    name: 漫流（自用）
+    connectors:
+      llm:
+        model: qwen3-8b
+    limits:
+      concurrent_runs: 4
+
+# 能力路由：同一能力有多个实现时怎么选
+routing:
+  # local_first 本机优先 · cost_first 按量付费优先 · quality_first 质量优先
+  policy: local_first
+
+# 安全：默认只绑 127.0.0.1；上公网请务必设置 auth_token 并收紧白名单
+security:
+  auth_token: ""
+  allowed_origins:
+    - http://127.0.0.1:8100
+    - http://localhost:8100
+    - http://127.0.0.1:8200
+    - http://localhost:8200
+  proxy_allow_hosts: []
+  alert_webhook: ""

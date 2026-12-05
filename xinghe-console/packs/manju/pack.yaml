@@ -1,0 +1,90 @@
+id: manju
+name: 漫剧自动化包
+version: 0.2.0
+entry: graph:build
+state: state:ManjuState
+description: 一句话 → 剧本创作 → 图片提示词 → 图片生成 → 视频提示词 → 视频生成 → 配音 → 合成 → 发布。每个环节都是一个独立工位，人只在工位上审核，活全由 AI 干。
+requires: [llm, comfy, tts, sink]
+options:
+  human_review: false      # true = 剧本出来先停下等人审核，改完再往下走
+  default_shots: 6
+  image_width: 1024
+  image_height: 1024
+  video: false             # true = 走到「视频生成」工位真的去生视频（需先配生视频工作流）
+
+# 工位矩阵：每个工位 = 图里的一个节点 = 大屏上的一张卡 = 一个人要审的一道关
+stations:
+  - id: script
+    name: 剧本创作
+    en: SCRIPT
+    group: 前期 · 剧本
+    desc: 一句话需求变成剧名、风格、逐镜分镜和台词
+    pool: gpu
+    out: 剧本分镜
+  - id: review
+    name: 人工审核
+    en: REVIEW
+    group: 前期 · 剧本
+    desc: 停在这里等你看稿，改完台词/画面再放行
+    pool: ""
+    out: 审核意见
+  - id: image_prompt
+    name: 图片提示词
+    en: IMAGE PROMPT
+    group: 中期 · 画面
+    desc: 把每个镜头翻成一句可直接出图的画面提示词
+    pool: gpu
+    out: 提示词表
+  - id: render
+    name: 图片生成
+    en: IMAGE
+    group: 中期 · 画面
+    desc: 按提示词逐镜出图，ComfyUI 或第三方接口
+    pool: gpu
+    out: 分镜图
+  - id: video_prompt
+    name: 视频提示词
+    en: VIDEO PROMPT
+    group: 中期 · 画面
+    desc: 给每个镜头写运镜、动作、时长，供生视频用
+    pool: gpu
+    out: 运镜表
+  - id: video
+    name: 视频生成
+    en: VIDEO
+    group: 中期 · 画面
+    desc: 把静帧推成镜头视频，需先配生视频工作流
+    pool: gpu
+    out: 镜头视频
+  - id: voice
+    name: 配音
+    en: VOICE
+    group: 后期 · 成片
+    desc: 按台词逐镜配音，可换音色重配
+    pool: cpu
+    out: 音轨
+  - id: assemble
+    name: 合成
+    en: ASSEMBLE
+    group: 后期 · 成片
+    desc: 图、音、视频对齐成清单和预览页
+    pool: ""
+    out: 成品包
+  - id: publish
+    name: 发布
+    en: PUBLISH
+    group: 后期 · 成片
+    desc: 推给平台、仓储或客户后台
+    pool: net
+    out: 回执
+# 这个包配哪些外部工作台：选中「漫剧自动化包」时，大屏才出现这两个按钮
+apps:
+  - key: creative
+    label: 创作台
+    url: /studio/creative/index.html
+    desc: 漫流编导创作台，接着改剧本/台词
+  - key: canvas
+    label: 导演画布
+    url: /studio/creative/canvas.html
+    desc: 漫流导演画布，排镜头、出图出片
+is_default: false
