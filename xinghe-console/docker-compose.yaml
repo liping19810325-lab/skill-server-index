@@ -1,4 +1,4 @@
-# v0.8.1 - root redirect fix
+# v0.8.2 - shared compute config + code volumes (no rebuild for code changes)
 services:
   xinghe-console:
     build:
@@ -10,7 +10,10 @@ services:
       - "8800:8000"
     volumes:
       - ./data:/app/data
-      - ./api/dashboard.html:/app/api/dashboard.html:ro
+      # 代码目录只读挂载：改后端/前端只需「重启容器」，不必重建镜像
+      # （config 不挂：config.py 运行时会写 runtime.yaml）
+      - ./api:/app/api:ro
+      - ./core:/app/core:ro
       - ./web:/app/web:ro
     environment:
       - TZ=Asia/Shanghai

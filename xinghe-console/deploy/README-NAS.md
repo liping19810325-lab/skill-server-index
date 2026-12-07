@@ -48,7 +48,16 @@ curl http://127.0.0.1:8800/control/health      # 应返回 {"ok":true,...}
 curl http://127.0.0.1:8800/health              # 不带前缀也能通（本地直连兼容）
 ```
 
-数据全在 `deploy/data/`，容器重建不丢。要升级代码：把新的 `xinghe-console/` 覆盖过去，再 `docker compose -f docker-compose.xinghe.yaml up -d --build`。
+数据全在 `deploy/data/`，容器重建不丢。
+
+### 升级代码（v0.8.2 起：改代码免重建镜像）
+
+根目录 `docker-compose.yaml` 已把 `./api`、`./core`、`./web` 三个代码目录**只读挂载**进容器。因此：
+
+- **改 Python / 前端代码**：把新文件覆盖到 NAS 共享对应目录后，在绿联 Docker 界面点**「重启」容器**即可生效，不用重新构建镜像（省去 pip 联网构建那一步）。绿联界面里「停止→启动」若只是换状态、需点**「重新部署」**才重建。`config/` 不在挂载内（后端会写 `runtime.yaml`），不要改成只读。
+- **改 `requirements.txt` / Dockerfile / compose 本身**：才需要「重新部署」重建镜像。
+
+> 首次从旧版升到 v0.8.2 需要点一次「重新部署」让新卷挂载生效；之后改代码只需重启。
 
 ## 二、Cloudflare Tunnel 配置（把 manflows.com/control 接过来）
 
