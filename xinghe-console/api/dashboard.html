@@ -758,9 +758,9 @@ a.gear.nav{color:#9fc6dc}
       <div class="fld"><label>私有算力 Key（选填）<em>OPTIONAL</em></label><input id="wcPrivateKey" type="password" placeholder="留空＝保留原值"></div>
       <div class="fld"><label>ComfyUI 地址<em>COMFYUI BASE</em></label><input id="wcComfyBase" placeholder="http://127.0.0.1:8188"></div>
       <div id="wcProfiles"></div>
-      <div class="fld"><label>第三方 API 预设<em>API PROFILES</em></label>
-        <button type="button" id="wcAddProfile">＋ 添加一套 API</button>
-        <div class="pNote">每套填「名称 / 接口地址 / API Key / 模型名」，三网页共用；留空的 Key 表示保留原值。</div>
+      <div class="fld"><label>算力预设（可加多套，本机 / 第三方都行）<em>COMPUTE PROFILES</em></label>
+        <button type="button" id="wcAddProfile">＋ 添加一套算力</button>
+        <div class="pNote">每套填「名称 / 接口地址 / API Key / 模型名」。本机 llama-server（如 http://127.0.0.1:8080/v1）、第三方 API 都能加，可随意增删多套，三网页共用并在网页里切换；留空的 Key 表示保留原值。</div>
       </div>
       <div class="fld"><label>公网搜索<em>SEARCH</em></label>
         <select id="wcSearchProvider"><option value="doubao">豆包搜索</option><option value="bocha">博查搜索</option></select>
