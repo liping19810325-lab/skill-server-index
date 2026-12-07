@@ -35,6 +35,8 @@ class PackSpec:
     # 这个包配了哪些外部工作台（选中它时大屏才出现对应按钮）：[{key,label,url,desc}]
     apps: list[dict] = field(default_factory=list)
     is_default: bool = False
+    # 软删除：隐藏后前端不再展示、不能下单，但仍留在磁盘上，随时可恢复
+    hidden: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -47,7 +49,13 @@ class PackSpec:
             "stations": self.stations,
             "apps": self.apps,
             "is_default": self.is_default,
+            "hidden": self.hidden,
+            "builtin": self.id in _BUILTIN_PACK_IDS,
         }
+
+
+# 内置包：只能隐藏/恢复，不允许物理删除
+_BUILTIN_PACK_IDS = {"manju", "manju_auto", "apparel"}
 
 
 class Registry:
@@ -55,11 +63,30 @@ class Registry:
         self.packs_root = Path(packs_root)
         self.project_root = Path(project_root) if project_root else self.packs_root.parent
         self._packs: dict[str, PackSpec] = {}
+        # 隐藏清单落 data/，与部署卷一起持久化；重启/重建都不丢
+        self.hidden_path = self.project_root / "data" / "pack_hidden.json"
+
+    def _load_hidden(self) -> set[str]:
+        try:
+            import json
+            raw = json.loads(self.hidden_path.read_text(encoding="utf-8"))
+            return {str(x) for x in raw} if isinstance(raw, list) else set()
+        except Exception:
+            return set()
+
+    def save_hidden(self, hidden_ids: set[str]) -> None:
+        import json
+        self.hidden_path.parent.mkdir(parents=True, exist_ok=True)
+        self.hidden_path.write_text(
+            json.dumps(sorted(hidden_ids), ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        self._hidden = set(hidden_ids)
 
     def load_all(self, *, reload: bool = False) -> dict[str, PackSpec]:
         if self._packs and not reload:
             return self._packs
         self._packs.clear()
+        hidden = self._load_hidden()
         if str(self.project_root) not in sys.path:
             sys.path.insert(0, str(self.project_root))
         for d in sorted(self.packs_root.iterdir()) if self.packs_root.exists() else []:
@@ -67,6 +94,7 @@ class Registry:
             if not d.is_dir() or not manifest_path.exists():
                 continue
             spec = self._load_one(d, manifest_path)
+            spec.hidden = spec.id in hidden
             self._packs[spec.id] = spec
         return self._packs
 

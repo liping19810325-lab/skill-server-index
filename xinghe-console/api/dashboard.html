@@ -443,6 +443,9 @@ a.gear.nav{color:#9fc6dc}
 .packRow button:hover{border-color:var(--cyan)}
 .packRow button.danger{color:#ff9aa4}
 .packRow button.on{background:rgba(40,230,205,.12);border-color:var(--cyan)}
+.packRow.hid{opacity:.6}
+.packRow.hid .pn{text-decoration:line-through;text-decoration-color:#4d7f95}
+.pkGroup{font-size:10px;color:#6d8aa3;letter-spacing:.5px;padding:10px 2px 0;border-top:1px dashed var(--line)}
 .packNew{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .packNew input:not([type=file]){background:#060d16;border:1px solid #16283a;color:#cfe6f8;
   border-radius:5px;padding:6px 8px;font-size:10.5px;font-family:inherit}
@@ -522,8 +525,8 @@ a.gear.nav{color:#9fc6dc}
         <option value="private">私有算力（内网穿透 / 反代域名）</option>
         <option value="api">第三方 API（火山方舟、即梦等）</option>
       </select>
-      <label>或者直接描述你的情况，我来帮你填</label>
-      <textarea id="swzDesc" placeholder="例如：我有一台 3080Ti 电脑，跑着 ComfyUI 端口 8188，IP 是 192.168.1.20"></textarea>
+      <label>或者直接描述你的情况，我来帮你填（下面这句可直接改成你的实际配置）</label>
+      <textarea id="swzDesc">我有一台windows算力主机（内含Strata和comfyui），也有各种第三方APi要接入。</textarea>
       <button class="btn" id="swzNext1">下一步</button>
       <div class="skip" id="swzSkip">暂时跳过（将不能使用创作功能）</div>
     </div>
@@ -789,7 +792,7 @@ a.gear.nav{color:#9fc6dc}
 
     <section class="sec" data-tab="packs" data-wide="1">
       <h4>行业包管理 <em>PLUG-IN PACKS</em></h4>
-      <p>行业包就是一条产线，可增、删、复制、导入导出。内置包受保护不能删，可复制后改造；删除前会自动备份到 data/deleted_packs。设为主力后，下单默认走这条产线。</p>
+      <p>行业包就是一条产线，可新建、复制、导入导出、隐藏。用「隐藏」下架不用的产线（含内置包）：前端不再显示、不能下单，但文件保留、随时可「恢复」——这是热插拔，不是彻底删除。设为主力后，下单默认走这条产线。</p>
       <div id="packMgrBody" class="packMgr"></div>
       <div class="packNew">
         <input id="pkId" placeholder="包ID，如 my_story（小写字母/数字/下划线）">
@@ -964,15 +967,17 @@ function activeSeats(){
   var out=[];for(var k in seats){var s=seats[k];if(s.status==='running'||s.status==='waiting_human'||s.status==='queued')out.push(s);}return out;
 }
 
+function visiblePacks(){return packs.filter(function(p){return !p.hidden;});}
 function renderPacks(){
   var box=$('packs');
-  if(!packs.length){box.innerHTML='<div class="empty">没有安装行业包</div>';return;}
-  $('packTag').textContent=packs.length+' 条产线';
+  var vis=visiblePacks();
+  if(!vis.length){box.innerHTML='<div class="empty">没有可用行业包 · 去基座后台恢复或新建</div>';return;}
+  $('packTag').textContent=vis.length+' 条产线';
   var act={};
   activeSeats().forEach(function(s){act[s.pack_id]=(act[s.pack_id]||0)+1;});
   var html='';
-  for(var i=0;i<packs.length;i++){
-    var p=packs[i],n=act[p.id]||0;
+  for(var i=0;i<vis.length;i++){
+    var p=vis[i],n=act[p.id]||0;
     var isCur=p.id===flowPack;
     html+='<div class="pack" data-pid="'+esc(p.id)+'" style="cursor:pointer'+(isCur?';background:rgba(40,230,205,.06)':'')+'">'
       +'<div class="row1"><span class="nm">'+esc(p.name)
@@ -985,12 +990,12 @@ function renderPacks(){
   box.innerHTML=html;
   refreshFlowPackSel();
   var sel=$('packSel');
-  var sig=packs.map(function(p){return p.id+(p.is_default?'*':'');}).join(',');
+  var sig=vis.map(function(p){return p.id+(p.is_default?'*':'');}).join(',');
   if(sel.getAttribute('data-sig')!==sig){
     sel.setAttribute('data-sig',sig);
-    sel.innerHTML=packs.map(function(p){
+    sel.innerHTML=vis.map(function(p){
       return '<option value="'+esc(p.id)+'">'+esc(p.name)+(p.is_default?' · 主力':'')+' ('+esc(p.id)+')</option>';}).join('');
-    sel.value=defaultPackId();
+    if(!vis.some(function(p){return p.id===sel.value;}))sel.value=defaultPackId();
   }
 }
 
@@ -1373,12 +1378,28 @@ function packById(id){
   return null;
 }
 function defaultPackId(){
-  for(var i=0;i<packs.length;i++)if(packs[i].is_default)return packs[i].id;
-  return packs.length?packs[0].id:'';
+  var vis=visiblePacks();
+  for(var i=0;i<vis.length;i++)if(vis[i].is_default)return vis[i].id;
+  return vis.length?vis[0].id:'';
 }
 function appsOf(pid){
   var p=packById(pid||flowPack);
-  return (p&&p.apps)||[];
+  var apps=(p&&p.apps)||[];
+  /* 漫流自动化包：保证「剪辑台」出现在「导演画布」右边。
+     包里配了就用包里的；未配（旧镜像的 pack.yaml）这里兜底补一份，免重建镜像。 */
+  if(p&&p.id==='manju_auto'){
+    var hasEditor=false,hasCanvas=-1;
+    for(var i=0;i<apps.length;i++){
+      if(apps[i].key==='canvas')hasCanvas=i;
+      if(apps[i].key==='editor')hasEditor=true;
+    }
+    if(!hasEditor){
+      apps=apps.slice();
+      var ed={key:'editor',label:'剪辑台',url:'/studio/creative/editor.html',desc:'漫流AI剪辑台'};
+      if(hasCanvas>=0)apps.splice(hasCanvas+1,0,ed);else apps.push(ed);
+    }
+  }
+  return apps;
 }
 function renderApps(){
   var bar=$('appsBar');if(!bar)return;
@@ -1398,7 +1419,7 @@ function appUrl(key,pid){
 /* v0.8.1：创作台 / 画布直接用公网已上线的原版页面，不再用总控台里的旧副本。
    要换域名只改这里；自定义外部工作台（绝对 URL）仍按包里配置走。 */
 var STUDIO_PUBLIC='https://www.manflows.com';
-var STUDIO_MAP={creative:STUDIO_PUBLIC+'/',canvas:STUDIO_PUBLIC+'/canvas.html'};
+var STUDIO_MAP={creative:STUDIO_PUBLIC+'/',canvas:STUDIO_PUBLIC+'/canvas.html',editor:STUDIO_PUBLIC+'/editor.html'};
 function studioUrl(which,url){
   if(STUDIO_MAP[which])return STUDIO_MAP[which];
   if(url&&/^https?:\/\//i.test(url))return url;
@@ -2250,21 +2271,34 @@ $('srcBody').addEventListener('click',function(e){
   }
 });
 
-/* ---------- 行业包管理（增 / 删 / 复制 / 默认 / 导入导出） ---------- */
+/* ---------- 行业包管理（增 / 隐藏恢复 / 复制 / 默认 / 导入导出） ---------- */
 function loadPackMgr(){
   return fetch('/packs').then(function(r){return r.json();}).then(function(d){
     packs=d.packs||[];
     var box=$('packMgrBody');if(!box)return;
-    var built={manju:1,manju_auto:1,apparel:1};
-    box.innerHTML=packs.map(function(p){
-      var acts='<button data-pk="default" data-id="'+esc(p.id)+'"'+(p.is_default?' class="on"':'')+'>'
-        +(p.is_default?'★ 主力':'设为主力')+'</button>'
-        +'<button data-pk="dup" data-id="'+esc(p.id)+'">复制</button>'
-        +'<button data-pk="export" data-id="'+esc(p.id)+'">导出</button>';
-      if(!built[p.id])acts+='<button class="danger" data-pk="del" data-id="'+esc(p.id)+'">删除</button>';
-      return '<div class="packRow"><div class="pn">'+esc(p.name)+' <small>'+esc(p.id)+' · v'+esc(p.version)
-        +' · '+((p.stations||[]).length)+' 工位</small></div>'+acts+'</div>';
-    }).join('');
+    var vis=visiblePacks(), hid=packs.filter(function(p){return p.hidden;});
+    function row(p){
+      var acts='';
+      if(p.hidden){
+        acts='<button data-pk="unhide" data-id="'+esc(p.id)+'">↩ 恢复显示</button>';
+      }else{
+        acts='<button data-pk="default" data-id="'+esc(p.id)+'"'+(p.is_default?' class="on"':'')+'>'
+          +(p.is_default?'★ 主力':'设为主力')+'</button>'
+          +'<button data-pk="dup" data-id="'+esc(p.id)+'">复制</button>'
+          +'<button data-pk="export" data-id="'+esc(p.id)+'">导出</button>'
+          +'<button class="danger" data-pk="hide" data-id="'+esc(p.id)+'">隐藏</button>';
+      }
+      return '<div class="packRow'+(p.hidden?' hid':'')+'"><div class="pn">'+esc(p.name)
+        +(p.is_default?' <i style="font-style:normal;font-size:8.5px;color:#28e6cd">主力</i>':'')
+        +' <small>'+esc(p.id)+' · v'+esc(p.version)+' · '+((p.stations||[]).length)+' 工位'
+        +(p.builtin?' · 内置':'')+'</small></div>'+acts+'</div>';
+    }
+    var html=vis.map(row).join('');
+    if(hid.length){
+      html+='<div class="pkGroup">已隐藏（'+hid.length+'）· 不显示、不下单，可随时恢复</div>'
+        +hid.map(row).join('');
+    }
+    box.innerHTML=html;
     renderPacks();refreshFlowPackSel();
   }).catch(function(e){toast('读取行业包失败：'+e.message);});
 }
@@ -2290,9 +2324,13 @@ $('packMgrBody').addEventListener('click',function(e){
       URL.revokeObjectURL(a.href);toast('已导出 '+id);
     }).catch(function(e){toast('导出失败：'+e.message);});
   }
-  else if(act==='del'){
-    if(!window.confirm('删除行业包「'+id+'」？会先备份到 data/deleted_packs，可恢复。'))return;
-    pkApi('/packs/'+encodeURIComponent(id),{method:'DELETE'},'已删除（已备份）');
+  else if(act==='hide'){
+    if(!window.confirm('隐藏行业包「'+id+'」？前端将不再显示、不能下单，文件保留，随时可恢复。'))return;
+    pkApi('/packs/'+encodeURIComponent(id)+'/hide',{method:'POST'},'已隐藏（可随时恢复）')
+      .then(function(d){if(d&&d.note)toast(d.note);});
+  }
+  else if(act==='unhide'){
+    pkApi('/packs/'+encodeURIComponent(id)+'/unhide',{method:'POST'},'已恢复显示');
   }
 });
 $('pkCreate').onclick=function(){

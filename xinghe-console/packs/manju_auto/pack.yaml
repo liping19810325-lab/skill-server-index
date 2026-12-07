@@ -100,4 +100,8 @@ apps:
   label: 导演画布
   url: /studio/creative/canvas.html
   desc: 漫流导演画布
+- key: editor
+  label: 剪辑台
+  url: /studio/creative/editor.html
+  desc: 漫流AI剪辑台
 is_default: true

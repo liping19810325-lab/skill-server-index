@@ -1088,8 +1088,10 @@ async def duplicate_pack(pack_id: str, body: dict | None = None):
 
 @app.delete("/packs/{pack_id}")
 async def delete_pack(pack_id: str):
+    """物理删除仅保留给 API/管理员：内置包禁删，且删前备份。
+    普通用户在面板里用的是「隐藏」（POST /packs/{id}/hide），不真正删文件。"""
     if pack_id in _BUILTIN_PACKS:
-        raise HTTPException(status_code=400, detail="内置包不能删除（可复制后改）")
+        raise HTTPException(status_code=400, detail="内置包不能删除（可复制后改，或直接隐藏）")
     d = _PACKS_ROOT / pack_id
     if not d.exists():
         raise HTTPException(status_code=404, detail="包不存在")
@@ -1099,10 +1101,66 @@ async def delete_pack(pack_id: str):
         backup.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(d, backup)
         shutil.rmtree(d)
+        hidden = engine.registry._load_hidden()
+        hidden.discard(pack_id)
+        engine.registry.save_hidden(hidden)
         _reload_registry()
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"删除失败：{type(e).__name__}: {e}")
     return {"ok": True, "pack_id": pack_id, "backup": str(backup)}
+
+
+@app.post("/packs/{pack_id}/hide")
+async def hide_pack(pack_id: str):
+    """热插拔：把包从前端隐藏（不删文件、可随时恢复）。内置包同样可隐藏。"""
+    packs = engine.registry.load_all()
+    if pack_id not in packs:
+        raise HTTPException(status_code=404, detail="包不存在")
+    hidden = engine.registry._load_hidden()
+    hidden.add(pack_id)
+    engine.registry.save_hidden(hidden)
+    # 隐藏的是主力包：自动把主力切到第一个仍可见的包，避免下单默认走隐藏包
+    try:
+        import yaml
+        cur = next((p for p in packs.values() if p.is_default), None)
+        if cur and cur.id == pack_id:
+            cands = [p for p in packs.values() if p.id != pack_id and p.id not in hidden]
+            # 优先切到同家族包（manju_auto ↔ manju），否则取第一个可见包
+            base = pack_id.replace("_auto", "")
+            nxt = next((p for p in cands if p.id == base or p.id.startswith(base + "_")
+                        or base.startswith(p.id + "_")), None)
+            if nxt is None:
+                nxt = cands[0] if cands else None
+            if nxt:
+                for p in packs.values():
+                    mf = p.dir / "pack.yaml"
+                    m = yaml.safe_load(mf.read_text(encoding="utf-8")) or {}
+                    want = bool(p.id == nxt.id)
+                    if bool(m.get("is_default")) != want:
+                        m["is_default"] = want
+                        mf.write_text(yaml.safe_dump(m, allow_unicode=True, sort_keys=False), encoding="utf-8")
+                push_note = f"主力已自动切到「{nxt.name}」"
+            else:
+                push_note = "没有其它可用包，主力暂缺"
+        else:
+            push_note = ""
+    except Exception as e:
+        push_note = f"切换主力失败：{e}"
+    _reload_registry()
+    return {"ok": True, "pack_id": pack_id, "hidden": True, "note": push_note}
+
+
+@app.post("/packs/{pack_id}/unhide")
+async def unhide_pack(pack_id: str):
+    """恢复隐藏的包，前端重新可见、可下单。"""
+    packs = engine.registry.load_all()
+    if pack_id not in packs:
+        raise HTTPException(status_code=404, detail="包不存在")
+    hidden = engine.registry._load_hidden()
+    hidden.discard(pack_id)
+    engine.registry.save_hidden(hidden)
+    _reload_registry()
+    return {"ok": True, "pack_id": pack_id, "hidden": False}
 
 
 @app.post("/packs/{pack_id}/default")
