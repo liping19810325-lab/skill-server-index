@@ -7,13 +7,17 @@
 
   function consoleBase() {
     var q = new URLSearchParams(location.search);
+    var mf = q.get("mfBase") || "";
+    if (mf) return mf.replace(/\/+$/, "");
     var api = q.get("mfApi") || "";
-    return api.replace(/\/+$/, "") || "";
+    if (api) return api.replace(/\/+$/, "") + "/control";
+    /* 三页独立部署在 www.manflows.com，总控台在 manflows.com/control */
+    return location.hostname === "manflows.com" ? location.origin + "/control" : "https://manflows.com/control";
   }
   function dashboardUrl() {
-    var base = consoleBase();
-    var path = "/control/dashboard";
-    return base ? base + path : path;
+    var t = "";
+    try { t = localStorage.getItem("mf_console_token") || localStorage.getItem("mf_console_cid") || ""; } catch (e) {}
+    return consoleBase() + "/dashboard" + (t ? "?mfCid=" + encodeURIComponent(t) : "");
   }
 
   function ensure() {

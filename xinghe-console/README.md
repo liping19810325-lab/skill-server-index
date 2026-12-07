@@ -197,9 +197,9 @@ python3 cli.py serve --port 8100
 | 档位 | LLM（Strata） | ComfyUI | 模型名 |
 |---|---|---|---|
 | 本机 / 局域网 | `http://127.0.0.1:8080/v1` | `http://127.0.0.1:8188` | `qwen3.8-flash-next-iq3_s` |
-| 私有算力 · 家里算力 | `https://llama.manflows.com/` | `https://comfyui.manflows.com` | `qwen3.8-flash-next-iq3_s` |
+| 私有算力 · 公网 | 由用户在设置面板填写 | 由用户在设置面板填写 | `qwen3.8-flash-next-iq3_s` |
 
-默认选「私有算力 · 家里算力」。**API Key 不打包、不内置**——出厂包里 `config/runtime.yaml` 被排除，`api_key` 为空；首次使用请在大屏「基座后台 → 连接器 → 文本模型 LLM → 密钥」填入你自己的 Strata key 并保存（写入 `config/runtime.yaml`，重启不丢，无需重启即可生效）。地址与模型名保持默认即可，不要改。注意 `runtime.yaml` 含明文 key，别发给别人或提交到公开仓库。
+**出厂不内置任何公网地址**。首次使用走引导向导：填入你自己的本机 / 局域网 / 内网穿透地址，探测通过即接通。API Key 由你在设置面板填写，加密落 NAS 的 SQLite，前端不回显。
 `llm.base_url` 写域名或带 `/v1` 都行，连接器会自动补成 `/v1/chat/completions`（与创作台 / 画布一致）。
 切回本机档就在参数面板点「本机 / 局域网」，地址/模型会整档替换；**切换档位会整块替换连接器，key 会被清空，切完要重新填一次**。
 
@@ -207,8 +207,8 @@ python3 cli.py serve --port 8100
 
 ```yaml
 connectors:
-  llm:    { base_url: https://llama.manflows.com/, model: qwen3.8-flash-next-iq3_s }  # Strata / llama-server
-  comfy:  { base_url: https://comfyui.manflows.com, workflow: ./packs/manju/workflows/qwen_image_21.json }
+  llm:    { base_url: "", model: qwen3.8-flash-next-iq3_s }  # 填你自己的 Strata / llama-server 地址
+  comfy:  { base_url: "", workflow: ./packs/manju/workflows/qwen_image_21.json }
   tts:    { base_url: "", voice: zh_CN-huayan-medium }  # 没配音网关就留空，工位自动跳过
   sink:   { base_url: "" }   # 留空=只落本地；填 URL=推送客户系统
 ```

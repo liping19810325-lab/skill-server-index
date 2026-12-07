@@ -21,7 +21,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from core.config import Config, ConnectorCfg
+from core.compute_share import ComputeShare
 from core.engine import Engine
+from core.guide import GuideAssistant, probe as guide_probe
+from core.guide_secrets import GuideSecrets, configured as guide_writable
+from core.platform_access import GuideAccess
 from core.tenant import (
     ADMIN_ID, DEFAULT_ID, TenantError, is_admin, new_client_id, resolve_tenant, scope_guard,
 )
@@ -29,6 +33,12 @@ from core.tenant import (
 CONFIG_PATH = os.getenv("XINGHE_CONFIG", str(Path(__file__).parent.parent / "config" / "base.yaml"))
 config = Config.load(CONFIG_PATH)
 engine = Engine(config)
+# 三网页共用的算力配置（URL / Key 只在这一处填写）
+compute_share = ComputeShare(engine.storage)
+# 引导助手：平台算力只在这里服务「对接引导」，不参与正文生产。
+guide_access = GuideAccess(engine.storage)
+guide_secrets = GuideSecrets(engine.storage, ADMIN_ID)
+guide = GuideAssistant(config, guide_secrets, guide_access)
 
 
 @asynccontextmanager
@@ -169,6 +179,23 @@ for _name in ("creative", "canvas"):
     app.mount(f"/studio/{_name}", StaticFiles(directory=str(_d), html=True), name=f"studio_{_name}")
 
 
+def _blocked_proxy_hosts() -> set[str]:
+    """代理黑名单：平台引导算力所在的域名，绝不能被当成跳板探测。
+
+    域名从管理员加密配置里解析，前端/普通用户无法得知或更改。
+    """
+    blocked: set[str] = set()
+    try:
+        base = (guide_secrets.load().get("base_url") or "").strip()
+        if base:
+            h = urlparse(base).hostname
+            if h:
+                blocked.add(str(h).lower())
+    except Exception:
+        pass
+    return blocked
+
+
 def _safe_target(target: str) -> bool:
     try:
         u = urlparse(target)
@@ -177,6 +204,8 @@ def _safe_target(target: str) -> bool:
     if u.scheme not in ("http", "https") or not u.hostname:
         return False
     host = str(u.hostname).lower()
+    if host in _blocked_proxy_hosts():
+        return False
     allowed = [str(x).lower() for x in config.security.proxy_allow_hosts]
     if any(host == a or host.endswith("." + a.lstrip(".")) for a in allowed):
         return True
@@ -316,6 +345,26 @@ class PresetIn(BaseModel):
     name: str
     note: str = ""
     connectors: dict = Field(default_factory=dict)
+
+
+class SetupProbeIn(BaseModel):
+    kind: str                      # llm / comfy / tts
+    base_url: str
+    api_key: str = ""
+
+
+class SetupParseIn(BaseModel):
+    text: str
+
+
+class SetupFixIn(BaseModel):
+    result: dict
+
+
+class GuideSecretIn(BaseModel):
+    base_url: str
+    api_key: str = ""
+    model: str = ""
 
 
 class RedoIn(BaseModel):
@@ -487,6 +536,36 @@ async def clear_my_config(request: Request):
     return {"ok": True}
 
 
+class ComputeShareIn(BaseModel):
+    payload: dict = Field(default_factory=dict)
+
+
+@app.get("/api/compute/share")
+async def get_compute_share(request: Request):
+    """三网页共用的算力配置：本人可读，明文只在 HTTPS 响应里出现。"""
+    tid, adm = tenant_of(request)
+    cfg = compute_share.get(tid)
+    cfg["client_id"] = tid
+    return cfg
+
+
+@app.post("/api/compute/share")
+async def save_compute_share(request: Request, body: ComputeShareIn):
+    """总控台「算力配置」页保存：整包加密落 NAS SQLite，重启不丢。"""
+    tid, adm = tenant_of(request)
+    if not body.payload:
+        raise HTTPException(status_code=400, detail="配置为空")
+    cfg = compute_share.save(tid, body.payload)
+    return {"ok": True, "updated_at": cfg["updated_at"]}
+
+
+@app.delete("/api/compute/share")
+async def clear_compute_share(request: Request):
+    tid, adm = tenant_of(request)
+    compute_share.clear(tid)
+    return {"ok": True}
+
+
 class ClientErrorIn(BaseModel):
     message: str = ""
     stack: str = ""
@@ -582,9 +661,20 @@ async def get_config(request: Request):
             merged["api_key"] = "__set__"
             merged["api_key_set"] = True
         view.setdefault("connectors", {})[name] = merged
-    # 不暴露全局安全配置与 presets 里的 key（presets 本来就 _connector_view 脱敏）
+    # 不暴露全局安全配置、三档模板地址、预置地址（防止任何内置地址从接口外泄）
     view["security"] = {"auth_token_set": False, "allowed_origins": [],
                         "proxy_allow_hosts": [], "alert_webhook_set": False}
+    view.pop("sources_detail", None)
+    # 连接器只保留用户自己覆盖过的地址；未覆盖的通道不回显全局地址
+    for name, item in (view.get("connectors") or {}).items():
+        if name not in overrides:
+            item["base_url"] = ""
+            item["workflow"] = ""
+            item["video_workflow"] = ""
+    for src in (view.get("sources") or {}).values():
+        for pr in src.get("presets") or []:
+            for c in (pr.get("connectors") or {}).values():
+                c["base_url"] = ""
     view["saved_to"] = "私有配置（仅自己可见）"
     return view
 
@@ -749,7 +839,82 @@ async def check_connectors(request: Request):
                 item["detail"] = f"{type(e).__name__}: {e}"[:160]
             item["ms"] = int((time.time() - t0) * 1000)
             out[name] = item
+    if not adm:
+        # 普通用户只需状态，不需要回显探测地址（避免任何地址从接口外泄）
+        for item in out.values():
+            item.pop("base_url", None)
     return {"ok": all(v.get("ok") for v in out.values()), "mock": config.app.mock, "connectors": out}
+
+
+# ---------------------------------------------------------------- 初始化引导（平台算力只服务这里）
+@app.get("/setup/status")
+async def setup_status(request: Request):
+    """前端首次进入时查询：是否需要引导。不提平台算力，不提额度。"""
+    tid, adm = tenant_of(request)
+    st = guide_access.status(tid)
+    return {"setup_done": st.get("connected", False),
+            "probe_ready": True}
+
+
+@app.post("/setup/probe")
+async def setup_probe(body: SetupProbeIn, request: Request):
+    """纯 HTTP 连通探测，不用 LLM。探测失败给出分类，供前端分级处理。"""
+    tid, adm = tenant_of(request)
+    r = await guide_probe(body.base_url, body.kind, api_key=body.api_key)
+    return r
+
+
+@app.post("/setup/parse")
+async def setup_parse(body: SetupParseIn, request: Request):
+    """把用户自然语言描述解析成配置草稿。用平台引导算力，有额度与断供约束。"""
+    tid, adm = tenant_of(request)
+    try:
+        draft = await guide.parse_description(body.text, tid)
+    except RuntimeError as e:
+        return {"ok": False, "draft": {}, "message": str(e)}
+    return {"ok": True, "draft": draft}
+
+
+@app.post("/setup/fix-hint")
+async def setup_fix_hint(body: SetupFixIn, request: Request):
+    """把探测错误翻译成排查步骤。失败时回落到纯规则文案。"""
+    tid, adm = tenant_of(request)
+    from core.bootstrap import _rule_hint
+    try:
+        hint = await guide.fix_hint(body.result, tid)
+    except RuntimeError:
+        hint = _rule_hint(body.result)
+    return {"ok": True, "hint": hint}
+
+
+@app.post("/setup/connected")
+async def setup_connected(request: Request):
+    """用户已保存自有算力且探测通过：服务端永久断供引导助手，不可逆。"""
+    tid, adm = tenant_of(request)
+    guide_access.revoke(tid)
+    return {"ok": True}
+
+
+@app.get("/admin/guide-secret")
+async def get_guide_secret(request: Request):
+    tid, adm = tenant_of(request)
+    if not adm:
+        raise HTTPException(status_code=403, detail="需要管理员 token")
+    return guide_secrets.status()
+
+
+@app.post("/admin/guide-secret")
+async def set_guide_secret(body: GuideSecretIn, request: Request):
+    """管理员在后台填平台引导算力，加密落 NAS SQLite。前端只回是否设置。"""
+    tid, adm = tenant_of(request)
+    if not adm:
+        raise HTTPException(status_code=403, detail="需要管理员 token")
+    if not guide_writable():
+        raise HTTPException(status_code=400, detail="未配置 XINGHE_GUIDE_SECRET，出于安全考虑拒绝保存密钥")
+    try:
+        return guide_secrets.save(base_url=body.base_url, api_key=body.api_key, model=body.model)
+    except RuntimeError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @app.websocket("/ws/tasks")
@@ -1010,11 +1175,21 @@ async def create_plan(request: Request, body: PlanIn):
         raise HTTPException(status_code=500, detail=f"{type(e).__name__}: {e}")
 
 
+def _has_own_compute(tid: str) -> bool:
+    """租户是否保存了自己的算力（任一通道有 base_url）。"""
+    ov = engine.storage.tenant_config_get(tid, "connectors") or {}
+    return any(isinstance(f, dict) and str(f.get("base_url", "")).strip()
+               for f in ov.values())
+
+
 @app.post("/runs")
 async def create_run(request: Request, body: RunIn):
     tid, adm = tenant_of(request)
     if not body.prompt or not (body.pack_id or (body.plan or {}).get("pack_id")):
         raise HTTPException(status_code=400, detail="需要 prompt 和 pack_id（或带 pack_id 的 plan）")
+    # 未接通自有算力的普通用户不能跑正文：引导阶段平台算力只做对接，不做生产。
+    if not adm and not config.app.mock and not _has_own_compute(tid):
+        raise HTTPException(status_code=400, detail="请先完成算力配置，再开始使用")
     pack_id = body.pack_id or body.plan["pack_id"]
     try:
         run_id = engine.submit(pack_id=pack_id, user_prompt=body.prompt,

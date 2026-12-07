@@ -1206,7 +1206,9 @@ async function loadCanvas(){
     try{ doc=await idbGet("canvas",docKey(docId)); }catch(e){ console.warn("画布读取失败：",e); }
     applyDoc(doc);
     resetRuntimeFlags();
-    el("comfyBase").value = canvas.settings.comfyBase || "";
+    /* 总控台「网页算力」填写的 ComfyUI 地址优先；没有再用画布自己存的 */
+    try{ var mc=localStorage.getItem("manflows_comfy_base")||""; }catch(e){ var mc=""; }
+    el("comfyBase").value = mc || canvas.settings.comfyBase || "";
     applyViewport();
     resetHistory();
 }
@@ -6910,7 +6912,7 @@ async function cvScanLanComfy(onProgress){
     return null;
 }
 async function probeComfy(base,ms){
-    /* 公网域名（私有算力 https，如 comfyui.manflows.com）首次请求要走 DNS + TLS 握手 +
+    /* 公网域名（私有算力 https，如 https://your-comfy.example.com）首次请求要走 DNS + TLS 握手 +
        Cloudflare 海外节点 + 本机代理，冷启动实测可达 7~8 秒；原来的 4~5 秒（静默仅 1.8 秒）
        会把首次请求 abort 掉，报「连不上」，第二次因连接复用变快又就好了 —— 时好时坏。
        这里对公网 https 地址：给足预算（≥15s）+ 首次失败再重试一次；本机 / 局域网 IP 保持原超时，
@@ -7288,6 +7290,7 @@ if(document.readyState==="loading") document.addEventListener("DOMContentLoaded"
 else initUI();
 </script>
 <script src="./mf-bridge.js"></script>
+<script src="./mf-compute-bridge.js"></script>
 <script src="./xh-console-btn.js"></script>
 </body>
 </html>

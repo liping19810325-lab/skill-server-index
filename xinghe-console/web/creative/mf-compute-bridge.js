@@ -1,0 +1,207 @@
+/* ============================================================
+   漫流三网页 ⇄ 漫流AI自动化总控台：算力配置桥接
+   ------------------------------------------------------------
+   · 网址 / Key 只在总控台「网页算力」填写，这里负责同步到三页原有配置；
+   · 三页的算力档位切换按钮保持原样，本脚本不碰；
+   · 身份：三页与总控台共用同一个 client_id（URL mfCid 或浏览器本地）；
+   · 老用户本机已有配置且总控台还没存过 → 自动迁移一份过去，不打断使用；
+   · 总控台有更新 → 写入本机配置并刷新一次（每标签页每版本只刷一次）。
+   ============================================================ */
+(function () {
+  "use strict";
+  if (window.__MF_COMPUTE_BRIDGE__) return;
+  window.__MF_COMPUTE_BRIDGE__ = true;
+
+  var q = new URLSearchParams(location.search);
+  var BASE = (q.get("mfBase") || "https://manflows.com/control").replace(/\/+$/, "");
+  if (BASE.charAt(0) === "/") BASE = location.origin + BASE;
+
+  var PAGE = /canvas(?:\.html)?$/i.test(location.pathname) ? "canvas"
+    : /editor\.html$/i.test(location.pathname) ? "editor" : "creative";
+  var CLS = { creative: ".param-panel", canvas: "#cardCompute", editor: "#computeCard" }[PAGE];
+  var HIDE = {
+    creative: ["#mfPrivateTools", "#mfSearchTools", "#apiConfigBlock", "#localModelRow"],
+    canvas: ["#cvPrivateTools", "#cvTools"],
+    editor: ["#edPrivateTools", "#edConnBox"]
+  }[PAGE];
+
+  var K = {
+    cid: "mf_console_cid", token: "mf_console_token", synced: "mf_compute_synced_at",
+    base: "manflows_local_base", model: "manflows_local_model",
+    llama: "manflows_llama_api_key", priv: "manflows_private_compute",
+    profiles: "manflows_api_profiles", curProfile: "manflows_current_profile_id",
+    doubao: "manflows_doubao_key", bocha: "manflows_bocha_key",
+    searchSvc: "manflows_search_service", searchProv: "manflows_search_provider",
+    searchOn: "manflows_search_enabled", comfy: "manflows_comfy_base"
+  };
+  function ls(k, v) {
+    try {
+      if (arguments.length === 1) return localStorage.getItem(k) || "";
+      if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v);
+    } catch (e) {}
+    return "";
+  }
+  function jread(k) { try { return JSON.parse(ls(k) || "null"); } catch (e) { return null; } }
+  function api(path) { return BASE + path; }
+  function token() { return ls(K.token) || ls(K.cid); }
+
+  /* ---------- 身份：与总控台共用 client_id ---------- */
+  function ensureIdentity() {
+    var fromUrl = q.get("mfCid") || "";
+    if (fromUrl) { ls(K.cid, fromUrl); ls(K.token, fromUrl); }
+    var cid = ls(K.cid);
+    if (!cid) {
+      cid = "u_" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+      ls(K.cid, cid);
+    }
+    return fetch(api("/api/identity"), { headers: { "X-Client-Id": cid }, cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d && d.client_token) { ls(K.token, d.client_token); window.MF_CONSOLE_CID = d.client_token; }
+        return d;
+      })
+      .catch(function () { window.MF_CONSOLE_CID = token(); return {}; });
+  }
+
+  function headers() {
+    var t = token();
+    return t ? { "X-Client-Id": t } : {};
+  }
+  function getCfg() {
+    return fetch(api("/api/compute/share"), { headers: headers(), cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); });
+  }
+  function postCfg(payload) {
+    return fetch(api("/api/compute/share"), {
+      method: "POST", cache: "no-store",
+      headers: Object.assign({ "Content-Type": "application/json" }, headers()),
+      body: JSON.stringify({ payload: payload })
+    });
+  }
+
+  /* ---------- 老用户本机配置 → 总控台（只在总控台还没存过时） ---------- */
+  function localToPayload() {
+    var p = jread(K.priv) || {};
+    var profiles = jread(K.profiles) || [];
+    var out = {
+      local: {
+        base: ls(K.base), model: ls(K.model), api_key: ls(K.llama),
+        private_base: p.strataBase || "", private_key: p.strataKey || "",
+        comfy_base: p.comfyBase || "", max_tokens: ls("manflows_max_tokens"),
+        thinking: ls("manflows_thinking_mode"), vision: jread("manflows_local_vision") || {}
+      },
+      api_profiles: profiles.map(function (x) {
+        return { id: x.id, name: x.name, endpoint: x.endpoint,
+                 apiKey: x.apiKey || x.key || "", model: x.model,
+                 headers: x.headers || "", bodyTemplate: x.bodyTemplate || "" };
+      }),
+      current_profile_id: ls(K.curProfile),
+      search: {
+        provider: ls(K.searchProv) || "doubao", doubao_key: ls(K.doubao),
+        bocha_key: ls(K.bocha), service: ls(K.searchSvc), enabled: ls(K.searchOn) !== "0"
+      }
+    };
+    var any = out.local.base || out.local.private_base || out.local.comfy_base ||
+      out.api_profiles.length || out.search.doubao_key || out.search.bocha_key;
+    return any ? out : null;
+  }
+
+  /* ---------- 总控台配置 → 三页原有 localStorage ---------- */
+  function applyCfg(c) {
+    var L = c.local || {}, S = c.search || {}, changed = false;
+    function put(k, v) {
+      v = String(v == null ? "" : v);
+      if (v && ls(k) !== v) { ls(k, v); changed = true; }
+    }
+    put(K.base, L.base); put(K.model, L.model); put(K.llama, L.api_key);
+    put(K.searchSvc, S.service); put(K.searchProv, S.provider);
+    if (S.enabled === false) { if (ls(K.searchOn) !== "0") { ls(K.searchOn, "0"); changed = true; } }
+    put(K.doubao, S.doubao_key); put(K.bocha, S.bocha_key);
+    put(K.comfy, L.comfy_base);
+
+    var oldPriv = jread(K.priv) || {};
+    var priv = {
+      mode: L.private_base ? "private" : (oldPriv.mode || "local"),
+      strataBase: L.private_base || oldPriv.strataBase || "",
+      strataKey: L.private_key || oldPriv.strataKey || "",
+      comfyBase: L.comfy_base || oldPriv.comfyBase || "",
+      comfyToken: oldPriv.comfyToken || ""
+    };
+    if (JSON.stringify(oldPriv) !== JSON.stringify(priv)) { ls(K.priv, JSON.stringify(priv)); changed = true; }
+
+    var incoming = (c.api_profiles || []).map(function (p) {
+      return { id: p.id || ("p" + Math.random().toString(36).slice(2)),
+               name: p.name || "", endpoint: p.endpoint || "",
+               key: p.apiKey || p.key || "", model: p.model || "",
+               headers: p.headers || "", bodyTemplate: p.bodyTemplate || "" };
+    });
+    if (incoming.length && JSON.stringify(jread(K.profiles)) !== JSON.stringify(incoming)) {
+      ls(K.profiles, JSON.stringify(incoming)); changed = true;
+    }
+    if (c.current_profile_id && ls(K.curProfile) !== c.current_profile_id) {
+      ls(K.curProfile, c.current_profile_id); changed = true;
+    }
+    window.__MF_COMFY_BASE__ = L.comfy_base || "";
+    return changed;
+  }
+
+  /* ---------- 面板：保留档位按钮，配置入口统一指到总控台 ---------- */
+  function dashboardUrl() {
+    var t = token();
+    return BASE + "/dashboard?mfTab=webcfg" + (t ? "&mfCid=" + encodeURIComponent(t) : "");
+  }
+  function injectUI() {
+    var host = document.querySelector(CLS);
+    if (!host || document.getElementById("mfComputeUnified")) return;
+    var box = document.createElement("div");
+    box.id = "mfComputeUnified";
+    box.style.cssText = "margin:8px 0;padding:8px 10px;border:1px solid #2f6f8f;border-radius:8px;" +
+      "background:rgba(24,70,92,.28);font-size:11px;line-height:1.6;color:#c9e8f4";
+    box.innerHTML = '<div style="font-weight:600;margin-bottom:5px">🔧 网址与密钥已统一到「漫流AI自动化总控台」</div>'
+      + '<div>这里保留档位切换；要新增 / 修改地址与 Key，请到总控台「网页算力」一次填好，三页自动同步。</div>'
+      + '<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">'
+      + '<a id="mfGoConsoleCfg" href="' + dashboardUrl() + '" target="_blank" rel="noopener noreferrer" '
+      + 'style="display:inline-block;padding:4px 10px;border-radius:5px;background:#1d6fa5;color:#fff;text-decoration:none">去总控台配置 ↗</a>'
+      + '<button type="button" id="mfSyncConsole" style="padding:4px 10px;border-radius:5px;background:transparent;color:#8fd8ff;border:1px solid #3b7c9e;cursor:pointer">立即同步</button>'
+      + '</div>';
+    var first = host.firstChild;
+    if (first) host.insertBefore(box, first); else host.appendChild(box);
+    var sync = document.getElementById("mfSyncConsole");
+    if (sync) sync.onclick = function () { sync.textContent = "同步中…"; syncCfg(true).then(function () { sync.textContent = "立即同步"; }); };
+    var link = document.getElementById("mfGoConsoleCfg");
+    if (link) link.href = dashboardUrl();
+
+    if (HIDE && HIDE.length) {
+      var css = document.createElement("style");
+      css.textContent = HIDE.join(",") + "{display:none!important}";
+      document.head.appendChild(css);
+    }
+  }
+
+  function syncCfg(force) {
+    return getCfg().then(function (c) {
+      if (!c || !c.updated_at) {
+        var migrated = localToPayload();
+        if (migrated) return postCfg(migrated).then(function () { injectUI(); });
+        injectUI();
+        return;
+      }
+      var appliedKey = "mf_compute_applied";
+      var last = sessionStorage.getItem(appliedKey) || "";
+      var changed = applyCfg(c);
+      injectUI();
+      if (changed && last !== String(c.updated_at)) {
+        try { sessionStorage.setItem(appliedKey, String(c.updated_at)); } catch (e) {}
+        /* 刷新一次让页面内已缓存的配置变量读新值；每版本只刷一次 */
+        setTimeout(function () { location.reload(); }, 260);
+      }
+    }).catch(function (e) { injectUI(); console.warn("算力配置同步失败：", e); });
+  }
+
+  function boot() {
+    if (document.body) injectUI();
+    else document.addEventListener("DOMContentLoaded", injectUI);
+    ensureIdentity().then(function () { return syncCfg(false); });
+  }
+  boot();
+})();

@@ -464,9 +464,87 @@ a.gear.nav{color:#9fc6dc}
 .frameBar button:hover{border-color:var(--cyan);color:#d6fff8}
 .frameBody{flex:1;position:relative;background:#0b0f16}
 .frameBody iframe{width:100%;height:100%;border:0;display:block}
+/* ---------- 初始化向导（对接自有算力，全程不提平台算力） ---------- */
+.swz{position:fixed;inset:0;z-index:230;background:rgba(3,7,12,.86);display:none;align-items:center;justify-content:center}
+.swz.on{display:flex}
+.swz .card{width:min(620px,94vw);max-height:92vh;overflow:auto;background:linear-gradient(180deg,#0b1420,#070d16);
+  border:1px solid var(--line2);border-radius:12px;box-shadow:0 30px 90px rgba(0,0,0,.8);padding:22px 24px}
+.swz h2{margin:0 0 4px;font-size:16px;color:#dff5ff;letter-spacing:1px;font-weight:600}
+.swz .sub{font-size:11px;color:#6f8ca8;margin-bottom:18px;line-height:1.7}
+.swz .steps{display:flex;gap:6px;margin-bottom:18px}
+.swz .steps i{flex:1;height:3px;border-radius:2px;background:#16293a}
+.swz .steps i.on{background:#28e6cd}
+.swz .step{display:none}
+.swz .step.on{display:block}
+.swz label{display:block;font-size:11px;color:#9fbdd4;margin:12px 0 5px;letter-spacing:.5px}
+.swz input,.swz select,.swz textarea{width:100%;box-sizing:border-box;background:rgba(6,12,20,.9);border:1px solid var(--line2);
+  color:#dff5ff;font-family:inherit;font-size:12px;padding:9px 11px;border-radius:6px;outline:none}
+.swz input:focus,.swz textarea:focus{border-color:rgba(40,230,205,.6)}
+.swz textarea{min-height:76px;resize:vertical;line-height:1.6}
+.swz .row{display:flex;gap:10px}.swz .row>*{flex:1}
+.swz .btn{margin-top:18px;padding:10px 20px;border-radius:6px;border:1px solid rgba(40,230,205,.5);
+  background:rgba(40,230,205,.12);color:#cffff5;font-family:inherit;font-size:12px;letter-spacing:1px;cursor:pointer}
+.swz .btn:hover{background:rgba(40,230,205,.22)}
+.swz .btn.ghost{border-color:var(--line2);background:transparent;color:#8fb3cc}
+.swz .btn:disabled{opacity:.45;cursor:default}
+.swz .res{border:1px solid var(--line2);border-radius:8px;padding:12px 14px;margin-top:12px;font-size:11.5px;line-height:1.8;color:#b9d4e8}
+.swz .res.ok{border-color:rgba(40,230,205,.5);background:rgba(40,230,205,.06)}
+.swz .res.bad{border-color:rgba(240,120,100,.45);background:rgba(240,120,100,.06)}
+.swz .res b{color:#dff5ff}
+.swz .hint{font-size:11px;color:#8fb3cc;line-height:1.8;white-space:pre-wrap;background:rgba(6,12,20,.7);
+  border-left:2px solid #28e6cd;padding:8px 12px;border-radius:0 6px 6px 0;margin-top:10px}
+.swz .skip{margin-top:14px;font-size:10.5px;color:#5f7d99;cursor:pointer;text-decoration:underline}
+.swz .spin{display:inline-block;width:12px;height:12px;border:2px solid rgba(40,230,205,.3);border-top-color:#28e6cd;
+  border-radius:50%;animation:swspin .8s linear infinite;vertical-align:-2px;margin-right:6px}
+@keyframes swspin{to{transform:rotate(360deg)}}
 </style>
 </head>
 <body>
+<!-- 初始化向导：帮助用户接通自己的算力。全程不出现任何平台算力字样。 -->
+<div class="swz" id="swz">
+  <div class="card">
+    <h2>接入你的算力</h2>
+    <div class="sub">花一分钟接通你自己的本地模型、私有算力或第三方 API，之后即可开始创作。</div>
+    <div class="steps"><i class="on"></i><i></i><i></i></div>
+
+    <!-- 步骤1：选择方式 -->
+    <div class="step on" id="swzStep1">
+      <label>你打算怎么接入？</label>
+      <select id="swzDeploy">
+        <option value="local">本机 / 局域网（ComfyUI、Strata、llama-server 等）</option>
+        <option value="private">私有算力（内网穿透 / 反代域名）</option>
+        <option value="api">第三方 API（火山方舟、即梦等）</option>
+      </select>
+      <label>或者直接描述你的情况，我来帮你填</label>
+      <textarea id="swzDesc" placeholder="例如：我有一台 3080Ti 电脑，跑着 ComfyUI 端口 8188，IP 是 192.168.1.20"></textarea>
+      <button class="btn" id="swzNext1">下一步</button>
+      <div class="skip" id="swzSkip">暂时跳过（将不能使用创作功能）</div>
+    </div>
+
+    <!-- 步骤2：填地址并探测 -->
+    <div class="step" id="swzStep2">
+      <label>服务类型</label>
+      <select id="swzKind">
+        <option value="llm">大语言模型 / Strata / llama-server</option>
+        <option value="comfy">ComfyUI 生图</option>
+        <option value="tts">配音服务</option>
+      </select>
+      <div class="row">
+        <div><label>服务地址</label><input id="swzUrl" placeholder="http://192.168.1.20:8188"></div>
+        <div><label>API Key（没有就留空）</label><input id="swzKey" type="password" placeholder="可留空"></div>
+      </div>
+      <button class="btn" id="swzProbe">测试连接</button>
+      <div id="swzProbeRes"></div>
+      <button class="btn ghost" id="swzBack2">上一步</button>
+    </div>
+
+    <!-- 步骤3：结果 -->
+    <div class="step" id="swzStep3">
+      <div id="swzFinal"></div>
+      <button class="btn" id="swzDone">完成</button>
+    </div>
+  </div>
+</div>
 <div class="wrap">
   <div class="head">
     <div class="brand"><b>漫流AI自动化总控台</b><span>MANLIU AI · AI AUTOMATION CONTROL CENTER</span></div>
@@ -602,6 +680,7 @@ a.gear.nav{color:#9fc6dc}
   <div class="mTabs" id="cfgTabs">
     <button class="mTab on" data-tab="run">运行与并发<small>RUN / POOL</small></button>
     <button class="mTab" data-tab="conn">连接器<small>CONNECTORS</small></button>
+    <button class="mTab" data-tab="webcfg">网页算力<small>WEB APPS</small></button>
     <button class="mTab" data-tab="source">算力来源<small>SOURCES</small></button>
     <button class="mTab" data-tab="packs">行业包<small>PLUG-IN PACKS</small></button>
     <button class="mTab" data-tab="help">说明<small>WHERE</small></button>
@@ -657,6 +736,36 @@ a.gear.nav{color:#9fc6dc}
       <p>本地 Piper 填 5000 端口；第三方填你自己的 HTTP 配音网关地址。</p>
       <div class="fld"><label>接口地址<em>BASE URL</em></label><input id="ttsUrl" placeholder="http://127.0.0.1:5000"></div>
       <div class="fld"><label>音色<em>VOICE</em></label><input id="ttsVoice" placeholder="zh_CN-huayan-medium"></div>
+    </section>
+
+    <section class="sec" data-tab="webcfg" data-wide="1">
+      <h4>网页算力配置 <em>SHARED BY 3 WEB APPS</em></h4>
+      <p>漫流编导创作台 / 漫流导演画布 / 漫流AI剪辑台 <b>只在这里填网址和密钥</b>；三页保留「漫流算力 / 本机算力 / 第三方API」切换按钮，配置自动同步过去。密钥加密保存在 NAS 的 SQLite，前端不回显原文。</p>
+      <div class="pNote" id="wcState">读取中…</div>
+      <div class="fld"><label>本机模型地址<em>LOCAL LLM BASE</em></label><input id="wcLocalBase" placeholder="http://127.0.0.1:8080"></div>
+      <div class="fld"><label>本机模型名<em>LOCAL MODEL</em></label><input id="wcLocalModel" placeholder="qwen3.8-flash-next-iq3_s"></div>
+      <div class="fld"><label>本机 API Key（选填）<em>OPTIONAL</em></label><input id="wcLocalKey" type="password" placeholder="留空＝保留原值，清空请点下方按钮"></div>
+      <div class="fld"><label>私有算力地址<em>PRIVATE HTTPS BASE</em></label><input id="wcPrivateBase" placeholder="https://your-gpu.example.com"></div>
+      <div class="fld"><label>私有算力 Key（选填）<em>OPTIONAL</em></label><input id="wcPrivateKey" type="password" placeholder="留空＝保留原值"></div>
+      <div class="fld"><label>ComfyUI 地址<em>COMFYUI BASE</em></label><input id="wcComfyBase" placeholder="http://127.0.0.1:8188"></div>
+      <div id="wcProfiles"></div>
+      <div class="fld"><label>第三方 API 预设<em>API PROFILES</em></label>
+        <button type="button" id="wcAddProfile">＋ 添加一套 API</button>
+        <div class="pNote">每套填「名称 / 接口地址 / API Key / 模型名」，三网页共用；留空的 Key 表示保留原值。</div>
+      </div>
+      <div class="fld"><label>公网搜索<em>SEARCH</em></label>
+        <select id="wcSearchProvider"><option value="doubao">豆包搜索</option><option value="bocha">博查搜索</option></select>
+      </div>
+      <div class="fld"><label>豆包搜索 Key<em>DOUBAO</em></label><input id="wcDoubaoKey" type="password" placeholder="留空＝保留原值"></div>
+      <div class="fld"><label>博查搜索 Key<em>BOCHA</em></label><input id="wcBochaKey" type="password" placeholder="留空＝保留原值"></div>
+      <div class="fld"><label>搜索中转地址<em>SERVICE</em></label><input id="wcSearchSvc" placeholder="http://127.0.0.1:8788"></div>
+      <div class="fld"><label>启用公网搜索<em>ENABLED</em></label>
+        <select id="wcSearchEnabled"><option value="1">启用</option><option value="0">关闭</option></select>
+      </div>
+      <div class="fld"><label>保存<em>ACTION</em></label>
+        <button type="button" class="main" id="wcSave">保存网页算力配置</button>
+        <button type="button" id="wcReset">清空全部</button>
+      </div>
     </section>
 
     <section class="sec" data-tab="run">
@@ -748,11 +857,12 @@ a.gear.nav{color:#9fc6dc}
 "use strict";
 /* ===== v0.8 开放试用身份：每浏览器一个匿名 client_id，所有请求自动携带 ===== */
 var CID_KEY='xinghe_client_id';
-var clientId=localStorage.getItem(CID_KEY)||'';
+var _qs=new URLSearchParams(location.search);
+var clientId=_qs.get('mfCid')||localStorage.getItem(CID_KEY)||'';
 if(!clientId){
   clientId='u_'+Math.random().toString(36).slice(2)+Date.now().toString(36);
-  localStorage.setItem(CID_KEY,clientId);
 }
+localStorage.setItem(CID_KEY,clientId);
 var clientToken=clientId; // 配了 XINGHE_TENANT_SECRET 时由 /api/identity 返回签名值
 /* 子路径挂载：页面在 /control/ 下时，API/WebSocket 请求自动加 /control 前缀。
    支持两种方式：① 从 <meta name="xh-base"> 读取；② 从当前 URL 路径自动推断。 */
@@ -2205,7 +2315,96 @@ function cfgTab(name){
 $('cfgTabs').addEventListener('click',function(e){
   var b=e.target.closest('.mTab');if(!b)return;
   cfgTab(b.getAttribute('data-tab'));
+  if(b.getAttribute('data-tab')==='webcfg')loadWebCfg();
 });
+
+/* ---------- 三网页共用的算力配置（网址和 Key 只在总控台填） ---------- */
+var webCfg=emptyWebCfg();
+function emptyWebCfg(){return {version:1,updated_at:0,
+  local:{base:'',model:'',api_key:'',private_base:'',private_key:'',comfy_base:'',max_tokens:'',thinking:'',vision:{}},
+  api_profiles:[],current_profile_id:'',
+  search:{provider:'doubao',doubao_key:'',bocha_key:'',service:'',enabled:true}};}
+function wcVal(id){var e=$(id);return e?String(e.value||'').trim():'';}
+function wcRenderProfiles(){
+  var box=$('wcProfiles');if(!box)return;
+  box.innerHTML='';
+  (webCfg.api_profiles||[]).forEach(function(p,i){
+    var d=document.createElement('div');d.className='fld';
+    d.innerHTML='<label>API '+(i+1)+'<em>'+esc(p.name||'未命名')+'</em></label>'
+      +'<input data-wcp="'+i+'" data-k="name" placeholder="名称" value="'+esc(p.name||'')+'">'
+      +'<input data-wcp="'+i+'" data-k="endpoint" placeholder="https://api.example.com/v1">'
+      +'<input data-wcp="'+i+'" data-k="apiKey" type="password" placeholder="API Key（留空保留原值）">'
+      +'<input data-wcp="'+i+'" data-k="model" placeholder="模型名" value="'+esc(p.model||'')+'">'
+      +'<button type="button" data-wc-del="'+i+'">删除</button>';
+    box.appendChild(d);
+  });
+  box.querySelectorAll('[data-wcp]').forEach(function(inp){
+    inp.addEventListener('input',function(){
+      var i=Number(inp.getAttribute('data-wcp'));
+      var p=webCfg.api_profiles[i];if(!p)return;
+      var fk=inp.getAttribute('data-k');
+      /* 密钥输入框不回显原文；留空表示保留原值，不能被清空 */
+      if(fk==='apiKey'&&!String(inp.value||'').trim())return;
+      p[fk]=inp.value;
+    });
+  });
+  box.querySelectorAll('[data-wc-del]').forEach(function(btn){
+    btn.onclick=function(){
+      webCfg.api_profiles.splice(Number(btn.getAttribute('data-wc-del')),1);wcRenderProfiles();
+    };
+  });
+}
+function wcFill(){
+  var c=webCfg,L=c.local||{},S=c.search||{};
+  $('wcLocalBase').value=L.base||'';$('wcLocalModel').value=L.model||'';
+  $('wcLocalKey').value='';$('wcPrivateBase').value=L.private_base||'';
+  $('wcPrivateKey').value='';$('wcComfyBase').value=L.comfy_base||'';
+  $('wcSearchProvider').value=S.provider||'doubao';
+  $('wcDoubaoKey').value='';$('wcBochaKey').value='';
+  $('wcSearchSvc').value=S.service||'';
+  $('wcSearchEnabled').value=S.enabled===false?'0':'1';
+  $('wcState').textContent=(c.updated_at?new Date(c.updated_at*1000).toLocaleString()+' 已保存 · ':'尚未保存 · ')
+    +'三网页从此配置同步（密钥不回显原文）';
+  wcRenderProfiles();
+}
+function loadWebCfg(){
+  return fetch('/api/compute/share').then(function(r){return r.json();}).then(function(c){
+    webCfg=Object.assign(emptyWebCfg(),c||{});wcFill();return webCfg;
+  }).catch(function(e){$('wcState').textContent='读取失败：'+e.message;});
+}
+function wcCollect(){
+  var c=webCfg;
+  c.local=c.local||{};c.search=c.search||{};
+  c.local.base=wcVal('wcLocalBase');c.local.model=wcVal('wcLocalModel');
+  var k=wcVal('wcLocalKey');if(k)c.local.api_key=k;
+  c.local.private_base=wcVal('wcPrivateBase');
+  k=wcVal('wcPrivateKey');if(k)c.local.private_key=k;
+  c.local.comfy_base=wcVal('wcComfyBase');
+  c.search.provider=wcVal('wcSearchProvider')||'doubao';
+  c.search.service=wcVal('wcSearchSvc');
+  c.search.enabled=wcVal('wcSearchEnabled')!=='0';
+  k=wcVal('wcDoubaoKey');if(k)c.search.doubao_key=k;
+  k=wcVal('wcBochaKey');if(k)c.search.bocha_key=k;
+  return c;
+}
+$('wcAddProfile').onclick=function(){
+  webCfg.api_profiles=webCfg.api_profiles||[];
+  webCfg.api_profiles.push({id:'p'+Date.now().toString(36),name:'',endpoint:'',apiKey:'',model:''});
+  wcRenderProfiles();
+};
+$('wcSave').onclick=function(){
+  fetch('/api/compute/share',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({payload:wcCollect()})})
+    .then(function(r){return r.json().then(function(x){if(!r.ok)throw new Error(x.detail||r.status);return x;});})
+    .then(function(){return loadWebCfg();})
+    .then(function(){toast('网页算力配置已保存，三网页下次打开自动同步');})
+    .catch(function(e){toast('保存失败：'+e.message);});
+};
+$('wcReset').onclick=function(){
+  if(!confirm('确定清空三网页共用的算力配置？本机已保存的地址会保留，但下次同步会覆盖。'))return;
+  fetch('/api/compute/share',{method:'DELETE'}).then(function(){webCfg=emptyWebCfg();wcFill();toast('已清空');})
+    .catch(function(e){toast('清空失败：'+e.message);});
+};
 
 /* 点左栏包卡 = 切当前产线（工位矩阵和顶栏工作台按钮跟着换） */
 $('packs').addEventListener('click',function(e){
@@ -2287,6 +2486,77 @@ function refreshFlowPackSel(){
   renderApps();
 }
 
+/* ================= 初始化向导 ================= */
+var swzStep=1, swzLastProbe=null;
+function swzShow(n){
+  swzStep=n;
+  for(var i=1;i<=3;i++){
+    var el=$('swzStep'+i);if(el)el.classList.toggle('on',i===n);
+  }
+  var bars=document.querySelectorAll('.swz .steps i');
+  for(var j=0;j<bars.length;j++)bars[j].classList.toggle('on',j<n);
+}
+function openSetupWizard(){ $('swz').classList.add('on'); swzShow(1); }
+function closeSetupWizard(){ $('swz').classList.remove('on'); }
+
+$('swzNext1').onclick=function(){
+  var desc=($('swzDesc').value||'').trim();
+  var deploy=$('swzDeploy').value;
+  var defUrl={local:'http://127.0.0.1:8188',private:'https://your-server.example.com',api:'https://api.example.com/v1'}[deploy]||'';
+  if(desc){
+    // 用自然语言描述生成配置草稿（后台引导助手），失败则跳过让用户手填
+    var btn=this;btn.disabled=true;btn.innerHTML='<span class="spin"></span>正在理解…';
+    fetch('/setup/parse',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({text:desc})}).then(function(r){return r.json();}).then(function(d){
+        btn.disabled=false;btn.textContent='下一步';
+        var dr=(d&&d.draft)||{};
+        if(dr.base_url)$('swzUrl').value=dr.base_url;
+        if(dr.api_key)$('swzKey').value=dr.api_key;
+        if(dr.kind)$('swzKind').value=dr.kind;
+        swzShow(2);
+      }).catch(function(){btn.disabled=false;btn.textContent='下一步';swzShow(2);});
+  }else{
+    $('swzUrl').value=defUrl;swzShow(2);
+  }
+};
+$('swzBack2').onclick=function(){swzShow(1);};
+$('swzProbe').onclick=function(){
+  var btn=this;btn.disabled=true;btn.innerHTML='<span class="spin"></span>测试中…';
+  var box=$('swzProbeRes');box.innerHTML='';
+  fetch('/setup/probe',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({kind:$('swzKind').value,base_url:$('swzUrl').value.trim(),api_key:$('swzKey').value.trim()})})
+  .then(function(r){return r.json();}).then(function(d){
+    btn.disabled=false;btn.textContent='测试连接';swzLastProbe=d;
+    var cls=(d.class==='A_ok')?'ok':'bad';
+    var title=(d.class==='A_ok')?'连接成功':'连接失败';
+    box.innerHTML='<div class="res '+cls+'"><b>'+title+'</b> · '+(d.label||'')
+      +(d.version?' · 版本 '+esc(d.version):'')+(d.ms?' · '+d.ms+'ms':'')
+      +'<br>'+esc(d.detail||'')+'</div>';
+    if(d.class!=='A_ok'){
+      // 修复指引：探测失败才请求，用户 seen 后不重复消耗
+      fetch('/setup/fix-hint',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({result:d})}).then(function(r){return r.json();}).then(function(h){
+          if(h&&h.hint)box.innerHTML+='<div class="hint">'+esc(h.hint)+'</div>';
+        }).catch(function(){});
+    }
+  }).catch(function(e){btn.disabled=false;btn.textContent='测试连接';
+    box.innerHTML='<div class="res bad">测试出错：'+esc(String(e))+'</div>';});
+};
+$('swzDone').onclick=function(){
+  var ok=swzLastProbe&&swzLastProbe.class==='A_ok';
+  var base=$('swzUrl').value.trim(), key=$('swzKey').value.trim(), kind=$('swzKind').value;
+  if(!base){toast('请先填写服务地址');return;}
+  // 保存自有算力到私有配置（按通道写 connectors）
+  var conn={};conn[kind]={base_url:base};if(key)conn[kind].api_key=key;
+  fetch('/config',{method:'PATCH',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({connectors:conn})}).then(function(r){return r.json();}).then(function(){
+      if(ok){fetch('/setup/connected',{method:'POST'}).catch(function(){});}
+      closeSetupWizard();toast('算力配置已保存');loadConfig(true);
+      if(ok)pushLog('CFG','算力已接通，可以开始创作','ok');
+    }).catch(function(){toast('保存失败，请重试');});
+};
+$('swzSkip').onclick=function(){closeSetupWizard();};
+
 /* ================= 启动 ================= */
 function boot(){
   buildSphere();resizeGlobe();resizeTrend();drawTrend();
@@ -2297,9 +2567,19 @@ function boot(){
   connect();
   loadConfig(true);
   refreshRuns(true);
+  // 首次进入：未完成算力接入的普通用户自动弹出向导（深链到网页算力时不打扰）
+  if(_qs.get('mfTab')!=='webcfg'){
+    fetch('/setup/status').then(function(r){return r.json();}).then(function(d){
+      if(d&&d.setup_done===false)openSetupWizard();
+    }).catch(function(){});
+  }
 }
 window.addEventListener('resize',function(){resizeGlobe();resizeTrend();drawTrend();});
 boot();
+/* 从三网页点「去总控台配置」进入时，直接打开「网页算力」页签 */
+if(_qs.get('mfTab')==='webcfg'){
+  openDrawer();cfgTab('webcfg');loadWebCfg();
+}
 })();
 </script>
 </body>

@@ -19,12 +19,12 @@ pools:
   cpu: 2
   net: 4
 
-connectors:              # 当前生效的地址（切预设时被整块替换）；默认与 base.yaml 的私有算力档一致
-  llm: {base_url: "https://llama.manflows.com/", model: "qwen3.8-flash-next-iq3_s", api_key: ""}
-  comfy: {base_url: "https://comfyui.manflows.com", provider: "comfyui"}
-  tts: {base_url: "https://tts.manflows.cn", voice: "zh_CN-huayan-medium"}
+connectors:              # 当前生效的地址（切预设时被整块替换）；全部由用户自己填写
+  llm: {base_url: "", model: "qwen3.8-flash-next-iq3_s", api_key: ""}
+  comfy: {base_url: "", provider: "comfyui"}
+  tts: {base_url: "", voice: "zh_CN-huayan-medium"}
 
-# 用户自己存的几套地址：同一档可以存任意多套
+# 用户自己存的几套地址：同一档可以存任意多套（下面只是格式示例，非真实地址）
 compute_sources:
   private:
     presets:
@@ -32,9 +32,9 @@ compute_sources:
         name: 客户机房 A
         note: 华东客户，反代出公网
         connectors:
-          llm: {base_url: "https://gpu-a.manflows.cn/v1", model: "qwen3-32b"}
-          comfy: {base_url: "https://comfy-a.manflows.cn"}
-          tts: {base_url: "https://tts-a.manflows.cn", voice: "zh_female_shuangkuai"}
+          llm: {base_url: "https://your-gpu.example.com/v1", model: "qwen3-32b"}
+          comfy: {base_url: "https://your-comfy.example.com"}
+          tts: {base_url: "https://your-tts.example.com", voice: "zh_female_shuangkuai"}
   local:
     presets:
       - id: pl0c4l1
