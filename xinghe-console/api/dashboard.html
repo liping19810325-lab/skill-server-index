@@ -467,8 +467,14 @@ a.gear.nav{color:#9fc6dc}
 /* ---------- 初始化向导（对接自有算力，全程不提平台算力） ---------- */
 .swz{position:fixed;inset:0;z-index:230;background:rgba(3,7,12,.86);display:none;align-items:center;justify-content:center}
 .swz.on{display:flex}
-.swz .card{width:min(620px,94vw);max-height:92vh;overflow:auto;background:linear-gradient(180deg,#0b1420,#070d16);
+.swz .card{position:relative;width:min(620px,94vw);max-height:92vh;overflow:auto;background:linear-gradient(180deg,#0b1420,#070d16);
   border:1px solid var(--line2);border-radius:12px;box-shadow:0 30px 90px rgba(0,0,0,.8);padding:22px 24px}
+.swzX{position:absolute;top:12px;right:14px;width:26px;height:26px;line-height:22px;text-align:center;border:1px solid var(--line2);
+  background:transparent;color:#8fb3cc;border-radius:6px;font-size:18px;cursor:pointer}
+.swzX:hover{border-color:#28e6cd;color:#d6fff8}
+.swzActs{display:flex;gap:10px;flex-wrap:wrap}
+.swzActs .btn{margin-top:14px}
+.swzTip{margin-top:16px;font-size:10.5px;color:#6f8ca8;line-height:1.7;border-top:1px solid var(--line2);padding-top:10px}
 .swz h2{margin:0 0 4px;font-size:16px;color:#dff5ff;letter-spacing:1px;font-weight:600}
 .swz .sub{font-size:11px;color:#6f8ca8;margin-bottom:18px;line-height:1.7}
 .swz .steps{display:flex;gap:6px;margin-bottom:18px}
@@ -503,8 +509,9 @@ a.gear.nav{color:#9fc6dc}
 <!-- 初始化向导：帮助用户接通自己的算力。全程不出现任何平台算力字样。 -->
 <div class="swz" id="swz">
   <div class="card">
+    <button class="swzX" id="swzClose" title="关闭向导">×</button>
     <h2>接入你的算力</h2>
-    <div class="sub">花一分钟接通你自己的本地模型、私有算力或第三方 API，之后即可开始创作。</div>
+    <div class="sub">花一分钟接通你自己的大语言模型（本地或第三方 API），之后即可开始创作。<br>其它算力（生图 / 配音 / 多套 API）可在主界面「基座后台 → 网页算力」随时添加。</div>
     <div class="steps"><i class="on"></i><i></i><i></i></div>
 
     <!-- 步骤1：选择方式 -->
@@ -521,27 +528,29 @@ a.gear.nav{color:#9fc6dc}
       <div class="skip" id="swzSkip">暂时跳过（将不能使用创作功能）</div>
     </div>
 
-    <!-- 步骤2：填地址并探测 -->
+    <!-- 步骤2：接通一个大语言模型（本地 / 第三方均可） -->
     <div class="step" id="swzStep2">
-      <label>服务类型</label>
-      <select id="swzKind">
-        <option value="llm">大语言模型 / Strata / llama-server</option>
-        <option value="comfy">ComfyUI 生图</option>
-        <option value="tts">配音服务</option>
-      </select>
+      <label>填你的大语言模型地址 <em style="font-style:normal;color:#5f7d99">（本地 llama-server / Strata，或第三方 API；先接通这一个就能开始创作）</em></label>
       <div class="row">
-        <div><label>服务地址</label><input id="swzUrl" placeholder="http://192.168.1.20:8188"></div>
-        <div><label>API Key（没有就留空）</label><input id="swzKey" type="password" placeholder="可留空"></div>
+        <div><label>服务地址</label><input id="swzUrl" placeholder="http://127.0.0.1:8080/v1"></div>
+        <div><label>API Key（本地模型可留空）</label><input id="swzKey" type="password" placeholder="可留空；留空＝保留原值"></div>
       </div>
-      <button class="btn" id="swzProbe">测试连接</button>
+      <label>模型名（可选，第三方 API 常需要）</label>
+      <input id="swzModel" placeholder="如 qwen3.8-flash-next-iq3_s">
+      <div class="swzActs">
+        <button class="btn" id="swzProbe">测试连接</button>
+        <button class="btn" id="swzGoFinish" style="display:none">下一步 →</button>
+      </div>
       <div id="swzProbeRes"></div>
+      <div class="swzTip">更多算力（ComfyUI 生图、配音、多套第三方 API、私有算力）可在主界面「基座后台 → 网页算力」随时添加，三网页共用。</div>
       <button class="btn ghost" id="swzBack2">上一步</button>
     </div>
 
     <!-- 步骤3：结果 -->
     <div class="step" id="swzStep3">
       <div id="swzFinal"></div>
-      <button class="btn" id="swzDone">完成</button>
+      <button class="btn" id="swzDone">保存并关闭</button>
+      <button class="btn ghost" id="swzBack3">返回修改</button>
     </div>
   </div>
 </div>
@@ -2486,25 +2495,34 @@ function refreshFlowPackSel(){
   renderApps();
 }
 
-/* ================= 初始化向导 ================= */
-var swzStep=1, swzLastProbe=null;
+/* ================= 初始化向导 =================
+   定位：最小启动引导——接通一个大语言模型（本地 / 第三方）即可开始创作。
+   平台算力只做这一步的引导（解析描述 / 探测 / 修复提示），不参与正文。
+   保存同时写两处：/api/compute/share（三网页共用）与 /config（后端执行器）。
+   更多算力（ComfyUI / 配音 / 多套 API）交给「网页算力」页签，不在向导里堆。 */
+var swzStep=1, swzProbeOk=false, swzProbeData=null;
 function swzShow(n){
   swzStep=n;
-  for(var i=1;i<=3;i++){
-    var el=$('swzStep'+i);if(el)el.classList.toggle('on',i===n);
-  }
+  for(var i=1;i<=3;i++){var el=$('swzStep'+i);if(el)el.classList.toggle('on',i===n);}
   var bars=document.querySelectorAll('.swz .steps i');
   for(var j=0;j<bars.length;j++)bars[j].classList.toggle('on',j<n);
+  if(n===3)swzRenderFinal();
 }
 function openSetupWizard(){ $('swz').classList.add('on'); swzShow(1); }
 function closeSetupWizard(){ $('swz').classList.remove('on'); }
-
+function swzRenderFinal(){
+  var box=$('swzFinal');if(!box)return;
+  var url=($('swzUrl').value||'').trim(), model=($('swzModel').value||'').trim();
+  box.innerHTML='<div class="res ok"><b>即将保存</b><br>大语言模型：'+esc(url)
+    +(model?' · 模型 '+esc(model):'')+(swzProbeOk?' · 已测试连通':' · 未测试（可保存后再调试）')+'</div>'
+    +'<div class="swzTip">保存后即可开始创作。要加装 ComfyUI 生图、配音或多套第三方 API，去「基座后台 → 网页算力」。</div>';
+}
 $('swzNext1').onclick=function(){
   var desc=($('swzDesc').value||'').trim();
   var deploy=$('swzDeploy').value;
-  var defUrl={local:'http://127.0.0.1:8188',private:'https://your-server.example.com',api:'https://api.example.com/v1'}[deploy]||'';
+  var defUrl={local:'http://127.0.0.1:8080/v1',private:'https://your-server.example.com/v1',api:'https://api.example.com/v1'}[deploy]||'';
   if(desc){
-    // 用自然语言描述生成配置草稿（后台引导助手），失败则跳过让用户手填
+    // 用自然语言描述生成配置草稿（后台引导助手），失败则让用户手填
     var btn=this;btn.disabled=true;btn.innerHTML='<span class="spin"></span>正在理解…';
     fetch('/setup/parse',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({text:desc})}).then(function(r){return r.json();}).then(function(d){
@@ -2512,28 +2530,33 @@ $('swzNext1').onclick=function(){
         var dr=(d&&d.draft)||{};
         if(dr.base_url)$('swzUrl').value=dr.base_url;
         if(dr.api_key)$('swzKey').value=dr.api_key;
-        if(dr.kind)$('swzKind').value=dr.kind;
+        if(dr.model)$('swzModel').value=dr.model;
         swzShow(2);
-      }).catch(function(){btn.disabled=false;btn.textContent='下一步';swzShow(2);});
+      }).catch(function(){btn.disabled=false;btn.textContent='下一步';$('swzUrl').value=defUrl;swzShow(2);});
   }else{
     $('swzUrl').value=defUrl;swzShow(2);
   }
 };
 $('swzBack2').onclick=function(){swzShow(1);};
+$('swzBack3').onclick=function(){swzShow(2);};
+$('swzClose').onclick=function(){closeSetupWizard();};
 $('swzProbe').onclick=function(){
   var btn=this;btn.disabled=true;btn.innerHTML='<span class="spin"></span>测试中…';
-  var box=$('swzProbeRes');box.innerHTML='';
+  var box=$('swzProbeRes');box.innerHTML='';swzProbeOk=false;swzProbeData=null;
+  $('swzGoFinish').style.display='none';
+  var url=$('swzUrl').value.trim(), key=$('swzKey').value.trim();
   fetch('/setup/probe',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({kind:$('swzKind').value,base_url:$('swzUrl').value.trim(),api_key:$('swzKey').value.trim()})})
+    body:JSON.stringify({kind:'llm',base_url:url,api_key:key})})
   .then(function(r){return r.json();}).then(function(d){
-    btn.disabled=false;btn.textContent='测试连接';swzLastProbe=d;
-    var cls=(d.class==='A_ok')?'ok':'bad';
-    var title=(d.class==='A_ok')?'连接成功':'连接失败';
+    btn.disabled=false;btn.textContent='测试连接';swzProbeData=d;
+    var ok=(d.class==='A_ok');swzProbeOk=ok;
+    var cls=ok?'ok':'bad', title=ok?'连接成功':'连接失败';
     box.innerHTML='<div class="res '+cls+'"><b>'+title+'</b> · '+(d.label||'')
       +(d.version?' · 版本 '+esc(d.version):'')+(d.ms?' · '+d.ms+'ms':'')
       +'<br>'+esc(d.detail||'')+'</div>';
-    if(d.class!=='A_ok'){
-      // 修复指引：探测失败才请求，用户 seen 后不重复消耗
+    // 关键修复：测试成功出现「下一步」，用户能走到步骤3 完成并关闭
+    if(ok){$('swzGoFinish').style.display='';}
+    else{
       fetch('/setup/fix-hint',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({result:d})}).then(function(r){return r.json();}).then(function(h){
           if(h&&h.hint)box.innerHTML+='<div class="hint">'+esc(h.hint)+'</div>';
@@ -2542,18 +2565,29 @@ $('swzProbe').onclick=function(){
   }).catch(function(e){btn.disabled=false;btn.textContent='测试连接';
     box.innerHTML='<div class="res bad">测试出错：'+esc(String(e))+'</div>';});
 };
+$('swzGoFinish').onclick=function(){swzShow(3);};
 $('swzDone').onclick=function(){
-  var ok=swzLastProbe&&swzLastProbe.class==='A_ok';
-  var base=$('swzUrl').value.trim(), key=$('swzKey').value.trim(), kind=$('swzKind').value;
-  if(!base){toast('请先填写服务地址');return;}
-  // 保存自有算力到私有配置（按通道写 connectors）
-  var conn={};conn[kind]={base_url:base};if(key)conn[kind].api_key=key;
-  fetch('/config',{method:'PATCH',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({connectors:conn})}).then(function(r){return r.json();}).then(function(){
-      if(ok){fetch('/setup/connected',{method:'POST'}).catch(function(){});}
-      closeSetupWizard();toast('算力配置已保存');loadConfig(true);
-      if(ok)pushLog('CFG','算力已接通，可以开始创作','ok');
-    }).catch(function(){toast('保存失败，请重试');});
+  var url=($('swzUrl').value||'').trim(), key=($('swzKey').value||'').trim(), model=($('swzModel').value||'').trim();
+  if(!url){toast('请先填写服务地址');return;}
+  var btn=this;btn.disabled=true;btn.innerHTML='<span class="spin"></span>保存中…';
+  // ① 写三网页共用配置（本机算力档位；模型名一并带上）
+  var sharePayload={local:{base:url,model:model}};
+  if(key)sharePayload.local.api_key=key;
+  fetch('/api/compute/share',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({payload:sharePayload})})
+  .then(function(r){return r.json();})
+  // ② 写后端执行器连接器（正文生产用）
+  .then(function(){
+    var conn={llm:{base_url:url}};if(key)conn.llm.api_key=key;if(model)conn.llm.model=model;
+    return fetch('/config',{method:'PATCH',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({connectors:conn})}).then(function(r){return r.json();});
+  })
+  .then(function(){
+    if(swzProbeOk)fetch('/setup/connected',{method:'POST'}).catch(function(){});
+    btn.disabled=false;btn.textContent='保存并关闭';
+    closeSetupWizard();toast('大语言模型已接通，可以开始创作');
+    loadConfig(true);pushLog('CFG','已接通大语言模型 '+url,'ok');
+  }).catch(function(){btn.disabled=false;btn.textContent='保存并关闭';toast('保存失败，请重试');});
 };
 $('swzSkip').onclick=function(){closeSetupWizard();};
 

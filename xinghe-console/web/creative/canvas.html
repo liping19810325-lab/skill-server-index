@@ -3544,6 +3544,17 @@ async function cvAutoConnectLlm(opts){
        ③ 墓碑里显式删掉的地址已在扫描阶段过滤，降级不会找回来。 */
     if(o.silent){
         const wanted=typed||saved0;
+        /* 算力统一到总控台后：总控台下发的本机地址由 mf-compute-bridge.js 写入
+           mf_console_local_base 标记。静默扫描绝不能用本机扫到的服务覆盖它，
+           否则总控台填的地址一刷新就丢。恢复标记地址后直接返回，不参与任何降级切换。 */
+        let consoleBase="";
+        try{ consoleBase=cvNormBase(localStorage.getItem("mf_console_local_base")||""); }catch(e){}
+        if(consoleBase){
+            if(safeStorage.get(CV_KEY_LOCAL_BASE)!==consoleBase) safeStorage.set(CV_KEY_LOCAL_BASE,consoleBase);
+            cvSetLlmState("✓ 已使用总控台配置的本机地址 "+consoleBase.replace(/^https?:\/\//i,""),true);
+            refreshOpenWfSelects();
+            return {base:consoleBase,model:String(safeStorage.get(CV_KEY_LOCAL_MODEL)||"").trim()};
+        }
         const alive=wanted&&found.find(f=>f.base===wanted);
         if(alive){
             cvSetLlmState("✓ 已接通当前链路 "+alive.base.replace(/^https?:\/\//i,""),true);

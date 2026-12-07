@@ -17,7 +17,7 @@
   if (BASE.charAt(0) === "/") BASE = location.origin + BASE;
 
   var PAGE = /canvas(?:\.html)?$/i.test(location.pathname) ? "canvas"
-    : /editor\.html$/i.test(location.pathname) ? "editor" : "creative";
+    : /editor(?:\.html)?$/i.test(location.pathname) ? "editor" : "creative";
   var CLS = { creative: ".param-panel", canvas: "#cardCompute", editor: "#computeCard" }[PAGE];
   var HIDE = {
     creative: ["#mfPrivateTools", "#mfSearchTools", "#apiConfigBlock", "#localModelRow"],
@@ -114,6 +114,9 @@
       if (v && ls(k) !== v) { ls(k, v); changed = true; }
     }
     put(K.base, L.base); put(K.model, L.model); put(K.llama, L.api_key);
+    /* 总控台托管的本机地址标记：画布静默扫描据此避免覆盖用户统一配置的地址
+       （画布「本机服务断了自动切换」的能力只对非托管地址生效）。 */
+    if (L.base) ls("mf_console_local_base", L.base); else ls("mf_console_local_base", null);
     put(K.searchSvc, S.service); put(K.searchProv, S.provider);
     if (S.enabled === false) { if (ls(K.searchOn) !== "0") { ls(K.searchOn, "0"); changed = true; } }
     put(K.doubao, S.doubao_key); put(K.bocha, S.bocha_key);
