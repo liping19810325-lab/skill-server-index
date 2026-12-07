@@ -909,6 +909,19 @@ body.resizing,body.resizing *{user-select:none!important;cursor:inherit!importan
                 <div class="asset-list" id="assetList"></div>
             </div>
 
+            <div class="card" id="autoTrackCard">
+                <h2>从总控台导入 <span class="h2-extra">自动落轨</span></h2>
+                <div class="hint">把自动化包生成的视频按<b>集号 → 场号 → 分镜号</b>顺序，自动放到「视频 1」主轨道。视频由总控台任务生成，读取的是同一后端的产物。</div>
+                <div class="row">
+                    <select id="atRunSel" style="flex:1" title="选择总控台里最近完成的任务"><option value="">加载中…</option></select>
+                    <button class="mini-btn gray" id="atRefresh" title="刷新任务列表">↻</button>
+                </div>
+                <div class="row" id="atPreview" style="margin-top:6px"><span class="hint" style="margin:0">选中任务后点「导入到视频 1 轨」。</span></div>
+                <div class="row" style="margin-top:6px">
+                    <button class="mini-btn cyan" id="atImport" style="flex:1">⇢ 导入到视频 1 轨</button>
+                </div>
+            </div>
+
             <!-- 已合并进上方「算力总控」三档：原先的「AI 剪辑·模型配置」「AI 字幕·语音识别」两栏
                  不再显示。这里只保留运行链路需要的隐藏字段，由档位自动填写，用户无需再手填。 -->
             <div id="legacyAiCfg" hidden>
@@ -9134,6 +9147,67 @@ function setupChannels(){
     window.ManflowsAIEditor={receiveFromCanvas,scanCanvasHistory,state,renderAll};
 }
 
+/* ---------- 从总控台导入：把生成视频按集/场/镜顺序落到「视频 1」主轨 ----------
+   数据源是后端只读接口 /runs/{id}/videos，已排好序并拼好 /files 直链。
+   这里只做两件事：把每条视频登记为素材，再整批落到主视频轨 tk_video1。 */
+async function loadAutoTrackRuns(){
+    const sel=$("atRunSel"); if(!sel) return;
+    sel.innerHTML='<option value="">加载中…</option>';
+    if(!window.MF||!window.MF.fetchRecentRuns){ sel.innerHTML='<option value="">总控台桥接未就绪</option>'; return; }
+    try{
+        const d=await window.MF.fetchRecentRuns(30);
+        const runs=(d&&d.runs)||[];
+        const done=runs.filter(r=>String(r.status||"").toLowerCase()==="done"||String(r.status||"").toLowerCase()==="completed");
+        const list=done.length?done:runs;
+        sel.innerHTML=list.length?'':'<option value="">暂无已完成任务</option>';
+        list.forEach(r=>{
+            const opt=document.createElement("option"); opt.value=r.run_id||r.id||"";
+            const label=(r.pack_name||r.pack_id||"任务")+" · "+String(opt.value).slice(-7)+" · "+(r.created_at?new Date(r.created_at*1000).toLocaleString("zh-CN"):"");
+            opt.textContent=label; sel.appendChild(opt);
+        });
+        const saved=safeStorage.get("mf_auto_track_run");
+        if(saved && Array.from(sel.options).some(o=>o.value===saved)) sel.value=saved;
+    }catch(e){ sel.innerHTML='<option value="">加载失败，点 ↻ 重试</option>'; }
+}
+async function previewAutoTrack(){
+    const sel=$("atRunSel"), box=$("atPreview"); if(!sel||!box) return;
+    const rid=sel.value; if(!rid){ box.innerHTML='<span class="hint" style="margin:0">选中任务后点「导入到视频 1 轨」。</span>'; return; }
+    if(!window.MF||!window.MF.fetchVideos) return;
+    try{
+        const d=await window.MF.fetchVideos(rid);
+        const clips=(d&&d.clips)||[];
+        if(!clips.length){ box.innerHTML='<span class="hint" style="margin:0;color:#eab308">该任务没有可用视频产物。</span>'; return; }
+        box.innerHTML='<span class="hint" style="margin:0">共 '+clips.length+' 条：'+clips.map(c=>c.code||"V").join(" → ")+'</span>';
+    }catch(e){ box.innerHTML='<span class="hint" style="margin:0;color:#eab308">读取失败：'+String(e.message||e)+'</span>'; }
+}
+async function importAutoTrack(){
+    const sel=$("atRunSel"); if(!sel||!sel.value){ toast("请先选择一个已完成的任务","err"); return; }
+    if(!window.MF||!window.MF.fetchVideos){ toast("总控台桥接未就绪","err"); return; }
+    const rid=sel.value;
+    try{
+        safeStorage.set("mf_auto_track_run",rid);
+        const d=await window.MF.fetchVideos(rid);
+        const clips=(d&&d.clips)||[];
+        if(!clips.length){ toast("该任务没有可用视频产物","err"); return; }
+        /* 确保主视频轨存在 */
+        let main=state.tracks.find(t=>t.id==="tk_video1"&&t.kind==="video");
+        if(!main) main=newTrack("video",{label:"视频 1"});
+        /* 每条视频先登记为素材（远端直链），保留集/场/镜编号用于排序与命名 */
+        const assets=[];
+        for(const c of clips){
+            const a=await addAsset({name:(c.code?c.code+" · ":"")+(c.name||"镜头视频"),
+                type:"video", url:c.url, urlKind:"remote", source:"automation",
+                ext:"mp4", duration:Number(c.duration)||5});
+            if(a) assets.push(a);
+        }
+        if(!assets.length){ toast("视频素材登记失败","err"); return; }
+        /* 从主轨现有片段末尾续接，避免覆盖已有内容；整批一次落轨，可一次撤销 */
+        const at=trackTail(main.id);
+        const ids=addAssetsToTrackBatch(assets,{trackId:main.id,at:at});
+        toast("已按集/场/镜顺序导入 "+ids.length+" 条到「"+main.label+"」轨","ok");
+    }catch(e){ toast("导入失败："+String(e.message||e),"err"); }
+}
+
 /* ---------- 工程保存 / 恢复 / 导出 ---------- */
 function projectPayload(){
     state.clips.forEach(fxOf);      /* 旧工程的片段统一补齐变换字段再存档 */
@@ -10238,6 +10312,14 @@ function wire(){
         toast("已填入预设地址","ok");
     });
     $("asrRun").onclick=runAsrCore;
+
+    /* 从总控台导入（自动落轨） */
+    if($("atRunSel")){
+        $("atRefresh").onclick=loadAutoTrackRuns;
+        $("atRunSel").onchange=previewAutoTrack;
+        $("atImport").onclick=importAutoTrack;
+        setTimeout(loadAutoTrackRuns,300);
+    }
 
     /* 画布转入 */
     $("scanCanvas").onclick=scanCanvasHistory;

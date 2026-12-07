@@ -201,6 +201,25 @@
     }).catch(function (e) { injectUI(); console.warn("算力配置同步失败：", e); });
   }
 
+  /* ---------- 总控台 ⇄ 剪辑台：拉取已完成任务的视频（按集/场/镜排序） ---------- */
+  function fetchVideos(runId) {
+    if (!runId) return Promise.resolve({ count: 0, clips: [] });
+    var cid = token();
+    return fetch(api("/runs/" + encodeURIComponent(runId) + "/videos"), {
+      headers: { "X-Client-Id": cid }, cache: "no-store"
+    }).then(function (r) { return r.json(); });
+  }
+  function fetchRecentRuns(limit) {
+    var cid = token();
+    return fetch(api("/runs?limit=" + (limit || 20)), {
+      headers: { "X-Client-Id": cid }, cache: "no-store"
+    }).then(function (r) { return r.json(); });
+  }
+  window.MF = window.MF || {};
+  window.MF.fetchVideos = fetchVideos;
+  window.MF.fetchRecentRuns = fetchRecentRuns;
+  window.MF.apiBase = BASE;
+
   function boot() {
     if (document.body) injectUI();
     else document.addEventListener("DOMContentLoaded", injectUI);
