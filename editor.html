@@ -919,6 +919,7 @@ body.resizing,body.resizing *{user-select:none!important;cursor:inherit!importan
                 <div class="row" id="atPreview" style="margin-top:6px"><span class="hint" style="margin:0">选中任务后点「导入到视频 1 轨」。</span></div>
                 <div class="row" style="margin-top:6px">
                     <button class="mini-btn cyan" id="atImport" style="flex:1">⇢ 导入到视频 1 轨</button>
+                    <button class="mini-btn gray" id="atRestore" title="从总控台后端恢复已保存的剪辑工程（换设备/清缓存后用）">⟲ 恢复工程</button>
                     <button class="mini-btn gray" id="atRefreshVideo" title="级联重跑后：用同编号新视频刷新主轨素材，自动破缓存">↻ 刷新视频</button>
                 </div>
             </div>
@@ -9248,6 +9249,25 @@ async function refreshAutoTrack(){
     }catch(e){ toast("刷新失败："+String(e.message||e),"err"); }
 }
 
+/* 后端唯一源：把某个总控台 run 保存到后端的剪辑工程恢复到本机并打开。
+   与「从总控台导入」配套——导入时 saveProject 把结构存后端，这里在换设备/清缓存后取回。 */
+async function restoreBackendProject(runId){
+    if(!runId){ toast("请先选择一个任务","err"); return false; }
+    if(!window.MF||!window.MF.getProject){ toast("总控台桥接未就绪","err"); return false; }
+    try{
+        const d=await window.MF.getProject(runId);
+        const p=(d&&d.project)||null;
+        if(!p||!p.structure){ toast("该任务在后端还没有保存剪辑工程","err"); return false; }
+        const key=PROJECT_PREFIX+runId;
+        safeStorage.set(key,JSON.stringify(p.structure));
+        safeStorage.set("mf_auto_track_run",runId);
+        setActiveProject(runId);
+        loadProject(runId);
+        toast("已从总控台恢复工程："+(p.name||runId)+"，视频已按原轨道落好","ok");
+        return true;
+    }catch(e){ toast("恢复后端工程失败："+String(e.message||e),"err"); return false; }
+}
+
 /* ---------- 工程保存 / 恢复 / 导出 ---------- */
 function projectPayload(){
     state.clips.forEach(fxOf);      /* 旧工程的片段统一补齐变换字段再存档 */
@@ -10358,6 +10378,10 @@ function wire(){
         $("atRefresh").onclick=loadAutoTrackRuns;
         $("atRunSel").onchange=previewAutoTrack;
         $("atImport").onclick=importAutoTrack;
+        if($("atRestore")) $("atRestore").onclick=function(){
+            const sel=$("atRunSel"); const rid=sel?sel.value:"";
+            restoreBackendProject(rid);
+        };
         if($("atRefreshVideo")) $("atRefreshVideo").onclick=refreshAutoTrack;
         setTimeout(loadAutoTrackRuns,300);
     }
