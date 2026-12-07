@@ -215,9 +215,62 @@
       headers: { "X-Client-Id": cid }, cache: "no-store"
     }).then(function (r) { return r.json(); });
   }
+
+  /* ---------- 产物总线：三网页统一读写后端产物 ---------- */
+  function jfetch(path, opts) {
+    var cid = token();
+    var o = Object.assign({ headers: Object.assign({ "X-Client-Id": cid }, (opts && opts.headers) || {}),
+                            cache: "no-store" }, opts || {});
+    if (o.body && typeof o.body !== "string") {
+      o.headers["Content-Type"] = "application/json";
+      o.body = JSON.stringify(o.body);
+    }
+    return fetch(api(path), o).then(function (r) {
+      return r.json().then(function (d) {
+        if (!r.ok) { var e = new Error((d && d.detail) || ("HTTP " + r.status)); e.status = r.status; throw e; }
+        return d;
+      });
+    });
+  }
+  function fetchArtifacts(runId) {
+    return runId ? jfetch("/runs/" + encodeURIComponent(runId) + "/artifacts") : Promise.resolve({ artifacts: [] });
+  }
+  function fetchArtifact(runId, kind) {
+    return jfetch("/runs/" + encodeURIComponent(runId) + "/artifacts/" + encodeURIComponent(kind));
+  }
+  function saveArtifact(runId, kind, content, note) {
+    return jfetch("/runs/" + encodeURIComponent(runId) + "/artifacts/" + encodeURIComponent(kind),
+      { method: "PATCH", body: { kind: kind, content: content, note: note || "" } });
+  }
+  function artifactVersions(runId, kind) {
+    return jfetch("/runs/" + encodeURIComponent(runId) + "/artifacts/" + encodeURIComponent(kind) + "/versions");
+  }
+  function restoreArtifact(runId, kind, version) {
+    return jfetch("/runs/" + encodeURIComponent(runId) + "/artifacts/" + encodeURIComponent(kind) + "/restore",
+      { method: "POST", body: { version: version } });
+  }
+  function regenerate(runId, fromStation, kinds) {
+    return jfetch("/runs/" + encodeURIComponent(runId) + "/regenerate",
+      { method: "POST", body: { from_station: fromStation || "", kinds: kinds || null } });
+  }
+  function getProject(runId) {
+    return jfetch("/runs/" + encodeURIComponent(runId) + "/project");
+  }
+  function saveProject(runId, name, structure) {
+    return jfetch("/runs/" + encodeURIComponent(runId) + "/project",
+      { method: "POST", body: { name: name || "", structure: structure || {} } });
+  }
   window.MF = window.MF || {};
   window.MF.fetchVideos = fetchVideos;
   window.MF.fetchRecentRuns = fetchRecentRuns;
+  window.MF.fetchArtifacts = fetchArtifacts;
+  window.MF.fetchArtifact = fetchArtifact;
+  window.MF.saveArtifact = saveArtifact;
+  window.MF.artifactVersions = artifactVersions;
+  window.MF.restoreArtifact = restoreArtifact;
+  window.MF.regenerate = regenerate;
+  window.MF.getProject = getProject;
+  window.MF.saveProject = saveProject;
   window.MF.apiBase = BASE;
 
   function boot() {

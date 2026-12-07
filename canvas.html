@@ -7299,9 +7299,14 @@ async function initUI(){
 }
 if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",initUI,{once:true});
 else initUI();
+/* 产物面板把 run 的图/视频纳入历史库后，重读 IndexedDB 并刷新总览库 */
+window.addEventListener("mf-canvas-history-changed",function(){
+    try{ loadCanvas().then(function(){ if(typeof renderHistory==="function") renderHistory(); }); }catch(e){}
+});
 </script>
 <script src="./mf-bridge.js"></script>
 <script src="./mf-compute-bridge.js"></script>
+<script src="./mf-artifacts.js"></script>
 <script src="./xh-console-btn.js"></script>
 </body>
 </html>

@@ -919,6 +919,7 @@ body.resizing,body.resizing *{user-select:none!important;cursor:inherit!importan
                 <div class="row" id="atPreview" style="margin-top:6px"><span class="hint" style="margin:0">选中任务后点「导入到视频 1 轨」。</span></div>
                 <div class="row" style="margin-top:6px">
                     <button class="mini-btn cyan" id="atImport" style="flex:1">⇢ 导入到视频 1 轨</button>
+                    <button class="mini-btn gray" id="atRefreshVideo" title="级联重跑后：用同编号新视频刷新主轨素材，自动破缓存">↻ 刷新视频</button>
                 </div>
             </div>
 
@@ -9205,7 +9206,46 @@ async function importAutoTrack(){
         const at=trackTail(main.id);
         const ids=addAssetsToTrackBatch(assets,{trackId:main.id,at:at});
         toast("已按集/场/镜顺序导入 "+ids.length+" 条到「"+main.label+"」轨","ok");
+        /* 后端唯一源：把工程结构存到该 run，媒体只存远程引用（复用 run 目录文件） */
+        try{
+            if(window.MF&&window.MF.saveProject&&typeof projectPayload==="function"){
+                const payload=projectPayload();
+                window.MF.saveProject(rid,String(state.projName||("自动化剪辑-"+rid.slice(-8))),payload)
+                    .then(()=>{ try{ setActiveProject(state.date); }catch(e){} })
+                    .catch(()=>{});
+            }
+        }catch(e){}
     }catch(e){ toast("导入失败："+String(e.message||e),"err"); }
+}
+
+/* 级联重跑后：用同编号新视频刷新主轨素材（URL 加版本号破缓存），保持轨道顺序不变 */
+async function refreshAutoTrack(){
+    const rid=safeStorage.get("mf_auto_track_run")||"";
+    if(!rid){ toast("当前工程未关联自动化任务","err"); return; }
+    if(!window.MF||!window.MF.fetchVideos){ toast("总控台桥接未就绪","err"); return; }
+    try{
+        const d=await window.MF.fetchVideos(rid);
+        const clips=(d&&d.clips)||[];
+        if(!clips.length){ toast("该任务暂无视频产物","err"); return; }
+        const v=Date.now();
+        let updated=0, added=0;
+        const main=state.tracks.find(t=>t.id==="tk_video1"&&t.kind==="video");
+        if(!main){ toast("主视频轨不存在，请先导入一次","err"); return; }
+        for(const c of clips){
+            const code=String(c.code||"");
+            /* 找已登记的同编号自动化素材 */
+            const hit=state.assets.find(a=>a.source==="automation"&&String(a.name||"").indexOf(code)===0);
+            const fresh=c.url+(c.url.indexOf("?")>=0?"&":"?")+"v="+v;
+            if(hit){ hit.url=fresh; hit.remoteUrl=fresh; updated++; }
+            else{
+                const a=await addAsset({name:code+" · "+(c.name||"镜头视频"),type:"video",
+                    url:fresh,urlKind:"remote",source:"automation",ext:"mp4",duration:Number(c.duration)||5});
+                if(a){ addAssetsToTrackBatch([a],{trackId:main.id,at:trackTail(main.id)}); added++; }
+            }
+        }
+        autoSave();
+        toast("已刷新 "+updated+" 条同编号视频"+(added?("，新增 "+added+" 条"):"")+"（缓存已破）","ok");
+    }catch(e){ toast("刷新失败："+String(e.message||e),"err"); }
 }
 
 /* ---------- 工程保存 / 恢复 / 导出 ---------- */
@@ -10318,6 +10358,7 @@ function wire(){
         $("atRefresh").onclick=loadAutoTrackRuns;
         $("atRunSel").onchange=previewAutoTrack;
         $("atImport").onclick=importAutoTrack;
+        if($("atRefreshVideo")) $("atRefreshVideo").onclick=refreshAutoTrack;
         setTimeout(loadAutoTrackRuns,300);
     }
 
@@ -13127,6 +13168,7 @@ async function init(){
 init().catch(e=>{ console.error("初始化失败",e); toast("初始化失败："+e.message,"err"); });
 </script>
 <script src="./mf-compute-bridge.js"></script>
+<script src="./mf-artifacts.js"></script>
 <script src="./xh-console-btn.js"></script>
 </body>
 </html>
