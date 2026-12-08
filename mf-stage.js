@@ -174,7 +174,21 @@
       " border-radius:7px;font-size:11px;color:#8fd9cf;word-break:break-all}",
       ".mfGate .gBtn{width:100%;margin-top:6px;background:#136b6b;border:1px solid #2fd6b0;color:#eafffb;",
       " border-radius:7px;padding:8px;font-size:12px;cursor:pointer}",
-      ".mfGate .gBtn.ghost{background:transparent;border-color:#3a7a90;color:#9fc6d6}"
+      ".mfGate .gBtn.ghost{background:transparent;border-color:#3a7a90;color:#9fc6d6}",
+      /* v19 半自动：阶段完成侧边确认卡（右下角，缩小不遮挡剧本正文） */
+      ".mfDoneCard{position:fixed;right:16px;bottom:16px;width:300px;z-index:99981;display:none;",
+      " background:#0a1c28;border:1px solid #2fd6b0;border-radius:12px;padding:12px 14px;",
+      " box-shadow:0 10px 40px rgba(0,0,0,.6);color:#d6fff8;",
+      " font:12px/1.6 -apple-system,'PingFang SC',system-ui,sans-serif}",
+      ".mfDoneCard.on{display:block}",
+      ".mfDoneCard.mini{width:auto;padding:8px 12px;cursor:pointer}",
+      ".mfDoneCard.mini .dd,.mfDoneCard.mini button{display:none}",
+      ".mfDoneCard.mini .dt{color:#7fe3d1;margin:0;font-size:12px}",
+      ".mfDoneCard .dt{font-weight:600;color:#7fe3d1;margin-bottom:5px}",
+      ".mfDoneCard .dd{color:#bfe3ee;font-size:11px;margin-bottom:8px}",
+      ".mfDoneCard button{width:100%;margin-top:5px;background:#136b6b;border:1px solid #2fd6b0;",
+      " color:#eafffb;border-radius:7px;padding:8px;font-size:12px;cursor:pointer}",
+      ".mfDoneCard button.ghost{background:transparent;border-color:#3a7a90;color:#9fc6d6}"
     ].join("\n");
     document.head.appendChild(s);
   }
@@ -218,6 +232,38 @@
     document.body.appendChild(gate);
     document.getElementById("mfGateGo").onclick = function () { releaseGate(); };
     document.getElementById("mfGateSkip").onclick = function () { releaseGate(true); };
+
+    /* v19 半自动：阶段完成侧边确认卡（右下角，不遮挡剧本；用户可先在本页查看/修改正文） */
+    var done = document.createElement("div");
+    done.className = "mfDoneCard"; done.id = "mfDoneCard";
+    done.innerHTML =
+      '<div class="dt" id="mfDoneTitle">✓ 阶段' + stage + ' 生成完成</div>' +
+      '<div class="dd" id="mfDoneDesc">可先在本页查看/修改正文；改好后点下方按钮进入下一阶段。正文会自动带上你的修改。</div>' +
+      '<button id="mfDoneNext">➡ 进入下一阶段</button>' +
+      '<button class="ghost" id="mfDoneStay">留在本页查看/修改</button>';
+    document.body.appendChild(done);
+    document.getElementById("mfDoneNext").onclick = function () { confirmStageDone(); };
+    document.getElementById("mfDoneStay").onclick = function () {
+      /* 缩成右下角小浮标，不遮挡正文；用户改好后点它重新展开确认卡 */
+      done.classList.remove("on"); done.classList.add("mini");
+      var t = document.getElementById("mfDoneTitle");
+      if (t) t.textContent = "✓ 阶段" + stage + "完成 · 点此进入下一步";
+      done.onclick = function () { done.classList.remove("mini"); done.classList.add("on"); done.onclick = null; };
+      hint("已留在本页 · 查看/修改好后，点右下角「阶段完成」小浮标继续");
+    };
+  }
+
+  /* v19 半自动：阶段完成确认——读取最新的（可能已被用户编辑保存的）正文再回报总控台 */
+  function confirmStageDone() {
+    var card = document.getElementById("mfDoneCard");
+    if (card) card.classList.remove("on");
+    var text = "";
+    try { text = String(callPage('typeof fullAiText==="string" ? fullAiText : ""') || ""); } catch (e) {}
+    if (!text.trim()) {
+      try { text = String(callPage('typeof lastAiMsg==="function" && lastAiMsg() ? msgFullText(lastAiMsg()) : ""') || ""); } catch (e) {}
+    }
+    hint("阶段" + stage + " 已确认 · 进入下一阶段");
+    signal("stage_done", { stage: stage, text: text, chars: text.length });
   }
 
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
@@ -243,6 +289,7 @@
     if (watchTimer) { clearInterval(watchTimer); watchTimer = null; }
     if (gateTimer) { clearInterval(gateTimer); gateTimer = null; }
     var g = document.getElementById("mfGate"); if (g) g.classList.remove("on");
+    var dc = document.getElementById("mfDoneCard"); if (dc) { dc.classList.remove("on"); dc.classList.remove("mini"); }
     pendingStart = null;
     callPage('typeof stopGenerate==="function" && stopGenerate()');
     hint("已停止生成 · 可回总控台或直接编辑本页");
@@ -466,9 +513,22 @@
       if (!generating && text.trim() && !doneSent) {
         doneSent = true;
         clearInterval(watchTimer); watchTimer = null;
-        finished = true;
-        hint("本阶段生成完毕 · 已回报总控台");
-        signal("stage_done", { stage: stage, text: text, chars: text.length });
+        /* v19 半自动：文本阶段（1-3，剧本/生图提示词/生视频提示词）生成完不自动推进，
+           弹右下角侧边确认卡，让用户先看/改正文，再手动点「进入下一阶段」。
+           画布/剪辑台（4-5）保留原样：它们非文本正文，且自带「完成本阶段」放行按钮。 */
+        if (stage <= 3) {
+          finished = true;
+          hint("阶段" + stage + " 生成完毕 · 请在侧边确认卡决定是否进入下一阶段");
+          var card = document.getElementById("mfDoneCard");
+          if (card) { card.classList.remove("mini"); card.onclick = null; card.classList.add("on"); }
+          else { /* 兜底：卡片不存在则退回自动回报，避免流程卡死 */
+            signal("stage_done", { stage: stage, text: text, chars: text.length });
+          }
+        } else {
+          finished = true;
+          hint("本阶段生成完毕 · 已回报总控台");
+          signal("stage_done", { stage: stage, text: text, chars: text.length });
+        }
       }
       if (Date.now() - t0 > 90 * 60 * 1000) {
         clearInterval(watchTimer); watchTimer = null;

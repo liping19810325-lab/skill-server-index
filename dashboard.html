@@ -758,7 +758,10 @@ a.gear.nav{color:#9fc6dc}
         </div>
         <pre id="planBox" style="display:none;max-height:130px;overflow:auto;font-size:11px;white-space:pre-wrap"></pre>
         <div id="runCtlInfo" class="runCtlInfo" style="display:none"></div>
-        <button id="sendBtn">提 交 任 务</button>
+        <div style="display:flex;gap:6px;margin-top:2px">
+          <button id="sendBtn" style="flex:1" title="每阶段生成完弹侧边确认卡：核对指令/改好剧本后，你手动点「进入下一阶段」才继续">半自动 · 提交</button>
+          <button id="autoBtn" style="flex:1" title="全自动模式开发中，当前请使用半自动">全自动 · 提交</button>
+        </div>
         <button id="forceStopBtn" style="display:none;width:100%;margin-top:6px;background:#4a1216;border:1px solid #a8323a;color:#ffc9c9" title="一键停掉网页演出、后端引擎单，并清除跟踪，让按钮回到「提交任务」">⛔ 强制完全停止</button>
       </div>
     </div>
@@ -2235,7 +2238,9 @@ function syncSendBtn(){
   if(fs)fs.style.display=(r&&r.status!=='done')?'block':'none';
   btn.classList.remove('danger','resume');
   if(!r){
-    btn.textContent='提 交 任 务';btn.disabled=false;info.style.display='none';return;
+    btn.textContent='半自动 · 提交';btn.disabled=false;info.style.display='none';
+    var ab=$('autoBtn');if(ab){ab.disabled=false;ab.classList.remove('danger','resume');}
+    return;
   }
   var st=r.status||'',label=RUN_CN[st]||st;
   info.style.display='block';
@@ -2255,7 +2260,8 @@ function syncSendBtn(){
     btn.title='从最后成功工位的快照开一单新任务往下跑，旧单和产物保留';
   }else{
     // done：本单结束，恢复提交
-    btn.textContent='提 交 任 务';btn.disabled=false;info.style.display='none';
+    btn.textContent='半自动 · 提交';btn.disabled=false;info.style.display='none';
+    var ab=$('autoBtn');if(ab){ab.disabled=false;ab.classList.remove('danger','resume');}
   }
 }
 /* 强制完全停止：解决「网页演出」与「后端引擎单」两套状态互不相通的问题。
@@ -2373,6 +2379,13 @@ $('sendBtn').onclick=function(){
     })
     .catch(function(err){pushLog('SUBMIT','提交失败 '+err,'bad');toast('提交失败：'+err.message);})
     .then(function(){syncSendBtn();btn.disabled=false;});
+};
+
+/* 全自动提交：功能开发中，先用明确提示占位，避免误以为已可用。
+   当前请走「半自动 · 提交」——每阶段生成完弹侧边确认卡，由用户手动进入下一阶段。 */
+$('autoBtn').onclick=function(){
+  toast('全自动模式正在开发中，当前请使用「半自动 · 提交」');
+  pushLog('AUTO','全自动提交：功能开发中，当前请用半自动','bad');
 };
 
 /* ================= 参数设置 / 算力来源 ================= */
