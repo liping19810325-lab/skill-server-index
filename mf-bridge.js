@@ -118,16 +118,37 @@
      每条自带提示词 + 参考资产编号，画布按 xingheNodes 一次建好并连线。 */
   function buildNodes(d) {
     var nodes = [];
+    /* code → 已生成产物（图/视频）。产物本来就缓存在浏览器端查看（公网 /files 直链），
+       这里只把 URL 随节点投递给画布，画布据此自动填结果节点 + 历史库，无需用户手点。 */
+    var productOf = {};
+    function fileUrl(rel) {
+      if (!rel) return "";
+      return API + "/files/" + encodeURIComponent(runId) + "/" + String(rel).split("/").map(encodeURIComponent).join("/")
+        + (CID ? "?cid=" + encodeURIComponent(CID) : "");
+    }
+    (d.assets || []).forEach(function (a) {
+      var code = (a.meta && a.meta.code) || a.code || "";
+      var rel = a.rel || "";
+      if (code && rel) productOf[code] = { kind: "image", url: fileUrl(rel), name: a.name || code };
+    });
+    (d.videos || []).forEach(function (v) {
+      if (v.kind && v.kind !== "video") return;
+      var code = (v.meta && v.meta.code) || v.code || "";
+      var rel = v.rel || "";
+      if (code && rel) productOf[code] = { kind: "video", url: fileUrl(rel), name: v.name || code,
+        duration: (v.meta && v.meta.duration) || 5 };
+    });
     (d.asset_prompts || []).forEach(function (a) {
       var code = a.code || a.id || "";
       var text = [a.prompt || a.positive || "", a.negative ? ("负向：" + a.negative) : ""].filter(Boolean).join("\n");
       nodes.push({ type: "image", code: code, kind: "生图", title: code + " " + (a.name || a.category || ""),
-        text: text, refs: [code] });
+        text: text, refs: [code], product: productOf[code] || null });
     });
     (d.video_prompts || []).forEach(function (p) {
       var code = p.code || p.id || "";
       nodes.push({ type: "video", code: code, kind: "生视频", title: code,
-        text: p.prompt || "", refs: p.refs || [], duration: p.duration || 5 });
+        text: p.prompt || "", refs: p.refs || [], duration: p.duration || 5,
+        product: productOf[code] || null });
     });
     /* 旧包没有编号资产时退回按镜头拆 */
     if (!nodes.length && (d.shots || []).length) {

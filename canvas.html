@@ -4879,7 +4879,8 @@ function buildXingheChain(payload){
     const list=Array.isArray(payload.xingheNodes)?payload.xingheNodes:[];
     if(!list.length) return false;
     const baseX=80, baseY=80, colW=380, rowH=250, perRow=4;
-    let made=0, firstResult=null;
+    let made=0, firstResult=null, filled=0;
+    const autoHistory=[];   /* 自动化产物自动进历史结果总览库（无需手点） */
     list.forEach((item,idx)=>{
         const col=idx%perRow, row=Math.floor(idx/perRow);
         const x=baseX+col*colW, y=baseY+row*rowH;
@@ -4901,14 +4902,35 @@ function buildXingheChain(payload){
         gn.title=(kind==="video"?"生视频 · ":"生图 · ")+(item.code||"");
         if(item.duration&&kind==="video") gn.data.seconds=String(item.duration);
         addEdge(pn.id,gn.id); addEdge(rn.id,gn.id);
+        /* 自动化已生成的图片/视频：直接填进结果节点 + 历史结果总览库（产物留浏览器缓存，用户无需手点） */
+        const pd=item.product;
+        if(pd && pd.url){
+            const r=resultNodeFor(gn);
+            r.data=Object.assign({},r.data,{kind:pd.kind,url:pd.url,name:pd.name||item.code||"",
+                sourceId:payload.id||"",xingheCode:item.code||""});
+            r.title="生成结果 · "+(item.code||"");
+            autoHistory.push({id:uid(),kind:pd.kind,url:pd.url,name:pd.name||item.code||"",
+                ts:Date.now()/1000,engine:"automation",prompt:(item.text||"").slice(0,120),
+                docId:docId,category:guessAssetCat(item.text||"",pd.kind),
+                source:"automation",autoKey:(payload.runId||payload.id||"")+"::"+(item.code||"")});
+            filled++;
+        }
         if(!firstResult) firstResult=gn.id;
         made++;
     });
+    /* 历史库去重后落库（IndexedDB 权威 + 内存），并触发面板刷新 */
+    if(autoHistory.length){
+        const seen={}; resultHistory.forEach(h=>{ if(h&&h.autoKey) seen[h.autoKey]=true; });
+        autoHistory.forEach(h=>{ if(!seen[h.autoKey]){ resultHistory.unshift(h); seen[h.autoKey]=true; } });
+        cvTrimResultHistory();
+        try{ scheduleSave(); }catch(e){}
+        try{ window.dispatchEvent(new CustomEvent("mf-canvas-history-changed")); }catch(e){}
+    }
     renderAll();
     /* 按编号分组排版：每张图的提示词/参考/生成横排成一组，组间纵向分开，避免重叠 */
     arrangeXingheGroups();
     if(firstResult) selectNode(firstResult);
-    setStatus("已按编号排好 "+made+" 条星核工作流（每张图一组，节点不重叠）","ok");
+    setStatus("已按编号排好 "+made+" 条星核工作流"+(filled?("，其中 "+filled+" 条已填入自动化产物"):"")+"（每张图一组，节点不重叠）","ok");
     return true;
 }
 function addFromPayload(payload, reuseSeedPrompt){
