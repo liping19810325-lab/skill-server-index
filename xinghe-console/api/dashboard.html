@@ -3201,8 +3201,12 @@ var StageConductor=(function(){
     window.addEventListener('message',function(e){onCmd(e.data);});
   }
   /* 总线 → 所有标签页发指令 */
-  function broadcast(msg){
-    var m=Object.assign({__mfStage:1,from:'bus',runId:S.runId},msg);
+  function broadcast(msg,noRunId){
+    /* noRunId=true：全局控制指令（清场 stop）故意不带 runId，
+       这样历史标签页（runId 与当前不同）的旧版遥控器也不会因 runId 不匹配被过滤，
+       都能收到并停下。普通 start/stop/compute 仍带 runId，行为不变。 */
+    var m=Object.assign({__mfStage:1,from:'bus'},msg);
+    if(!noRunId)m.runId=S.runId;
     if(bus){try{bus.postMessage(m);}catch(e){}}
     try{localStorage.setItem('mf_auto_bus_cmd',JSON.stringify(m));}catch(e){}
   }
@@ -3267,7 +3271,8 @@ var StageConductor=(function(){
     clearTimeout(S.pollTimer);
     clearTimeout(S.autoGate);S.autoGate=null;
     if(S.advanceTimer){clearTimeout(S.advanceTimer);S.advanceTimer=null;}
-    post({type:'stop'});
+    /* 全局停止：不带 runId，确保所有历史标签页（含之前残留、旧 runId）都收到并停下 */
+    broadcast({type:'stop',scope:'all'},true);
     pushLog('AUTO','全自动流程已停止','bad');
     if(fromConsole)toast('已停止');
     setTimeout(exit,600);
@@ -3379,6 +3384,9 @@ var StageConductor=(function(){
 
   function begin(runId,prompt,packId){
     if(!runId)return;
+    /* ★ 开新任务前无条件全局清场：历史残留的演出标签页（旧 runId，用户没在 Windows 上动过）
+       必须先全部叫停，否则它们继续占着 Strata 生成、和新任务抢算力 → Failed to fetch。 */
+    try{forceBroadcastStop();}catch(e){}
     if(S.active){stop(true);}
     S.active=true;S.runId=runId;S.prompt=prompt||'';S.step=0;
     S.paused=false;S.stopped=false;S.startTs=Date.now();S.wins={};
@@ -3395,7 +3403,17 @@ var StageConductor=(function(){
 
   /* 无条件向所有阶段网页广播 stop：专供「强制完全停止」使用。
      强刷后演出态（内存）已丢失，但阶段标签页仍开着并在生成，必须能独立叫停。 */
-  function forceBroadcastStop(){ broadcast({type:'stop'}); }
+  function forceBroadcastStop(){
+    /* 全局清场：广播不带 runId 的 stop，历史标签页（旧 runId）的遥控器也不会过滤掉，
+       都能收到并真正停下；同时关闭本会话记录的窗口。跨刷新丢失的引用靠广播叫停。 */
+    broadcast({type:'stop',scope:'all',close:1},true);
+    try{
+      if(S.wins)Object.keys(S.wins).forEach(function(k){
+        var w=S.wins[k];
+        if(w&&!w.closed){try{w.close();}catch(e){}}
+      });
+    }catch(e){}
+  }
   return {begin:begin,pause:pause,resume:resume,stop:stop,exit:exit,forceBroadcastStop:forceBroadcastStop,
           state:function(){return {active:S.active,step:S.step,paused:S.paused,stopped:S.stopped,runId:S.runId};}};
 })();

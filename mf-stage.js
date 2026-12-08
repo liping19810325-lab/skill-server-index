@@ -1,5 +1,5 @@
 /* ============================================================
-   漫流 · 自动化遥控器 (mf-stage.js)  v8
+   漫流 · 自动化遥控器 (mf-stage.js)  v10
    ------------------------------------------------------------
    · 仅当网页被总控台以 ?mfStage=1..5 打开时激活，人工操作零影响
    · 总控台 = 遥控器；本网页 = 真实作业现场（原网页 loadSkill / sendMessage）
@@ -452,6 +452,9 @@
   function handleCommand(d) {
     if (!d || d.__mfStage !== 1) return;
     if (d.from === 'bus' && d.stage && d.stage !== stage) return;
+    /* ★ v10：全局控制消息不带 runId（总控台清场 stop），必须放行给所有历史标签页——
+       它们 runId 是旧的，若按 runId 过滤就会被跳过、继续占着算力生成，正是 Failed to fetch 根因。
+       带 runId 的普通指令维持原样，只作用于本轮任务。 */
     if (d.runId && runId && d.runId !== runId) return;
     if (d.type === "start") { prepareAndRun(d.skillKey, d.cmd, d.material); }
     else if (d.type === "compute") {
@@ -460,7 +463,14 @@
     else if (d.type === "hint") { hint(d.text || ""); }
     else if (d.type === "pause") { setPaused(true, false); }
     else if (d.type === "resume") { setPaused(false, false); }
-    else if (d.type === "stop") { doStop(); }
+    else if (d.type === "stop") {
+      doStop();
+      /* 总控台强制清场（close:1）：自行关闭标签页，彻底清掉累积的残留网页 */
+      if (d.close) {
+        hint("已被总控台全局停止 · 本窗口即将关闭");
+        setTimeout(function () { try { window.close(); } catch (e) {} }, 400);
+      }
+    }
     else if (d.type === "final") { finished = true; hint("全流程完成"); }
   }
 
