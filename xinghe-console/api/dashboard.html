@@ -3331,6 +3331,15 @@ var StageConductor=(function(){
     if(!noRunId)m.runId=S.runId;
     if(bus){try{bus.postMessage(m);}catch(e){}}
     try{localStorage.setItem('mf_auto_bus_cmd',JSON.stringify(m));}catch(e){}
+    /* ★ v17 跨域：总控台(manflows.com)与弹窗(www.manflows.com)不同源，
+       BroadcastChannel/localStorage 被域名隔离，父→子唯一 guaranteed 可达的是窗口句柄 postMessage。
+       逐个已开阶段窗口直发；这是对跨域弹窗真正生效的通道，同源时与前两条并存冗余无害。 */
+    try{
+      if(S.wins)Object.keys(S.wins).forEach(function(k){
+        var w=S.wins[k];
+        if(w&&!w.closed){try{w.postMessage(m,'*');}catch(e){}}
+      });
+    }catch(e){}
   }
 
   function renderCaps(){

@@ -22,7 +22,11 @@
   window.__MF_STAGE_UI__ = true;
 
   var runId = qs.get("mfRun") || "";
-  var parentWin = (window.parent && window.parent !== window) ? window.parent : null;
+  /* ★ v17 跨域：弹窗由 window.open 打开，parent 是自己；真正的父窗口是 opener。
+     总控台(manflows.com)与弹窗(www.manflows.com)不同源，BroadcastChannel/localStorage 被域名隔离，
+     只有 window.opener.postMessage 跨域可达。parentWin 优先认 opener。 */
+  var parentWin = (window.opener && window.opener !== window) ? window.opener
+                  : ((window.parent && window.parent !== window) ? window.parent : null);
   var paused = false, stopped = false, finished = false;
   var watchTimer = null, doneSent = false, gateTimer = null, pendingStart = null;
   var gateReadySince = 0, chatBaseLen = 0;
@@ -74,6 +78,8 @@
     if (payload) for (var k in payload) m[k] = payload[k];
     if (bus) { try { bus.postMessage(m); } catch (e) {} }
     try { localStorage.setItem('mf_auto_bus_msg', JSON.stringify(m)); } catch (e) {}
+    /* ★ v17：弹窗跨域，opener 通道是唯一 guaranteed 可达的回传路径。
+       ready/stage_done/compute/stage_error 全靠它回总控台，不再依赖同源总线。 */
     if (parentWin) { try { parentWin.postMessage(m, "*"); } catch (e) {} }
   }
 
