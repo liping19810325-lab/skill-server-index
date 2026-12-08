@@ -3303,6 +3303,9 @@ var StageConductor=(function(){
       else if(d.type==='stage_done'){
         /* 收网页真实生成的正文，作为下游阶段的参考素材 */
         if(d.text&&d.stage){S.artifacts[d.stage]=String(d.text);}
+        /* ★ v20：创作台在用户手势内已自己开了下一阶段网页，记下来，
+           gotoNext 时不再重复开窗（重复窗会串台/抢跑）。 */
+        if(d.openedNext&&d.stage)S.childOpenedStep=d.stage+1;
         onStageDone(d.stage);
       }
       else if(d.type==='stage_error'){
@@ -3447,7 +3450,13 @@ var StageConductor=(function(){
   }
   function gotoNext(){
     if(!S.active||S.stopped)return;
-    if(S.step<STEPS.length){openStep(S.step+1);}
+    if(S.step<STEPS.length){
+      var nextStep=S.step+1;
+      /* ★ v20：下一阶段网页若已由创作台在用户手势内打开，只推进状态不重复开窗 */
+      var already=(S.childOpenedStep===nextStep);
+      S.childOpenedStep=0;
+      openStep(nextStep,already);
+    }
     else{
       /* 全流程收尾：停在剪辑台，五个标签页都保留 */
       pushLog('AUTO','五阶段全流程演出完成','ok');
@@ -3479,14 +3488,21 @@ var StageConductor=(function(){
        留空则不下发 → 网页退回直连（A 方案），手动用户永远零影响。
        前端同源后即使不走中转，Strata 也能因 CORS 命中而正常停止。 */
     var relay='';try{relay=String((webCfg&&webCfg.search&&webCfg.search.service)||'').trim().replace(/\/+$/,'');}catch(e){}
-    return base+'?mfStage='+s.n+'&mfRun='+encodeURIComponent(S.runId)
+    var u=base+'?mfStage='+s.n+'&mfRun='+encodeURIComponent(S.runId)
       +'&mfFrom=xinghe&mfApi='+encodeURIComponent(SITE_ORIGIN)
       +'&mfBase='+encodeURIComponent(apiRoot)+'&mfCid='+encodeURIComponent(clientToken)
       +'&mfConsole='+encodeURIComponent(SITE_ORIGIN)
       +'&mfCompute='+encodeURIComponent(S.compute||inferCompute())
       +(relay?'&mfRelay='+encodeURIComponent(relay):'');
+    /* ★ v20：给每个阶段网页下发「下一阶段的完整 URL」，且逐级递归——
+       阶段①窗带阶段②URL、阶段②窗带阶段③URL……这样每个创作台都能在用户点击
+       「进入下一阶段」的同一个手势内自己 window.open 下一阶段网页。
+       总控台原先靠 1.4 秒 setTimeout 后开窗，早已脱离用户手势被浏览器拦截。
+       递归到 step=STEPS.length（阶段⑤）自然终止，不会无限套娃。 */
+    if(step<STEPS.length)u+='&mfNextUrl='+encodeURIComponent(frameSrc(step+1));
+    return u;
   }
-  function openStep(step){
+  function openStep(step,alreadyOpened){
     S.step=step;S.ready=false;S.stageDone=false;
     if(S.advanceTimer){clearTimeout(S.advanceTimer);S.advanceTimer=null;}
     renderCaps();renderCompute();
@@ -3502,16 +3518,37 @@ var StageConductor=(function(){
         cmd:_cmd, material:_mat, ts:Date.now()
       }));
     }catch(e){}
-    /* 弹出独立新标签页：每个阶段一个网页，已开的保留可回看 */
-    var url=frameSrc(step);
-    var w=null;
-    try{w=window.open(url,'_blank');}catch(e){}
-    if(!w){
-      pushLog('AUTO','阶段'+step+' 标签页被浏览器拦截，请允许本站弹窗','bad');
-      toast('弹窗被拦截：请允许本站弹出窗口后重试');
+    /* ★ v20：若创作台已在用户点击「进入下一阶段」的手势内自己开了本阶段网页，
+       这里只做状态推进，绝不重复开窗（重复窗会导致两个同阶段网页抢跑/串台）。
+       否则（如阶段①首次、或旧版创作台未开窗）保留原总控台开窗兜底。 */
+    if(alreadyOpened){
+      pushLog('AUTO','阶段'+step+' 网页已由创作台打开','ok');
+      /* ★ v20：新窗可能在 gotoNext 推进 S.step 之前就已 load 并发 ready，那时 ready 分支
+         因 sn!==S.step 被忽略，之后再无 start → 新窗永远停在「等待指令」。
+         所以这里主动、按本阶段指令代点一次 start（幂等：S.started 防重复），不再依赖 ready 时序。 */
+      var _ss=STEPS[step-1];
+      if(_ss&&_ss.skillKey&&!S.started[step]){
+        S.started[step]=true;
+        var _cmd=(step===1)?String(S.prompt||''):String(_ss.cmd||'');
+        var _mat=String(S.artifacts[1]||'');
+        setTimeout(function(){
+          if(S.active&&!S.stopped&&S.step===step){
+            broadcast({type:'start',stage:step,skillKey:_ss.skillKey,cmd:_cmd,material:_mat});
+            pushLog('AUTO','阶段'+step+' 已代点生成（技能 '+_ss.skillKey+'）','ok');
+          }
+        },400);
+      }
     }else{
-      S.wins=S.wins||{};S.wins[step]=w;
-      pushLog('AUTO','阶段'+step+' 网页已打开','ok');
+      var url=frameSrc(step);
+      var w=null;
+      try{w=window.open(url,'_blank');}catch(e){}
+      if(!w){
+        pushLog('AUTO','阶段'+step+' 标签页被浏览器拦截，请允许本站弹窗','bad');
+        toast('弹窗被拦截：请允许本站弹出窗口后重试');
+      }else{
+        S.wins=S.wins||{};S.wins[step]=w;
+        pushLog('AUTO','阶段'+step+' 网页已打开','ok');
+      }
     }
     /* 阶段④⑤：画布/剪辑台无完成回传，给「完成本阶段」按钮由用户/兜底放行 */
     var nx=$('stageNext');if(nx)nx.style.display=(step>=4)?'':'none';

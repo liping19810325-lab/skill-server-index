@@ -22,6 +22,14 @@
   window.__MF_STAGE_UI__ = true;
 
   var runId = qs.get("mfRun") || "";
+  /* ★ v20 阶段推进：总控台逐级下发「下一阶段完整 URL」到 mfNextUrl。
+     浏览器只在用户点击手势的同步栈里允许 window.open；总控台靠 1.4 秒 setTimeout
+     开窗早已脱离手势，被弹窗拦截器拦掉——这就是「点进入下一阶段不新建网页」的根因。
+     改由本创作台在「进入下一阶段」的点击回调里自己开窗，并保存子窗句柄做信号中继：
+     新窗 opener=本创作台（不是总控台），其 ready/stage_done/compute 需经本窗上抛总控台，
+     总控台下发的 start/stop/pause/compute 需经本窗下传子窗。 */
+  var nextUrl = qs.get("mfNextUrl") || "";
+  var childWin = null;
   /* ★ v17 跨域：弹窗由 window.open 打开，parent 是自己；真正的父窗口是 opener。
      总控台(manflows.com)与弹窗(www.manflows.com)不同源，BroadcastChannel/localStorage 被域名隔离，
      只有 window.opener.postMessage 跨域可达。parentWin 优先认 opener。 */
@@ -221,7 +229,9 @@
     document.getElementById("mfStagePause").onclick = function () { setPaused(true, true); };
     document.getElementById("mfStageResume").onclick = function () { setPaused(false, true); };
     if (!isText) document.getElementById("mfStageNext").onclick = function () {
-      hint("本阶段已放行 · 进入下一阶段"); signal("stage_done", { stage: stage });
+      var opened = openNextInGesture();
+      hint("本阶段已放行 · 进入下一阶段" + (opened ? "" : "（请在总控台手动打开下一阶段）"));
+      signal("stage_done", { stage: stage, openedNext: !!opened });
     };
     document.getElementById("mfStageStop").onclick = function () { doStop(); };
     document.getElementById("mfStageBack").onclick = function () { signal("back"); };
@@ -263,7 +273,21 @@
     };
   }
 
-  /* v19 半自动：阶段完成确认——读取最新的（可能已被用户编辑保存的）正文再回报总控台 */
+  /* ★ v20：在用户「进入下一阶段」的点击手势同步栈内打开下一阶段网页。
+     这是绕开浏览器弹窗拦截的唯一办法——任何 setTimeout/Promise 异步后再 open 都会被拦。
+     返回 true 表示确实开了新窗；总控台据此登记 childOpenedStep，gotoNext 时不再重复开窗。 */
+  function openNextInGesture() {
+    if (!nextUrl) return false;
+    try {
+      childWin = window.open(nextUrl, "_blank");
+    } catch (e) { childWin = null; }
+    if (!childWin) return false;
+    /* 新窗稍后发来的 ready/stage_done 经本窗上抛总控台；总控台的 start 经本窗下传新窗 */
+    return true;
+  }
+
+  /* v19 半自动：阶段完成确认——读取最新的（可能已被用户编辑保存的）正文再回报总控台
+     ★ v20：同一手势内先开下一阶段网页，再回报 stage_done（带 openedNext 标记） */
   function confirmStageDone() {
     var card = document.getElementById("mfDoneCard");
     if (card) card.classList.remove("on");
@@ -272,8 +296,9 @@
     if (!text.trim()) {
       try { text = String(callPage('typeof lastAiMsg==="function" && lastAiMsg() ? msgFullText(lastAiMsg()) : ""') || ""); } catch (e) {}
     }
-    hint("阶段" + stage + " 已确认 · 进入下一阶段");
-    signal("stage_done", { stage: stage, text: text, chars: text.length });
+    var opened = openNextInGesture();
+    hint("阶段" + stage + " 已确认 · 进入下一阶段" + (opened ? "" : "（请在总控台手动打开）"));
+    signal("stage_done", { stage: stage, text: text, chars: text.length, openedNext: !!opened });
   }
 
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
@@ -588,7 +613,30 @@
     else if (d.type === "final") { finished = true; hint("全流程完成"); }
   }
 
-  window.addEventListener("message", function (e) { handleCommand(e.data); });
+  /* ★ v20 链式信号中继：下一阶段新窗是本窗在手势内 window.open 的，它的 opener=本窗
+     （不是总控台）。跨域下 BroadcastChannel/localStorage 都被域名隔离，只有 postMessage 可达，
+     所以新窗与总控台之间的消息必须经本窗逐级上抛/下传，否则新窗收不到 start、总控台收不到
+     stage_done，流程卡死。用 e.source 精确区分「子窗上来」与「父窗/总控台下来」。 */
+  window.addEventListener("message", function (e) {
+    var d = e.data;
+    if (!d || d.__mfStage !== 1) return;
+    /* 上行：来自本窗开出的子窗（下一阶段）→ 原样上抛给父窗口，最终到总控台 */
+    if (childWin && e.source === childWin) {
+      if (parentWin) { try { parentWin.postMessage(d, "*"); } catch (e2) {} }
+      return; /* 子窗的 stage_done/compute 不改本窗状态 */
+    }
+    /* 下行①：父窗口下发的、明确属于更下游阶段的指令 → 只下传子窗，本窗不处理 */
+    if (d.from === 'bus' && childWin && typeof d.stage === 'number' && d.stage > stage) {
+      try { childWin.postMessage(d, "*"); } catch (e2) {}
+      return;
+    }
+    /* 下行②：全局控制指令（stop/pause/resume/compute/final 不带 stage）→ 本窗照常处理，
+       同时下传子窗，保证「停止/暂停」能到达链式打开的每一个下游窗口 */
+    if (d.from === 'bus' && childWin && !d.stage) {
+      try { childWin.postMessage(d, "*"); } catch (e2) {}
+    }
+    handleCommand(d);
+  });
   if (bus) bus.onmessage = function (e) { if (e.data && e.data.from === 'bus') handleCommand(e.data); };
   window.addEventListener('storage', function (e) {
     if (e.key !== 'mf_auto_bus_cmd' || !e.newValue) return;
