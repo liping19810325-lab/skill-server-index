@@ -18,7 +18,8 @@
   function dashboardUrl() {
     var t = "";
     try { t = localStorage.getItem("mf_console_token") || localStorage.getItem("mf_console_cid") || ""; } catch (e) {}
-    return consoleBase() + "/dashboard.html" + (t ? "?mfCid=" + encodeURIComponent(t) : "");
+    /* CF Pages 把 /dashboard.html 308 重定向到 /dashboard，直接用无扩展名路径 */
+    return consoleBase() + "/dashboard" + (t ? "?mfCid=" + encodeURIComponent(t) : "");
   }
 
   function injectTopbar() {
