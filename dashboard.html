@@ -2392,8 +2392,16 @@ $('sendBtn').onclick=function(){
       pushLog('SUBMIT',pack_id+' → '+(d.run_id||d.detail||'已提交'),'ok');
       setWatch(d.run_id);
       loadConfig(true);
-      /* 只有从总控台提交任务，才启动五阶段全自动演出；手动打开网页不触发 */
-      try{StageConductor.begin(d.run_id,prompt,pack_id);}catch(e){pushLog('AUTO','演出编排启动失败：'+e.message,'bad');}
+      /* ★ 公网中转要先就位：webCfg 只在打开「网页算力」页时才加载，直接提交时它是空的，
+         导致 frameSrc 不下发 mfRelay → 创作台直连 127.0.0.1 → 离开局域网就调不动家里机器。
+         这里在开演前强制拉一次算力配置（含口令），带上公网中转地址再弹窗。 */
+      var _startFlow=function(){
+        /* 只有从总控台提交任务，才启动五阶段全自动演出；手动打开网页不触发 */
+        try{StageConductor.begin(d.run_id,prompt,pack_id);}catch(e){pushLog('AUTO','演出编排启动失败：'+e.message,'bad');}
+      };
+      try{
+        Promise.resolve(loadWebCfg()).then(_startFlow,_startFlow);
+      }catch(e){_startFlow();}
     })
     .catch(function(err){pushLog('SUBMIT','提交失败 '+err,'bad');toast('提交失败：'+err.message);})
     .then(function(){syncSendBtn();btn.disabled=false;});

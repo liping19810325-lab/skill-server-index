@@ -758,7 +758,10 @@ a.gear.nav{color:#9fc6dc}
         </div>
         <pre id="planBox" style="display:none;max-height:130px;overflow:auto;font-size:11px;white-space:pre-wrap"></pre>
         <div id="runCtlInfo" class="runCtlInfo" style="display:none"></div>
-        <button id="sendBtn">提 交 任 务</button>
+        <div style="display:flex;gap:6px;margin-top:2px">
+          <button id="sendBtn" style="flex:1" title="每阶段生成完弹侧边确认卡：核对指令/改好剧本后，你手动点「进入下一阶段」才继续">半自动 · 提交</button>
+          <button id="autoBtn" style="flex:1" title="全自动模式开发中，当前请使用半自动">全自动 · 提交</button>
+        </div>
         <button id="forceStopBtn" style="display:none;width:100%;margin-top:6px;background:#4a1216;border:1px solid #a8323a;color:#ffc9c9" title="一键停掉网页演出、后端引擎单，并清除跟踪，让按钮回到「提交任务」">⛔ 强制完全停止</button>
       </div>
     </div>
@@ -851,6 +854,16 @@ a.gear.nav{color:#9fc6dc}
       <h4>网页算力配置 <em>SHARED BY 3 WEB APPS</em></h4>
       <p>漫流编导创作台 / 漫流导演画布 / 漫流AI剪辑台 <b>只在这里填网址和密钥</b>；三页保留「漫流算力 / 本机算力 / 第三方API」切换按钮，配置自动同步过去。密钥加密保存在 NAS 的 SQLite，前端不回显原文。</p>
       <div class="pNote" id="wcState">读取中…</div>
+      <div class="fld" id="wcPassBox" style="border:1px solid #2f6f8f;border-radius:8px;padding:10px 12px;background:rgba(24,70,92,.18)">
+        <label>访问口令<em>ACCESS PASSPHRASE</em></label>
+        <div class="pNote" id="wcPassHint" style="margin:0 0 8px"></div>
+        <input id="wcPassNew" type="password" placeholder="设置新口令（至少 4 位）">
+        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+          <button type="button" id="wcPassSet">设置 / 更换口令</button>
+          <button type="button" id="wcPassClear">取消口令</button>
+        </div>
+        <div class="pNote" style="margin:8px 0 0">口令只存在你这台浏览器，不进链接、不回显。设了之后，别人即使拿到你的链接也读不到下面的 Key；其他用户各自设各自的口令、填各自的 Key，互不影响。<b>请务必记住口令</b>：换浏览器或清缓存后需重新设置。</div>
+      </div>
       <div class="fld"><label>本机模型地址<em>LOCAL LLM BASE</em></label><input id="wcLocalBase" placeholder="http://127.0.0.1:8080"></div>
       <div class="fld"><label>本机模型名<em>LOCAL MODEL</em></label><input id="wcLocalModel" placeholder="qwen3.8-flash-next-iq3_s"></div>
       <div class="fld"><label>本机 API Key（选填）<em>OPTIONAL</em></label><input id="wcLocalKey" type="password" placeholder="留空＝保留原值，清空请点下方按钮"></div>
@@ -966,8 +979,10 @@ a.gear.nav{color:#9fc6dc}
 "use strict";
 /* ===== v0.8 开放试用身份：每浏览器一个匿名 client_id，所有请求自动携带 ===== */
 var CID_KEY='xinghe_client_id';
+var PASS_KEY='xinghe_compute_pass'; /* 算力访问口令只存本浏览器，绝不放 URL */
 var _qs=new URLSearchParams(location.search);
-var clientId=_qs.get('mfCid')||localStorage.getItem(CID_KEY)||'';
+/* v1.1 安全：身份不再从 URL 读取（mfCid 会进历史/分享链接泄露），只认本浏览器本地值 */
+var clientId=localStorage.getItem(CID_KEY)||'';
 if(!clientId){
   clientId='u_'+Math.random().toString(36).slice(2)+Date.now().toString(36);
 }
@@ -975,13 +990,25 @@ localStorage.setItem(CID_KEY,clientId);
 var clientToken=clientId; // 配了 XINGHE_TENANT_SECRET 时由 /api/identity 返回签名值
 /* 子路径挂载：页面在 /control/ 下时，API/WebSocket 请求自动加 /control 前缀。
    支持两种方式：① 从 <meta name="xh-base"> 读取；② 从当前 URL 路径自动推断。 */
+/* ★ 前端化部署：总控台页面放到 www.manflows.com（与三网页同源），API 仍在 NAS 后端。
+   后端绝对地址固定为 https://manflows.com/control（CORS 已放行 www.manflows.com 及 X-Client-Id）。
+   API_BASE 支持三种来源，优先级：meta > URL参数 mfBase > 路径推断 > 默认后端绝对地址。
+   - 若仍从 NAS 的 /control/dashboard 打开：路径推断得 '/control'，保持同源相对调用（向后兼容）。
+   - 若从 www.manflows.com/dashboard.html 打开：用绝对地址跨域调 NAS 后端。 */
+var API_ORIGIN='https://manflows.com';
 var API_BASE=(function(){
   var m=document.querySelector('meta[name="xh-base"]');
   if(m&&m.content) return m.content.replace(/\/+$/,'');
+  try{var q=new URLSearchParams(location.search).get('mfBase');if(q)return q.replace(/\/+$/,'');}catch(e){}
   var p=location.pathname;
   var i=p.indexOf('/control');
-  return (i>=0)?'/control':'';
+  if(i>=0) return '/control';
+  return API_ORIGIN+'/control';
 })();
+/* 后端根（绝对路径用 API_BASE 本身；相对路径才拼 location.origin）。用于下发给网页桥接脚本。 */
+function apiRootAbs(){return (/^https?:\/\//i.test(API_BASE)?API_BASE:(location.origin+API_BASE)).replace(/\/+$/,'');}
+/* 站点根（悬浮按钮回跳用）：始终是当前页面所在站点（前端化后即 www.manflows.com） */
+var SITE_ORIGIN=location.origin;
 (function initIdentity(){
   try{
     function withPrefix(u){
@@ -992,14 +1019,27 @@ var API_BASE=(function(){
     window.fetch=function(u,o){
       o=o||{};
       if(typeof u==='string'&&u.charAt(0)==='/'){
-        var h=Object.assign({},o.headers);h['X-Client-Id']=clientToken;o.headers=h;
+        var h=Object.assign({},o.headers);h['X-Client-Id']=clientToken;
+        /* 算力配置读写附本浏览器口令；口令永不进 URL，别人拿到链接也读不到 key */
+        if(u.indexOf('/api/compute/')===0){
+          var pass='';try{pass=localStorage.getItem(PASS_KEY)||'';}catch(e){}
+          if(pass)h['X-Compute-Pass']=pass;
+        }
+        o.headers=h;
       }
       return of(withPrefix(u),o);
     };
     var OW=window.WebSocket;
     window.WebSocket=function(url,protocols){
       if(API_BASE&&typeof url==='string'){
-        url=url.replace('://'+location.host+'/','://'+location.host+API_BASE+'/');
+        if(/^https?:\/\//i.test(API_BASE)){
+          /* 绝对后端：ws(s)://<当前host>/ws/tasks → ws(s)://<后端host>/control/ws/tasks
+             （保留 /control 前缀，与 NAS 同源部署时的行为一致） */
+          var basePath=API_BASE.replace(/^https?:\/\/[^\/]+/,'').replace(/\/+$/,'');
+          url=url.replace(/^(wss?:\/\/)[^\/]+(\/.*)$/,function(_,p,rest){return p+API_ORIGIN.replace(/^https?:\/\//,'')+basePath+rest;});
+        }else{
+          url=url.replace('://'+location.host+'/','://'+location.host+API_BASE+'/');
+        }
       }
       return protocols?new OW(url,protocols):new OW(url);
     };
@@ -1557,10 +1597,11 @@ function openStudio(which,url){
   var base=studioUrl(which,url||appUrl(which,flowPack));
   if(!base){toast('当前行业包没有配这个工作台');return;}
   /* mfApi=站点根（给「总控台」悬浮按钮回跳用），mfBase=API 根（含 /control，给桥接脚本取/回写产物用） */
-  var apiRoot=(location.origin+API_BASE).replace(/\/+$/,'');
+  var apiRoot=apiRootAbs();
   var q='?mfRun='+encodeURIComponent(rid||'')+'&mfStation='+encodeURIComponent(stnSid||'')
-    +'&mfFrom=xinghe&mfApi='+encodeURIComponent(location.origin)
-    +'&mfBase='+encodeURIComponent(apiRoot)+'&mfCid='+encodeURIComponent(clientToken);
+    +'&mfFrom=xinghe&mfApi='+encodeURIComponent(SITE_ORIGIN)
+    +'&mfBase='+encodeURIComponent(apiRoot)+'&mfCid='+encodeURIComponent(clientToken)
+    +'&mfConsole='+encodeURIComponent(SITE_ORIGIN);
   var label=which;
   var apps=appsOf(flowPack);
   for(var j=0;j<apps.length;j++)if(apps[j].key===which)label=apps[j].label;
@@ -2203,9 +2244,9 @@ function restorePromptDraft(){
    状态从 allRuns 派生，刷新页面也能恢复。                            */
 var WATCH_KEY='xinghe_watch_run';
 var watchRun=localStorage.getItem(WATCH_KEY)||'';
-var RUN_CN={queued:'排队中',running:'运行中',waiting_human:'待审核',
+var RUN_CN={queued:'排队中',running:'运行中',waiting_human:'待审核',web_perform:'半自动·待逐步确认',
             done:'已完成',failed:'失败',cancelled:'已停止'};
-var RUN_ACTIVE={queued:1,running:1,waiting_human:1};
+var RUN_ACTIVE={queued:1,running:1,waiting_human:1,web_perform:1};
 function setWatch(id){watchRun=id||'';try{localStorage.setItem(WATCH_KEY,watchRun);}catch(e){}syncSendBtn();}
 function watched(){return watchRun?allRuns.filter(function(r){return r.run_id===watchRun;})[0]:null;}
 function syncSendBtn(){
@@ -2215,7 +2256,9 @@ function syncSendBtn(){
   if(fs)fs.style.display=(r&&r.status!=='done')?'block':'none';
   btn.classList.remove('danger','resume');
   if(!r){
-    btn.textContent='提 交 任 务';btn.disabled=false;info.style.display='none';return;
+    btn.textContent='半自动 · 提交';btn.disabled=false;info.style.display='none';
+    var ab=$('autoBtn');if(ab){ab.disabled=false;ab.classList.remove('danger','resume');}
+    return;
   }
   var st=r.status||'',label=RUN_CN[st]||st;
   info.style.display='block';
@@ -2235,7 +2278,8 @@ function syncSendBtn(){
     btn.title='从最后成功工位的快照开一单新任务往下跑，旧单和产物保留';
   }else{
     // done：本单结束，恢复提交
-    btn.textContent='提 交 任 务';btn.disabled=false;info.style.display='none';
+    btn.textContent='半自动 · 提交';btn.disabled=false;info.style.display='none';
+    var ab=$('autoBtn');if(ab){ab.disabled=false;ab.classList.remove('danger','resume');}
   }
 }
 /* 强制完全停止：解决「网页演出」与「后端引擎单」两套状态互不相通的问题。
@@ -2288,6 +2332,13 @@ function stopWatch(){
   var r=watched();if(!r)return;
   if(!window.confirm('确认停止这单任务？\n\n已跑完工位的产物和快照会保留，可以随时点「从断点续跑」接着跑。'))return;
   var btn=$('sendBtn');btn.disabled=true;
+  /* 半自动单：主按钮停止时必须同时停掉网页五阶段演出并广播 stop，
+     否则只 cancel 后端登记单，浏览器里正在生成的标签页会继续跑。 */
+  if(r.status==='web_perform'){
+    try{StageConductor.stop(true);}catch(e){}
+    try{StageConductor.forceBroadcastStop();}catch(e){}
+    pushLog('AUTO','已停止网页五阶段演出','bad');
+  }
   fetch('/runs/'+r.run_id+'/cancel',{method:'POST'})
     .then(function(x){return x.json().then(function(d){if(!x.ok)throw new Error(d.detail||x.status);return d;});})
     .then(function(){
@@ -2330,19 +2381,37 @@ $('sendBtn').onclick=function(){
   var stopName={script:'剧本',asset_image:'生图',video:'生视频',publish:'全程'}[stopAfter]||stopAfter;
   var echo=$('planBox');echo.style.display='block';
   echo.textContent='本单指令（已提交）：\n'+prompt+'\n\n镜头数：'+shots+' · 生视频：'+(opts.video?'开':'关')+' · 审核：'+(opts.human_review?'开':'关')+' · 做到：'+stopName;
+  /* 半自动：后端只登记不生成（web_perform），生成完全由网页五阶段演出在用户点
+     「确认无误，立即开始」后驱动。杜绝后端引擎/三产物后台任务抢跑 Strata。 */
   fetch('/runs',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({pack_id:pack_id,prompt:prompt,tenant_id:'demo',options:opts})})
+    body:JSON.stringify({pack_id:pack_id,prompt:prompt,tenant_id:'demo',options:opts,
+      web_perform:true,with_studio_skills:false})})
     .then(function(x){return x.json().then(function(d){if(!x.ok)throw new Error(d.detail||x.status);return d;});
     })
     .then(function(d){
       pushLog('SUBMIT',pack_id+' → '+(d.run_id||d.detail||'已提交'),'ok');
       setWatch(d.run_id);
       loadConfig(true);
-      /* 只有从总控台提交任务，才启动五阶段全自动演出；手动打开网页不触发 */
-      try{StageConductor.begin(d.run_id,prompt,pack_id);}catch(e){pushLog('AUTO','演出编排启动失败：'+e.message,'bad');}
+      /* ★ 公网中转要先就位：webCfg 只在打开「网页算力」页时才加载，直接提交时它是空的，
+         导致 frameSrc 不下发 mfRelay → 创作台直连 127.0.0.1 → 离开局域网就调不动家里机器。
+         这里在开演前强制拉一次算力配置（含口令），带上公网中转地址再弹窗。 */
+      var _startFlow=function(){
+        /* 只有从总控台提交任务，才启动五阶段全自动演出；手动打开网页不触发 */
+        try{StageConductor.begin(d.run_id,prompt,pack_id);}catch(e){pushLog('AUTO','演出编排启动失败：'+e.message,'bad');}
+      };
+      try{
+        Promise.resolve(loadWebCfg()).then(_startFlow,_startFlow);
+      }catch(e){_startFlow();}
     })
     .catch(function(err){pushLog('SUBMIT','提交失败 '+err,'bad');toast('提交失败：'+err.message);})
     .then(function(){syncSendBtn();btn.disabled=false;});
+};
+
+/* 全自动提交：功能开发中，先用明确提示占位，避免误以为已可用。
+   当前请走「半自动 · 提交」——每阶段生成完弹侧边确认卡，由用户手动进入下一阶段。 */
+$('autoBtn').onclick=function(){
+  toast('全自动模式正在开发中，当前请使用「半自动 · 提交」');
+  pushLog('AUTO','全自动提交：功能开发中，当前请用半自动','bad');
 };
 
 /* ================= 参数设置 / 算力来源 ================= */
@@ -2816,10 +2885,46 @@ function wcFill(){
   wcRenderProfiles();
 }
 function loadWebCfg(){
-  return fetch('/api/compute/share').then(function(r){return r.json();}).then(function(c){
-    webCfg=Object.assign(emptyWebCfg(),c||{});wcFill();return webCfg;
-  }).catch(function(e){$('wcState').textContent='读取失败：'+e.message;});
+  return fetch('/api/compute/share').then(function(r){
+    if(r.status===403)throw new Error('NEED_PASS');
+    return r.json();
+  }).then(function(c){
+    webCfg=Object.assign(emptyWebCfg(),c||{});wcFill();loadPassStatus();return webCfg;
+  }).catch(function(e){
+    if(e.message==='NEED_PASS'){
+      loadPassStatus();
+      $('wcState').textContent='⚠ 算力配置已加密：请在上方输入本浏览器的访问口令后再读取';
+      var pv=prompt('这台浏览器设置了算力访问口令，请输入以查看/修改配置：','');
+      if(pv){try{localStorage.setItem(PASS_KEY,pv);}catch(_){ } return loadWebCfg();}
+    }else $('wcState').textContent='读取失败：'+e.message;
+  });
 }
+/* 访问口令：状态 / 设置 / 更换 / 取消（口令只存本浏览器 localStorage） */
+function loadPassStatus(){
+  return fetch('/api/compute/pass').then(function(r){return r.json();}).then(function(d){
+    var on=!!(d&&d.enabled), hint=$('wcPassHint');
+    if(hint)hint.innerHTML=on
+      ? '<b style="color:#2f9e6f">✓ 本租户已启用访问口令</b> · 输入见下方；更换需先填正确旧口令。当前浏览器口令：'
+        +(localStorage.getItem(PASS_KEY)?'<span style="color:#2f9e6f">已保存</span>':'<span style="color:#e0a24f">未保存（读取会提示输入）</span>')
+      : '当前<b>未设置</b>口令。设置后，只有本浏览器能读出下面的 Key；不设置则与其他用户一样开放（各自仍按独立身份隔离）。';
+    var clr=$('wcPassClear');if(clr)clr.style.display=on?'':'none';
+  }).catch(function(){});
+}
+$('wcPassSet').onclick=function(){
+  var np=($('wcPassNew').value||'').trim();
+  if(np.length<4){toast('口令至少 4 位');return;}
+  fetch('/api/compute/pass',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({passphrase:np})})
+    .then(function(r){return r.json().then(function(x){if(!r.ok)throw new Error(x.detail||r.status);return x;});})
+    .then(function(){try{localStorage.setItem(PASS_KEY,np);}catch(e){}$('wcPassNew').value='';loadPassStatus();toast('访问口令已设置，请牢记');})
+    .catch(function(e){toast('设置失败：'+e.message);});
+};
+$('wcPassClear').onclick=function(){
+  if(!confirm('取消访问口令后，任何拿到你链接的人都能读到算力 Key。确定取消？'))return;
+  fetch('/api/compute/pass',{method:'DELETE'}).then(function(r){return r.json().then(function(x){if(!r.ok)throw new Error(x.detail||r.status);return x;});})
+    .then(function(){try{localStorage.removeItem(PASS_KEY);}catch(e){}loadPassStatus();toast('口令已取消');})
+    .catch(function(e){toast('取消失败：'+e.message);});
+};
 function wcCollect(){
   var c=webCfg;
   c.local=c.local||{};c.search=c.search||{};
@@ -2952,7 +3057,8 @@ function openSetupWizard(){
   }).catch(function(){});
   swzShow(1);
 }
-function closeSetupWizard(){ $('swz').classList.remove('on'); }
+var SWZ_DISMISS_KEY='xinghe_setup_dismissed';
+function closeSetupWizard(){ $('swz').classList.remove('on'); try{localStorage.setItem(SWZ_DISMISS_KEY,'1');}catch(e){} }
 function swzRenderFinal(){
   var box=$('swzFinal');if(!box)return;
   var url=($('swzUrl').value||'').trim(), model=($('swzModel').value||'').trim();
@@ -3047,8 +3153,9 @@ function boot(){
   refreshRuns(true);
   // 工位进度条：有任务在跑时每 5 秒重绘，让「进行中 %」随时间平滑推进
   setInterval(function(){if(activeSeats().length)renderFlow();},5000);
-  // 首次进入：未完成算力接入的普通用户自动弹出向导（深链到网页算力时不打扰）
-  if(_qs.get('mfTab')!=='webcfg'){
+  // 首次进入：未完成算力接入的普通用户自动弹出向导（深链到网页算力、或已关闭过向导则不再打扰）
+  var swzDismissed=false;try{swzDismissed=localStorage.getItem(SWZ_DISMISS_KEY)==='1';}catch(e){}
+  if(_qs.get('mfTab')!=='webcfg' && !swzDismissed){
     fetch('/setup/status').then(function(r){return r.json();}).then(function(d){
       if(d&&d.setup_done===false)openSetupWizard();
     }).catch(function(){});
@@ -3348,22 +3455,25 @@ var StageConductor=(function(){
     },300);
     setTimeout(function(){clearInterval(t);},20000);
   }
-  /* 生成阶段网页 URL（新标签页打开，带演出参数 + 身份） */
+  /* 生成阶段网页 URL（新标签页打开，带演出参数 + 身份）
+     ★ 前端化：自动台统一开公网页面（www.manflows.com），与总控台同源。
+       这样 ① Strata CORS 白名单命中（Origin=www.manflows.com）→ 能开始/停止/续写；
+       ② BroadcastChannel/localStorage 遥控通道同源可达 → 停止/暂停指令能下发。
+       公网页面已随 CF Pages 部署 mf-stage.js v15（带 mfStage 参数即激活遥控）。 */
   function frameSrc(step){
     var s=STEPS[step-1];
     var base=studioUrl(s.app)||'/studio/creative/'+(s.app==='creative'?'index':s.app)+'.html';
-    /* 演出模式必须走本地同源副本（带 mfStage 参数），公网原版不含演出脚本
-       路径要带子挂载前缀（/control），否则公网解析成 manflows.com/studio/... → 404 */
-    var local=(API_BASE||'')+'/studio/creative/'+(s.app==='creative'?'index':s.app)+'.html';
-    var apiRoot=(location.origin+(API_BASE||'')).replace(/\/+$/,'');
+    var apiRoot=apiRootAbs();
     /* B 方案：本机算力经中转 SSE，让「停止」能真正掐断 Strata。
        中转地址复用「网页算力配置 → 搜索中转地址」（同一个 8788 本机服务）；
        用户在那里填公网地址（如 https://mf-svc.manflows.com）即自动启用，
-       留空则不下发 → 网页退回直连（A 方案），手动用户永远零影响。 */
+       留空则不下发 → 网页退回直连（A 方案），手动用户永远零影响。
+       前端同源后即使不走中转，Strata 也能因 CORS 命中而正常停止。 */
     var relay='';try{relay=String((webCfg&&webCfg.search&&webCfg.search.service)||'').trim().replace(/\/+$/,'');}catch(e){}
-    return local+'?mfStage='+s.n+'&mfRun='+encodeURIComponent(S.runId)
-      +'&mfFrom=xinghe&mfApi='+encodeURIComponent(location.origin)
+    return base+'?mfStage='+s.n+'&mfRun='+encodeURIComponent(S.runId)
+      +'&mfFrom=xinghe&mfApi='+encodeURIComponent(SITE_ORIGIN)
       +'&mfBase='+encodeURIComponent(apiRoot)+'&mfCid='+encodeURIComponent(clientToken)
+      +'&mfConsole='+encodeURIComponent(SITE_ORIGIN)
       +'&mfCompute='+encodeURIComponent(S.compute||inferCompute())
       +(relay?'&mfRelay='+encodeURIComponent(relay):'');
   }

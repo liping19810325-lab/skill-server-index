@@ -27,6 +27,7 @@
 
   var K = {
     cid: "mf_console_cid", token: "mf_console_token", synced: "mf_compute_synced_at",
+    pass: "xinghe_compute_pass",
     base: "manflows_local_base", model: "manflows_local_model",
     llama: "manflows_llama_api_key", priv: "manflows_private_compute",
     profiles: "manflows_api_profiles", curProfile: "manflows_current_profile_id",
@@ -45,10 +46,12 @@
   function api(path) { return BASE + path; }
   function token() { return ls(K.token) || ls(K.cid); }
 
-  /* ---------- 身份：与总控台共用 client_id ---------- */
+  /* ---------- 身份：与总控台共用 client_id ----------
+     v1.1 安全：不再从 URL mfCid 读身份（会进历史/分享链接泄露）。
+     三页与总控台同源，直接读共享 localStorage 的 xinghe_client_id。 */
   function ensureIdentity() {
-    var fromUrl = q.get("mfCid") || "";
-    if (fromUrl) { ls(K.cid, fromUrl); ls(K.token, fromUrl); }
+    var shared = ls("xinghe_client_id") || "";
+    if (shared) { ls(K.cid, shared); }
     var cid = ls(K.cid);
     if (!cid) {
       cid = "u_" + Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -63,18 +66,24 @@
       .catch(function () { window.MF_CONSOLE_CID = token(); return {}; });
   }
 
-  function headers() {
-    var t = token();
-    return t ? { "X-Client-Id": t } : {};
+  function headers(path) {
+    var t = token(), h = {};
+    if (t) h["X-Client-Id"] = t;
+    /* 算力配置请求附本浏览器口令；口令不进 URL，别人拿到链接也读不到 Key */
+    if (path && path.indexOf("/api/compute/") === 0) {
+      var pass = ls(K.pass);
+      if (pass) h["X-Compute-Pass"] = pass;
+    }
+    return h;
   }
   function getCfg() {
-    return fetch(api("/api/compute/share"), { headers: headers(), cache: "no-store" })
+    return fetch(api("/api/compute/share"), { headers: headers("/api/compute/share"), cache: "no-store" })
       .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); });
   }
   function postCfg(payload) {
     return fetch(api("/api/compute/share"), {
       method: "POST", cache: "no-store",
-      headers: Object.assign({ "Content-Type": "application/json" }, headers()),
+      headers: Object.assign({ "Content-Type": "application/json" }, headers("/api/compute/share")),
       body: JSON.stringify({ payload: payload })
     });
   }
@@ -150,8 +159,8 @@
 
   /* ---------- 面板：保留档位按钮，配置入口统一指到总控台 ---------- */
   function dashboardUrl() {
-    var t = token();
-    return BASE + "/dashboard?mfTab=webcfg" + (t ? "&mfCid=" + encodeURIComponent(t) : "");
+    /* v1.1 安全：身份走同源 localStorage，不再塞进 URL，避免链接泄露被冒用 */
+    return BASE + "/dashboard?mfTab=webcfg";
   }
   function injectUI() {
     var host = document.querySelector(CLS);
@@ -195,11 +204,88 @@
       injectUI();
       if (changed && last !== String(c.updated_at)) {
         try { sessionStorage.setItem(appliedKey, String(c.updated_at)); } catch (e) {}
-        /* 刷新一次让页面内已缓存的配置变量读新值；每版本只刷一次 */
+        /* ★ 自动化弹窗（URL 带 mfStage）绝不整页刷新：总控台对每阶段只下发一次 start，
+           reload 会清掉 mf-stage 的确认闸门 DOM，且不会再重发 start → 弹窗开着但闸门消失、
+           剧本助手不加载、Strata 不跑。自动化页的算力档位/中转地址由 URL 参数下发
+           （mfCompute / mfRelay），applyCfg 写入 localStorage 已即时生效，无需整页刷新。
+           手动打开的网页不带 mfStage → 保留原刷新行为，零影响。 */
+        if (q.get("mfStage")) return;
         setTimeout(function () { location.reload(); }, 260);
       }
     }).catch(function (e) { injectUI(); console.warn("算力配置同步失败：", e); });
   }
+
+  /* ---------- 总控台 ⇄ 剪辑台：拉取已完成任务的视频（按集/场/镜排序） ---------- */
+  function fetchVideos(runId) {
+    if (!runId) return Promise.resolve({ count: 0, clips: [] });
+    var cid = token();
+    return fetch(api("/runs/" + encodeURIComponent(runId) + "/videos"), {
+      headers: { "X-Client-Id": cid }, cache: "no-store"
+    }).then(function (r) { return r.json(); });
+  }
+  function fetchRecentRuns(limit) {
+    var cid = token();
+    return fetch(api("/runs?limit=" + (limit || 20)), {
+      headers: { "X-Client-Id": cid }, cache: "no-store"
+    }).then(function (r) { return r.json(); });
+  }
+
+  /* ---------- 产物总线：三网页统一读写后端产物 ---------- */
+  function jfetch(path, opts) {
+    var cid = token();
+    var o = Object.assign({ headers: Object.assign({ "X-Client-Id": cid }, (opts && opts.headers) || {}),
+                            cache: "no-store" }, opts || {});
+    if (o.body && typeof o.body !== "string") {
+      o.headers["Content-Type"] = "application/json";
+      o.body = JSON.stringify(o.body);
+    }
+    return fetch(api(path), o).then(function (r) {
+      return r.json().then(function (d) {
+        if (!r.ok) { var e = new Error((d && d.detail) || ("HTTP " + r.status)); e.status = r.status; throw e; }
+        return d;
+      });
+    });
+  }
+  function fetchArtifacts(runId) {
+    return runId ? jfetch("/runs/" + encodeURIComponent(runId) + "/artifacts") : Promise.resolve({ artifacts: [] });
+  }
+  function fetchArtifact(runId, kind) {
+    return jfetch("/runs/" + encodeURIComponent(runId) + "/artifacts/" + encodeURIComponent(kind));
+  }
+  function saveArtifact(runId, kind, content, note) {
+    return jfetch("/runs/" + encodeURIComponent(runId) + "/artifacts/" + encodeURIComponent(kind),
+      { method: "PATCH", body: { kind: kind, content: content, note: note || "" } });
+  }
+  function artifactVersions(runId, kind) {
+    return jfetch("/runs/" + encodeURIComponent(runId) + "/artifacts/" + encodeURIComponent(kind) + "/versions");
+  }
+  function restoreArtifact(runId, kind, version) {
+    return jfetch("/runs/" + encodeURIComponent(runId) + "/artifacts/" + encodeURIComponent(kind) + "/restore",
+      { method: "POST", body: { version: version } });
+  }
+  function regenerate(runId, fromStation, kinds) {
+    return jfetch("/runs/" + encodeURIComponent(runId) + "/regenerate",
+      { method: "POST", body: { from_station: fromStation || "", kinds: kinds || null } });
+  }
+  function getProject(runId) {
+    return jfetch("/runs/" + encodeURIComponent(runId) + "/project");
+  }
+  function saveProject(runId, name, structure) {
+    return jfetch("/runs/" + encodeURIComponent(runId) + "/project",
+      { method: "POST", body: { name: name || "", structure: structure || {} } });
+  }
+  window.MF = window.MF || {};
+  window.MF.fetchVideos = fetchVideos;
+  window.MF.fetchRecentRuns = fetchRecentRuns;
+  window.MF.fetchArtifacts = fetchArtifacts;
+  window.MF.fetchArtifact = fetchArtifact;
+  window.MF.saveArtifact = saveArtifact;
+  window.MF.artifactVersions = artifactVersions;
+  window.MF.restoreArtifact = restoreArtifact;
+  window.MF.regenerate = regenerate;
+  window.MF.getProject = getProject;
+  window.MF.saveProject = saveProject;
+  window.MF.apiBase = BASE;
 
   function boot() {
     if (document.body) injectUI();

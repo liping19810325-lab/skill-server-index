@@ -204,7 +204,12 @@
       injectUI();
       if (changed && last !== String(c.updated_at)) {
         try { sessionStorage.setItem(appliedKey, String(c.updated_at)); } catch (e) {}
-        /* 刷新一次让页面内已缓存的配置变量读新值；每版本只刷一次 */
+        /* ★ 自动化弹窗（URL 带 mfStage）绝不整页刷新：总控台对每阶段只下发一次 start，
+           reload 会清掉 mf-stage 的确认闸门 DOM，且不会再重发 start → 弹窗开着但闸门消失、
+           剧本助手不加载、Strata 不跑。自动化页的算力档位/中转地址由 URL 参数下发
+           （mfCompute / mfRelay），applyCfg 写入 localStorage 已即时生效，无需整页刷新。
+           手动打开的网页不带 mfStage → 保留原刷新行为，零影响。 */
+        if (q.get("mfStage")) return;
         setTimeout(function () { location.reload(); }, 260);
       }
     }).catch(function (e) { injectUI(); console.warn("算力配置同步失败：", e); });
