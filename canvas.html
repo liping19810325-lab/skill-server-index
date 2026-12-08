@@ -415,7 +415,8 @@
         <div class="tb-sep"></div>
         <button class="tb-btn" id="undoBtn" title="撤销（Ctrl+Z）" style="padding:4px 7px;">↶</button>
         <button class="tb-btn" id="redoBtn" title="重做（Ctrl+Y / Ctrl+Shift+Z）" style="padding:4px 7px;">↷</button>
-        <button class="tb-btn" id="arrangeBtn">自动排版</button>
+        <button class="tb-btn" id="arrangeBtn" title="按节点类型分层排版">自动排版</button>
+        <button class="tb-btn" id="groupArrangeBtn" title="把每张图的提示词/参考/生成归为一组，按编号分开，节点不重叠">按编号整理</button>
         <button class="tb-btn" id="exportBtn">导出画布</button>
         <button class="tb-btn" id="importBtn">导入画布</button>
         <button class="tb-btn green-solid" id="historyBtn" title="打开历史结果总览库：按画布与资产类别归档的图片 / 视频（可预览、下载）">🖼 历史结果总览库</button>
@@ -1211,6 +1212,18 @@ async function loadCanvas(){
     el("comfyBase").value = mc || canvas.settings.comfyBase || "";
     applyViewport();
     resetHistory();
+    /* 旧画布里星核节点曾因坐标缺陷挤在一起：首次加载时按编号自动分组一次，
+       用节点签名记忆，避免每次刷新都覆盖用户后来手动摆好的位置。 */
+    try{
+        var xn=canvas.nodes.filter(function(n){ return n.data && n.data.xingheCode; });
+        if(xn.length){
+            var sig=cvHash(docId+"::"+xn.map(function(n){ return n.id+":"+n.data.xingheCode; }).sort().join(","));
+            if(localStorage.getItem("mf_grouped_"+sig)!=="1"){
+                arrangeXingheGroups();
+                localStorage.setItem("mf_grouped_"+sig,"1");
+            }
+        }
+    }catch(e){}
 }
 function resetRuntimeFlags(){
     seenSourceIds=new Set(); selectedId=null; selectedIds=new Set();
@@ -4891,9 +4904,10 @@ function buildXingheChain(payload){
         made++;
     });
     renderAll();
+    /* 按编号分组排版：每张图的提示词/参考/生成横排成一组，组间纵向分开，避免重叠 */
+    arrangeXingheGroups();
     if(firstResult) selectNode(firstResult);
-    scheduleSave();
-    setStatus("已按编号排好 "+made+" 条星核工作流","ok");
+    setStatus("已按编号排好 "+made+" 条星核工作流（每张图一组，节点不重叠）","ok");
     return true;
 }
 function addFromPayload(payload, reuseSeedPrompt){
@@ -5214,7 +5228,8 @@ function resultNodeFor(gen){
     const linked=canvas.edges.filter(e=>e.from===gen.id).map(e=>e.to);
     let r=canvas.nodes.find(n=>n.type==="result"&&linked.includes(n.id));
     if(!r){
-        r=newNode("result",gen.x+340,gen.y,{kind:"",url:"",text:""});
+        /* 结果节点继承生成节点的编号：按编号分组排版时跟着同一张图走（文生图=提示词/生成/结果，图生图=提示词/参考图/生成/结果） */
+        r=newNode("result",gen.x+340,gen.y,{kind:"",url:"",text:"",xingheCode:(gen.data&&gen.data.xingheCode)||""});
         r.title="生成结果";
         canvas.edges.push({id:uid(),from:gen.id,to:r.id});
     }
@@ -6851,8 +6866,61 @@ el("workflowImport").addEventListener("change",async e=>{
         setStatus("已导入「"+item.name+"」","ok");
     }catch(err){ alert("工作流导入失败："+err.message+"\n\n提示：ComfyUI 菜单里要用「导出工作流 (API)」，不是「保存」。"); }
 });
+/* ===== 按编号分组排版：每张图的几个节点（提示词 → 参考 → 生成）横向并列成一组，
+   组与组按编号纵向分开，实测节点高度后排放，保证同组/不同组都不重叠。
+   旧版 buildXingheChain 坐标会互相压住（节点宽280，参考仅右移250、生成仅下移96），
+   这里统一归组重排；带 xingheCode 的走编号分组，其余节点各自成组接在后面。 ===== */
+function cvHash(s){ var h=0; s=String(s||""); for(var i=0;i<s.length;i++){ h=((h<<5)-h+s.charCodeAt(i))|0; } return String(h); }
+function arrangeXingheGroups(){
+    if(!canvas.nodes.length) return false;
+    var rank={prompt:0,image:1,audio:1,video:1,generate:2,result:3};
+    /* 先按编号归组；无编号的结果节点沿连线找到上游生成节点，跟着同组走 */
+    var codeOf={};
+    canvas.nodes.forEach(function(n){ if(n.data&&n.data.xingheCode) codeOf[n.id]=n.data.xingheCode; });
+    canvas.nodes.filter(function(n){ return n.type==="result"&&!codeOf[n.id]; }).forEach(function(r){
+        var ups=canvas.edges.filter(function(e){ return e.to===r.id; }).map(function(e){ return e.from; });
+        for(var i=0;i<ups.length;i++){ if(codeOf[ups[i]]){ codeOf[r.id]=codeOf[ups[i]]; break; } }
+    });
+    var groups={}, codes=[];
+    canvas.nodes.forEach(function(n){
+        var code=codeOf[n.id]||"";
+        var key=code?("code:"+code):("solo:"+n.id);
+        if(!groups[key]){ groups[key]=[]; codes.push(key); }
+        groups[key].push(n);
+    });
+    codes.sort(function(a,b){
+        var aa=a.indexOf("code:")===0, bb=b.indexOf("code:")===0;
+        if(aa!==bb) return aa?-1:1;
+        if(aa) return a.slice(5).localeCompare(b.slice(5),undefined,{numeric:true});
+        return 0;
+    });
+    renderAll();  /* 先建好 DOM，下面实测每个节点的真实高度 */
+    var STARTX=60, STARTY=60, NODEW=280, GAPX=40, GAPY=48;
+    var y=STARTY, arranged=0;
+    codes.forEach(function(key){
+        var ns=groups[key].slice().sort(function(a,b){
+            return (rank[a.type]!==undefined?rank[a.type]:9)-(rank[b.type]!==undefined?rank[b.type]:9);
+        });
+        var x=STARTX, maxH=0;
+        ns.forEach(function(n){
+            n.x=x; n.y=y;
+            x+=NODEW+GAPX;
+            var box=document.querySelector('.node[data-id="'+n.id+'"]');
+            if(box&&box.offsetHeight>maxH) maxH=box.offsetHeight;
+        });
+        y+=Math.max(maxH,120)+GAPY;
+        arranged++;
+    });
+    canvas.viewport={x:20,y:20,zoom:1}; applyViewport(); renderAll(); scheduleSave();
+    return arranged>0;
+}
 function autoArrange(){
     if(!canvas.nodes.length) return;
+    if(canvas.nodes.some(function(n){ return n.data&&n.data.xingheCode; })){
+        arrangeXingheGroups();
+        setStatus("已按编号分组排好：每张图一组，节点不再重叠","ok");
+        return;
+    }
     const indeg={}; canvas.nodes.forEach(n=>indeg[n.id]=0);
     canvas.edges.forEach(e=>{ if(indeg[e.to]!==undefined) indeg[e.to]++; });
     const depth={}; canvas.nodes.forEach(n=>depth[n.id]=0);
@@ -7038,6 +7106,9 @@ function bindToolbar(){
     el("moreDocsBtn").addEventListener("click",e=>{ e.stopPropagation(); el("docMenu").classList.toggle("show"); });
     document.addEventListener("click",e=>{ if(!e.target.closest(".doc-wrap")) el("docMenu").classList.remove("show"); });
     el("arrangeBtn").addEventListener("click",autoArrange);
+    el("groupArrangeBtn").addEventListener("click",function(){
+        if(arrangeXingheGroups()) setStatus("已按编号分组：每张图一组，节点不重叠","ok");
+    });
     el("exportBtn").addEventListener("click",exportCanvas);
     el("importBtn").addEventListener("click",()=>el("jsonImport").click());
     el("seedBtn").addEventListener("click",async e=>{
