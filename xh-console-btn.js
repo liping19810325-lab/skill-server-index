@@ -1,25 +1,24 @@
 /* 漫流四工作台通用：回到「漫流AI自动化总控台」的入口按钮
  * 1) 顶栏 brand 旁注入显著按钮（与页面现有 nav-btn 同风格）
  * 2) 左下角保留悬浮按钮兜底（页面无 topbar 时仍可见）
- * 默认打开 /control/dashboard；若 URL 带 mfApi/mfBase 则用其作为总控台根地址，
- * 保证从总控台跳转过来的浏览器能回到同一个后端实例。 */
+ * ★ 前端化：总控台已搬到 www.manflows.com/dashboard.html，与三网页同源。
+ *   Origin=www.manflows.com 才能命中 Strata CORS 白名单，自动化才能开始/停止/续写。
+ *   旧地址 manflows.com/control/dashboard 已废弃（跨源→Failed to fetch）。 */
 (function () {
   if (window.__XH_CONSOLE_BTN__) return;
   window.__XH_CONSOLE_BTN__ = true;
 
   function consoleBase() {
     var q = new URLSearchParams(location.search);
-    var mf = q.get("mfBase") || "";
-    if (mf) return mf.replace(/\/+$/, "");
-    var api = q.get("mfApi") || "";
-    if (api) return api.replace(/\/+$/, "") + "/control";
-    /* 三页独立部署在 www.manflows.com，总控台在 manflows.com/control */
-    return location.hostname === "manflows.com" ? location.origin + "/control" : "https://manflows.com/control";
+    /* URL 带 mfConsole（总控台下发的新地址）优先；否则默认前端化总控台 */
+    var c = q.get("mfConsole") || "";
+    if (c) return c.replace(/\/+$/, "");
+    return "https://www.manflows.com";
   }
   function dashboardUrl() {
     var t = "";
     try { t = localStorage.getItem("mf_console_token") || localStorage.getItem("mf_console_cid") || ""; } catch (e) {}
-    return consoleBase() + "/dashboard" + (t ? "?mfCid=" + encodeURIComponent(t) : "");
+    return consoleBase() + "/dashboard.html" + (t ? "?mfCid=" + encodeURIComponent(t) : "");
   }
 
   function injectTopbar() {
