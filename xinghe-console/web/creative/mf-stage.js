@@ -525,6 +525,12 @@
       try { generating = !!callPage('typeof isGenerating==="function" && isGenerating()'); } catch (e) {}
       var text = "";
       try { text = String(callPage('typeof fullAiText==="string" ? fullAiText : ""') || ""); } catch (e) {}
+      /* ★ v18.1：用户点创作台「停止」实为暂停待续写。暂停 abort 后 isGenerating() 变 false、
+         但正文只是半截——此时不能弹出阶段完成卡。用户再点「开始」断点续写、真正写完后
+         mfStagePausedByUser 清零，这里才判完成弹卡让用户选下一阶段/留本页查看。 */
+      var userPaused = false;
+      try { userPaused = !!callPage('typeof mfStagePausedByUser==="boolean" && mfStagePausedByUser'); } catch (e) {}
+      if (userPaused) { hint("已暂停 · 点创作台「开始」断点续写完，才会弹阶段完成确认"); return; }
       if (!generating && text.trim() && !doneSent) {
         doneSent = true;
         clearInterval(watchTimer); watchTimer = null;

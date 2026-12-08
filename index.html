@@ -1182,6 +1182,10 @@ let mfCtxDegradeNeeded = false;
 /* 中断态：网络错误/HTTP 错误/模型无正文/刷新打断时记下原因，finally 里不自动续写，
    而是转成「开工前对齐」理解稿让用户确认，确认后再带完整上文续写（避免模型另起炉灶乱写）。 */
 let mfInterruptReason = "";
+/* ★ 自动化半自动闸门：用户点「停止」实为暂停待续写。此标记在暂停期间为 true，
+   供 mf-stage.js 的 watchGeneration 读取——暂停 abort 后 isGenerating() 会变 false，
+   若不加此标记会被误判成「生成完成」而提前弹出阶段完成卡。断点续写真正发起时清零。 */
+let mfStagePausedByUser = false;
 /* 中断续写确认时，用户在指令框里写的修正文字（改剧名/集数/画幅等），带进续写请求 */
 let mfResumeUserNote = "";
 /* 刷新中断·断点续写（防止误刷新打断吐字）：
@@ -2655,6 +2659,7 @@ function clearCurrentPage(){
     abortController = null; pendingText = ""; aiMsgDom = null; baseMsgDom = null;
     fullAiText = ""; mfDailyAiText = ""; chatBox.innerHTML = "";
     mfAutoContinue = null; mfScriptGoal = null; mfInterruptReason = ""; mfWasGenerating = false; mfClarifyPending = null;
+    mfStagePausedByUser = false;  /* 清空本页=退出暂停态 */
     mfTurnSnapshot = null;   /* 轮次快照随清空本页一并丢弃，避免新对话点开始被旧指令的续传态接管 */
     /* #15：清空本页=等同新建对话，断点续写态也必须清干净，否则清空后点「开始」会被旧续写锚点接管。
        （sendQueue 已由上方 stopGenerate() 清空；画幅是面板物理按钮的全局态，按最高优先级保留不动。） */
@@ -2756,6 +2761,7 @@ function pauseGenerate(){
     if(!wasGenerating) return;             /* 没在吐字（如续写间隙）：不凭空造确认稿 */
     mfScriptGoal = savedGoal;              /* 目标锚点保留：补完半截集后用户可明确说「继续写第N集」 */
     mfInterruptReason = "用户暂停";         /* finally 据此走确认后续写，且不清目标 */
+    mfStagePausedByUser = true;            /* ★ 暂停态：告诉 mf-stage 别把 abort 误判成「生成完成」弹卡 */
     mfResumeHoldAfter = true;              /* A方案：这次补完半截后停下等用户明确指令，不自动写后续集 */
     try{ delete chatBox.dataset.stoppedDraft; }catch(e){}
     append("⏸ 已暂停，正在整理续写安排…", "tip");
@@ -7992,6 +7998,7 @@ async function sendMessage(autoSourceText) {
     /* 日常态的「漏选 Skill」提醒：有文件 / 图片 / 画风预选时给一条合并提示，不阻断本次聊天。 */
     if(isDailyChat && !isResuming) mfMaybeDailyMaterialHint(userCmd, attachedFiles, refImages);
     mfResumeMode = false; mfResumeDom = null;   /* 本轮已消费续写状态；后续停止/清空不应再触发续写 */
+    mfStagePausedByUser = false;               /* ★ 新请求真正发起（含断点续写）→ 退出暂停态，恢复正常完成判定 */
     abortController = new AbortController();
     syncSendToCanvasBtn();
 
@@ -9269,6 +9276,6 @@ if(document.readyState === "loading"){
 <script src="./mf-compute-bridge.js"></script>
 <script src="./xh-console-btn.js"></script>
 <script src="./xh-voice.js"></script>
-<script src="./mf-stage.js?v=18"></script>
+<script src="./mf-stage.js?v=19"></script>
 </body>
 </html>
