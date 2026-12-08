@@ -2711,6 +2711,19 @@ function stopGenerate(keepContinuation) {
         try{ chatBox.dataset.stoppedDraft = "1"; }catch(e){}
         if(!mfStopQuiet) append("⚠️ 已停止生成", "tip");
     }
+    /* ★ B 方案：中止经中转的本机生成时，浏览器 abort 只断浏览器→CF 这段，
+       Strata 收不到。必须额外通知中转服务 shutdown「中转→本机 Strata」的 socket，
+       让 Strata 因本机回环断连而立即停。jobId 精确对应本轮请求；尽力而为，失败无妨。 */
+    if(window.mfRelayEnabled && window.mfRelayBase && window.__mfRelayJobId){
+        var _stopJid = window.__mfRelayJobId;
+        window.__mfRelayJobId = "";
+        try{
+            fetch(window.mfRelayBase + "/api/ai/cancel", {
+                method:"POST", headers:{"Content-Type":"application/json"},
+                body:JSON.stringify({jobId:_stopJid}), keepalive:true
+            }).catch(function(){});
+        }catch(e){}
+    }
     if(!internal){
         /* 用户主动停止 → 排队任务、待确认卡片与自动续写一并撤销，避免"停了却又自动开始下一个"。
            ★ 这段从 if(abortController) 里移出：没有 abortController 的间隙也要清。 */
@@ -8042,6 +8055,30 @@ async function sendMessage(autoSourceText) {
            彻底解除人为上限（长剧本/全剧提示词不再被截在前2集）；关闭时才发送手动数字。 */
         bodyObj = { model: localModelName || "local", messages:messagesArr, temperature, top_p, stream:true, ...mfThinkingFields() };
         if(!tokenAutoEnabled()) bodyObj.max_tokens = max_tokens;
+        /* ★ B 方案（自动化·本机算力走中转）：总控台下发 mfRelayBase 时，把请求改走
+           本机中转的 SSE 端点。中转插在链路里，停止时 /api/ai/cancel 能 shutdown
+           「中转 → 本机 Strata」这段回环 socket，让 Strata 立即停（直连公网隧道做不到）。
+           手动网页 mfRelayEnabled 不存在 → 整段跳过，仍按原样直连，零影响。
+           注意：不传 endpoint，让中转用它配置的本机回环目标（127.0.0.1:8080），
+           绝不传公网隧道域名——否则 cancel 断的是 CF 段，Strata 无感知。 */
+        if(window.mfRelayEnabled && window.mfRelayBase){
+            var _thinking = {};
+            ["chat_template_kwargs","reasoning_budget_tokens","thinking_budget_tokens"].forEach(function(k){
+                if(Object.prototype.hasOwnProperty.call(bodyObj,k)) _thinking[k] = bodyObj[k];
+            });
+            var _lh = mfLocalHeaders();
+            var _rkey = _lh.Authorization ? String(_lh.Authorization).replace(/^Bearer\s+/i, "") : "";
+            window.__mfRelayJobId = "mf" + Date.now() + "_" + Math.random().toString(36).slice(2,10);
+            var _relayBody = {
+                key:_rkey, model:(localModelName || "local"), messages:messagesArr,
+                temperature:temperature, top_p:top_p,
+                jobId:window.__mfRelayJobId, extra_fields:_thinking
+            };
+            if(!tokenAutoEnabled()) _relayBody.max_tokens = max_tokens;
+            bodyObj = _relayBody;
+            fetchUrl = window.mfRelayBase + "/api/ai/stream";
+            fetchHeaders = { "Content-Type":"application/json" };
+        }
     } else {
         fetchUrl = inpEndpoint.value.trim();
         fetchHeaders = { "Content-Type":"application/json", "Authorization":`Bearer ${inpKey.value.trim()}` };
@@ -8071,7 +8108,7 @@ async function sendMessage(autoSourceText) {
             /* 首选地址在网络层连不上（HTTPS 主站的私有网络拦截、软件刚重启、换了端口）：
                自动补试其它已探测到的本机服务 / 常见端口，选中能正常返回的那个。
                首选地址能通时一次都不会走这里，Windows 原有通路不变。 */
-            if(computeMode !== "local") throw netErr;
+            if(computeMode !== "local" || (window.mfRelayEnabled && window.mfRelayBase)) throw netErr;
             for(const b of mfFallbackBases(fetchUrl)){
                 try{
                     const r = await mfPost(mfChatUrl(b), bodyObj);
@@ -8220,6 +8257,7 @@ async function sendMessage(autoSourceText) {
         mfDialogueIntent = null;
         mfTurnCmd = "";   /* 本回合指令快照用完即清，避免污染下一轮/自动续写 */
         abortController = null;
+        if(window.__mfRelayJobId) window.__mfRelayJobId = "";  /* 本轮已结束，避免下次 stop 误 cancel */
         syncSendToCanvasBtn();
         /* 立即把"生成已结束"落盘（同步，不等 scheduleLiveSave 的 250ms 防抖）：
            否则用户在结束后极短时间内刷新，会读到旧的 generating=true 而误触发续写。 */
@@ -9200,6 +9238,6 @@ if(document.readyState === "loading"){
 <script src="./mf-compute-bridge.js"></script>
 <script src="./xh-console-btn.js"></script>
 <script src="./xh-voice.js"></script>
-<script src="./mf-stage.js?v=11"></script>
+<script src="./mf-stage.js?v=12"></script>
 </body>
 </html>

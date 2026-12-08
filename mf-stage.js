@@ -1,5 +1,5 @@
 /* ============================================================
-   漫流 · 自动化遥控器 (mf-stage.js)  v11
+   漫流 · 自动化遥控器 (mf-stage.js)  v12
    ------------------------------------------------------------
    · 仅当网页被总控台以 ?mfStage=1..5 打开时激活，人工操作零影响
    · 总控台 = 遥控器；本网页 = 真实作业现场（原网页 loadSkill / sendMessage）
@@ -48,6 +48,15 @@
     if (urlCap >= 1024 && urlCap <= 1048576) return urlCap;
     return 32768;
   };
+
+  /* ★ B 方案：本机算力走中转 SSE，让「停止」能真正掐断 Strata。
+     总控台下发 mfRelay=中转公网地址（如 https://mf-svc.manflows.com），
+     创作台 sendMessage 检测到 window.mfRelayBase 就把本机算力请求改走
+     中转 /api/ai/stream，并在停止时调 /api/ai/cancel——cancel 断的是
+     「中转 → 本机 Strata」这段本机回环，Strata 立即停。
+     手动打开网页本脚本第 21 行已 return，此变量不存在，手动零影响。 */
+  window.mfRelayBase = (qs.get("mfRelay") || "").replace(/\/+$/, "");
+  window.mfRelayEnabled = !!window.mfRelayBase && (stage === 1 || stage === 2 || stage === 3);
 
   /* 本页属于哪个原网页：决定算力档位的读取/应用方式 */
   var PAGE = /canvas(?:\.html)?$/i.test(location.pathname) ? "canvas"

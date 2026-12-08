@@ -66,6 +66,10 @@ TIMEOUT_ASR = 180         # 单段语音转写
 TIMEOUT_AI = 180          # LLM 单次工具循环请求
 TIMEOUT_ASR_PROBE = 1.2   # 探测本机 faster-whisper
 ASR_LOCAL_BASE = "http://127.0.0.1:9000"
+# 自动化 SSE 流式的本机上游目标：必须用本机回环（不是公网隧道域名），
+# 否则 /api/ai/cancel shutdown 的是"本机→CF 隧道"这段，断连被缓冲，Strata 不会停。
+# 换端口时用环境变量 MF_STREAM_LOCAL_TARGET 覆盖即可。
+STREAM_LOCAL_TARGET = os.environ.get("MF_STREAM_LOCAL_TARGET", "http://127.0.0.1:8080/v1/chat/completions")
 ASR_CHUNK_SEC = 60        # 每段 60 秒（16k/mono WAV ≈ 1.9MB，远低于模型 20MB 上限）
 RENDER_CHUNK_SEC = 2.0    # 真渲染每段最长 2 秒：reverse 只缓存单段帧，长视频不爆内存
 RENDER_MAX_SEGMENTS = 600 # 单个渲染任务最多段数（约 20 分钟）
@@ -2968,6 +2972,73 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Max-Age", "600")
         self.end_headers()
 
+    def _send_sse(self, endpoint, key, model, messages, temperature, top_p,
+                  max_tokens, extra_fields, job_id):
+        """SSE 流式转发 OpenAI 兼容模型：每收到上游一行就立刻写出，保留创作台实时吐字。
+           同时把上游 socket/resp 登记到 _AI_JOBS，供 /api/ai/cancel shutdown 掐断——
+           这是「中转插在链路里 + 本机回环断连」能让 Strata 立即停的关键。
+           客户端断开（浏览器 abort）或 cancel 触发时，写 wfile 抛错 / readline 抛错，均安全收尾。"""
+        job = None
+        if job_id:
+            job = {"event": threading.Event(), "resp": None, "sock": None,
+                   "ts": time.time(), "model": model}
+            with _AI_JOBS_LOCK:
+                _AI_JOBS[job_id] = job
+        req_headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
+        if key:
+            req_headers["Authorization"] = "Bearer " + key
+        payload = {"model": model, "messages": messages, "temperature": temperature,
+                   "top_p": top_p, "stream": True}
+        if max_tokens:
+            payload["max_tokens"] = max_tokens
+        if isinstance(extra_fields, dict):
+            for k, v in extra_fields.items():
+                if k not in payload:
+                    payload[k] = v
+        try:
+            req = urllib.request.Request(
+                endpoint, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers=req_headers, method="POST")
+            with urllib.request.urlopen(req, timeout=TIMEOUT_AI) as r:
+                if job:
+                    with _AI_JOBS_LOCK:
+                        job["resp"] = r
+                        job["sock"] = _upstream_socket(r)
+                if job and job["event"].is_set():
+                    return
+                self.send_response(200)
+                for k, v in self._cors().items():
+                    self.send_header(k, v)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("X-Accel-Buffering", "no")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                while True:
+                    if job and job["event"].is_set():
+                        break
+                    line = r.readline()          # cancel shutdown socket → 这里立即抛 OSError
+                    if not line:
+                        break
+                    self.wfile.write(line)       # 逐行透传上游 SSE（data: {...}\n）
+                    self.wfile.flush()
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            self.close_connection = True         # 浏览器断开/cancel：正常收尾
+        except Exception as e:
+            try:
+                self.wfile.write(("data: " + json.dumps(
+                    {"error": {"message": _short(e)}}, ensure_ascii=False) + "\n\n").encode("utf-8"))
+                self.wfile.flush()
+            except Exception:
+                pass
+        finally:
+            if job:
+                with _AI_JOBS_LOCK:
+                    if _AI_JOBS.get(job_id) is job:
+                        _AI_JOBS.pop(job_id, None)
+
     def _read_body(self):
         try:
             length = int(self.headers.get("Content-Length", "0") or "0")
@@ -3169,6 +3240,24 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(api_burn_subtitles(body))
             elif path == "/api/ai/chat":
                 self._send_json(api_ai_chat(body))
+            elif path == "/api/ai/stream":
+                # 自动化专用：SSE 流式透传 + jobId 登记，供 /api/ai/cancel 本机断连
+                try:
+                    d = json.loads(body.decode("utf-8")) if body else {}
+                except Exception:
+                    d = {}
+                if not isinstance(d, dict):
+                    d = {}
+                self._send_sse(
+                    str(d.get("endpoint") or "").strip() or STREAM_LOCAL_TARGET,
+                    str(d.get("key") or "").strip(),
+                    str(d.get("model") or "local").strip(),
+                    d.get("messages") or [],
+                    d.get("temperature") if d.get("temperature") is not None else 0.3,
+                    d.get("top_p") if d.get("top_p") is not None else 1.0,
+                    d.get("max_tokens"),
+                    d.get("extra_fields"),
+                    str(d.get("jobId") or "").strip())
             elif path == "/api/ai/cancel":
                 self._send_json(api_ai_cancel(body))
             elif path == "/api/web-search":

@@ -3332,10 +3332,16 @@ var StageConductor=(function(){
        路径要带子挂载前缀（/control），否则公网解析成 manflows.com/studio/... → 404 */
     var local=(API_BASE||'')+'/studio/creative/'+(s.app==='creative'?'index':s.app)+'.html';
     var apiRoot=(location.origin+(API_BASE||'')).replace(/\/+$/,'');
+    /* B 方案：本机算力经中转 SSE，让「停止」能真正掐断 Strata。
+       中转地址复用「网页算力配置 → 搜索中转地址」（同一个 8788 本机服务）；
+       用户在那里填公网地址（如 https://mf-svc.manflows.com）即自动启用，
+       留空则不下发 → 网页退回直连（A 方案），手动用户永远零影响。 */
+    var relay='';try{relay=String((webCfg&&webCfg.search&&webCfg.search.service)||'').trim().replace(/\/+$/,'');}catch(e){}
     return local+'?mfStage='+s.n+'&mfRun='+encodeURIComponent(S.runId)
       +'&mfFrom=xinghe&mfApi='+encodeURIComponent(location.origin)
       +'&mfBase='+encodeURIComponent(apiRoot)+'&mfCid='+encodeURIComponent(clientToken)
-      +'&mfCompute='+encodeURIComponent(S.compute||inferCompute());
+      +'&mfCompute='+encodeURIComponent(S.compute||inferCompute())
+      +(relay?'&mfRelay='+encodeURIComponent(relay):'');
   }
   function openStep(step){
     S.step=step;S.ready=false;S.stageDone=false;
