@@ -4918,13 +4918,21 @@ function buildXingheChain(payload){
         if(!firstResult) firstResult=gn.id;
         made++;
     });
-    /* 历史库去重后落库（IndexedDB 权威 + 内存），并触发面板刷新 */
+    /* 历史库去重后落库（IndexedDB 权威 + 内存），落库完成后再触发面板刷新。
+       ★ 不能只 scheduleSave（450ms debounce）后立即 dispatch：监听器 loadCanvas 会从
+       IndexedDB 重读旧快照覆盖 resultHistory，刚填入的自动化产物会被抹掉。先 persist 落库。 */
     if(autoHistory.length){
         const seen={}; resultHistory.forEach(h=>{ if(h&&h.autoKey) seen[h.autoKey]=true; });
         autoHistory.forEach(h=>{ if(!seen[h.autoKey]){ resultHistory.unshift(h); seen[h.autoKey]=true; } });
         cvTrimResultHistory();
-        try{ scheduleSave(); }catch(e){}
-        try{ window.dispatchEvent(new CustomEvent("mf-canvas-history-changed")); }catch(e){}
+        const refreshHistoryPanel = function(){
+            try{ window.dispatchEvent(new CustomEvent("mf-canvas-history-changed")); }catch(e){}
+        };
+        try{
+            Promise.resolve(persist()).then(refreshHistoryPanel, function(err){
+                console.warn("自动化产物落库失败：",err); refreshHistoryPanel();
+            });
+        }catch(e){ refreshHistoryPanel(); }
     }
     renderAll();
     /* 按编号分组排版：每张图的提示词/参考/生成横排成一组，组间纵向分开，避免重叠 */
