@@ -1,5 +1,5 @@
 /* ============================================================
-   漫流 · 自动化遥控器 (mf-stage.js)  v12
+   漫流 · 自动化遥控器 (mf-stage.js)  v13
    ------------------------------------------------------------
    · 仅当网页被总控台以 ?mfStage=1..5 打开时激活，人工操作零影响
    · 总控台 = 遥控器；本网页 = 真实作业现场（原网页 loadSkill / sendMessage）
@@ -140,9 +140,12 @@
     var s = document.createElement("style");
     s.id = "mfStageCss";
     s.textContent = [
+      /* v13：创作台(阶段1-3)顶部遥控栏隐藏——原网页自带「停止/开始」按钮，且该栏 fixed 会遮挡原顶栏。
+         画布/剪辑台(阶段4-5)保留，因为有「完成本阶段」按钮要手动放行。DOM 仍创建，hint/dot 逻辑照常。 */
       ".mfStageBar{position:fixed;left:0;right:0;top:0;z-index:99980;display:flex;align-items:center;gap:10px;",
       " padding:8px 14px;background:#06121c;border-bottom:1px solid #1c5a72;color:#d6fff8;",
       " font:13px/1.5 -apple-system,'PingFang SC',system-ui,sans-serif;box-shadow:0 2px 14px rgba(0,0,0,.4)}",
+      (stage === 1 || stage === 2 || stage === 3) ? ".mfStageBar{display:none!important}" : "",
       ".mfStageBar .mfDot{width:8px;height:8px;border-radius:50%;background:#2fd6b0;flex:0 0 8px}",
       ".mfStageBar .mfDot.pause{background:#e0a53a}.mfStageBar .mfDot.stop{background:#8a94a0}",
       ".mfStageBar .mfTtl{font-weight:500;letter-spacing:.5px}",
