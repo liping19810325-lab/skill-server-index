@@ -6866,20 +6866,30 @@ el("workflowImport").addEventListener("change",async e=>{
         setStatus("已导入「"+item.name+"」","ok");
     }catch(err){ alert("工作流导入失败："+err.message+"\n\n提示：ComfyUI 菜单里要用「导出工作流 (API)」，不是「保存」。"); }
 });
-/* ===== 按编号分组排版：每张图的几个节点（提示词 → 参考 → 生成）横向并列成一组，
-   组与组按编号纵向分开，实测节点高度后排放，保证同组/不同组都不重叠。
+/* ===== 按编号分组排版：每张图/镜头的一整条工作流横向并列成一组，组间按编号纵向分开。
+   组内节点固定按数据流顺序从左到右：
+     文生图   = 提示词 → 生成 → 结果（3节点）
+     图生图   = 提示词 → 参考图 → 生成 → 结果（4节点）
+     参考生视频 = 提示词 → 参考图 → 视频参考 → 音频参考 → 生成 → 结果（6节点）
+   实测每个节点真实高度定行高，节点宽280+间距40，保证同组/不同组都不重叠。
    旧版 buildXingheChain 坐标会互相压住（节点宽280，参考仅右移250、生成仅下移96），
    这里统一归组重排；带 xingheCode 的走编号分组，其余节点各自成组接在后面。 ===== */
 function cvHash(s){ var h=0; s=String(s||""); for(var i=0;i<s.length;i++){ h=((h<<5)-h+s.charCodeAt(i))|0; } return String(h); }
 function arrangeXingheGroups(){
     if(!canvas.nodes.length) return false;
-    var rank={prompt:0,image:1,audio:1,video:1,generate:2,result:3};
-    /* 先按编号归组；无编号的结果节点沿连线找到上游生成节点，跟着同组走 */
+    /* 顺序：提示词 → 参考图(image) → 视频参考(video) → 音频参考(audio) → 生成 → 结果 */
+    var rank={prompt:0,image:1,video:2,audio:3,generate:4,result:5};
+    /* 先按编号归组；无编号节点（结果 / 手动加的音频参考等）沿连线找带编号的生成节点，
+       继承其编号，从而跟同一张图走（六节点参考生视频里音频参考多为手动加、不带编号）。 */
     var codeOf={};
     canvas.nodes.forEach(function(n){ if(n.data&&n.data.xingheCode) codeOf[n.id]=n.data.xingheCode; });
-    canvas.nodes.filter(function(n){ return n.type==="result"&&!codeOf[n.id]; }).forEach(function(r){
-        var ups=canvas.edges.filter(function(e){ return e.to===r.id; }).map(function(e){ return e.from; });
-        for(var i=0;i<ups.length;i++){ if(codeOf[ups[i]]){ codeOf[r.id]=codeOf[ups[i]]; break; } }
+    canvas.nodes.filter(function(n){ return !codeOf[n.id]; }).forEach(function(x){
+        var near=canvas.edges.filter(function(e){ return e.to===x.id||e.from===x.id; })
+            .map(function(e){ return e.to===x.id?e.from:e.to; });
+        for(var i=0;i<near.length;i++){
+            var nb=canvas.nodes.find(function(m){ return m.id===near[i]; });
+            if(nb&&nb.type==="generate"&&codeOf[nb.id]){ codeOf[x.id]=codeOf[nb.id]; break; }
+        }
     });
     var groups={}, codes=[];
     canvas.nodes.forEach(function(n){
