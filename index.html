@@ -3992,6 +3992,12 @@ function mfRunPendingSkillCommand(){
     mfSkillPendingCmd = null;
     if(!p || typeof p !== "object" || typeof p.cmd !== "string" || !currentSkillKey) return;
     if(Date.now() - Number(p.at || 0) > 10*60*1000) return;   /* 过期不执行 */
+    /* ★ 自动化弹窗（URL 带 mfStage）：加载技能后不自动发送挂起指令。
+       自动化流程的「何时开始」统一由演出脚本 mf-stage.js 的确认闸门控制——
+       用户必须核对指令、切好算力/地址后点「确认无误，立即开始」才生成。
+       否则用户手动加载技能瞬间会抢发一次，出现「技能还在加载、Strata 已抢跑」。
+       手动网页不带 mfStage → 此分支跳过，加载技能后自动执行的行为原样保留，手动用户零影响。 */
+    try{ if(new URLSearchParams(location.search).get("mfStage")) return; }catch(e){}
     if(typeof sendMsgBtn === "undefined" || !sendMsgBtn) return;
     userInput.value = p.cmd;
     append("▶️ 技能已就绪，自动执行你之前写下的「" + p.cmd + "」…", "tip");

@@ -207,7 +207,7 @@
     gate.className = "mfGate"; gate.id = "mfGate";
     gate.innerHTML =
       '<div class="gt" id="mfGateTitle">🎯 请确认指令</div>' +
-      '<div class="gb" id="mfGateDesc">指令已同步到创作台指令窗口，请核对无误；也可直接在指令框修改。</div>' +
+      '<div class="gb" id="mfGateDesc">指令已同步到创作台指令窗口。请先核对指令、并在左侧切好算力/地址（跟随你上次的选择），确认无误后点下方按钮才会开始；本阶段不会自动开始。</div>' +
       '<div class="gcmd" id="mfGateCmd"></div>' +
       '<div class="gstate" id="mfGateState">⏳ 等待指令同步…</div>' +
       '<div class="gfile" id="mfGateFile" style="display:none"></div>' +
@@ -324,7 +324,7 @@
     callPage('if(typeof userInput!=="undefined"&&userInput){userInput.value=' + JSON.stringify(want) + ';}');
     paintGate("", false, false, 0);
     var g = document.getElementById("mfGate"); if (g) g.classList.add("on");
-    hint("请核对指令框 · 检测到指令同步后自动开始");
+    hint("请核对指令、切好算力/地址，再点确认框里的「立即开始」；不会自动开始");
     if (gateTimer) clearInterval(gateTimer);
     gateTimer = setInterval(tickGate, 700);
     tickGate();
@@ -348,12 +348,16 @@
     if (st) {
       if (!cmdOK) { st.className = "gstate wait"; st.textContent = "⏳ 等待指令同步到指令窗口…"; }
       else if (p.needStyle && !styleOK) { st.className = "gstate wait"; st.textContent = "✓ 指令已同步 · ⏳ 请在创作台选画风（参考图 / 27 种预选）"; }
-      else if (left > 0) { st.className = "gstate"; st.textContent = "✓ 指令已同步 · " + left + " 秒后自动开始（可点「立即开始」跳过等待）"; }
-      else { st.className = "gstate"; st.textContent = "✓ 指令已确认 · 正在代点开始…"; }
+      else { st.className = "gstate"; st.textContent = "✓ 指令已就绪 · 请在创作台切好算力/地址后，点下方「确认无误，立即开始」"; }
     }
   }
 
-  /* ★ 核心①第二步：轮询检测「指令窗口确有指令」→ 宽限后自动放行 */
+  /* ★ v16：不再自动放行——必须用户点「确认无误，立即开始」才生成。
+     原先 15 秒宽限到期自动 releaseGate，用户来不及切算力/地址，Strata 已抢跑；
+     且手动加载技能会经 mfRunPendingSkillCommand 抢发一次。现在两处都堵死：
+     ① 这里只检测指令就绪、只更新提示，绝不自动点开始；
+     ② index.html 的 mfRunPendingSkillCommand 在自动化页不再自动发。
+     「何时开始」完全交给用户在闸门面板上确认，杜绝任何抢跑。 */
   function tickGate() {
     if (!pendingStart || stopped) return;
     if (paused) return;
@@ -362,10 +366,7 @@
     var styleOK = !pendingStart.needStyle || styleChosen();
     if (!cmdOK) { gateReadySince = 0; paintGate(cmd, false, styleOK, 0); return; }
     if (!styleOK) { gateReadySince = 0; paintGate(cmd, true, false, 0); return; }
-    if (!gateReadySince) gateReadySince = Date.now();
-    var left = Math.ceil((GATE_GRACE_MS - (Date.now() - gateReadySince)) / 1000);
-    paintGate(cmd, true, true, Math.max(0, left));
-    if (left <= 0) releaseGate();
+    paintGate(cmd, true, true, 0);   /* 仅提示就绪，等待用户点确认；不自动放行 */
   }
 
   /* 用户点确认 / 宽限到 → 以指令框当前内容为准真正开始 */
