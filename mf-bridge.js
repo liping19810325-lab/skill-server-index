@@ -27,12 +27,12 @@
   /* v0.8.1：mfBase = 总控台 API 根（含 /control 前缀），由总控台拼好带过来；
      老链接只有 mfApi（站点根）时回退兼容。同源部署留空即走相对路径。 */
   var API = (q.get("mfBase") || q.get("mfApi") || "").replace(/\/+$/, "");
-  /* v1.1 安全：身份不再从 URL 读取（mfCid 会进历史/分享链接泄露）。
-     与总控台同源，直接读共享 localStorage；产物归属校验照常。 */
+  /* 身份传递：优先 URL mfCid（与提交 run 时用的 clientToken 完全同源，保证取产物归属校验通过），
+     缺失时回退同源 localStorage。URL 里只有身份 id、绝不含 Key；Key 另受访问口令保护。 */
   function localCid(){
     try{return localStorage.getItem("xinghe_client_id")||localStorage.getItem("mf_console_token")||localStorage.getItem("mf_console_cid")||"";}catch(e){return "";}
   }
-  var CID = localCid();
+  var CID = q.get("mfCid") || localCid();
   function apiUrl(path) { return API + path; }
   function authHeaders(extra) {
     var h = extra || {};
@@ -190,12 +190,13 @@
         banner(ok ? "已投递「" + nodes.length + "」条有序工作流到画布" : "投递失败：本地存储不可用", ok ? "ok" : "err");
         return;
       }
-      /* 二次跳转透传 mfBase / mfApi；身份走同源 localStorage，不再进 URL */
+      /* 二次跳转必须透传 mfCid，否则画布页再入时身份丢失、取产物 403 */
       var pass = "mfRun=" + encodeURIComponent(runId) +
         "&mfFrom=xinghe&mfNewDoc=" + encodeURIComponent(payload.id) +
         "&mfStation=" + encodeURIComponent(station) +
         "&mfApi=" + encodeURIComponent(q.get("mfApi") || "") +
-        "&mfBase=" + encodeURIComponent(API);
+        "&mfBase=" + encodeURIComponent(API) +
+        "&mfCid=" + encodeURIComponent(CID);
       var url = location.pathname.replace(/(?:^|\/)canvas(?:\.html)?$/i, "/canvas.html") + "?" + pass;
       location.replace(url);
     });

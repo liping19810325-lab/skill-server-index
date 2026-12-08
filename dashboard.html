@@ -1600,7 +1600,7 @@ function openStudio(which,url){
   var apiRoot=apiRootAbs();
   var q='?mfRun='+encodeURIComponent(rid||'')+'&mfStation='+encodeURIComponent(stnSid||'')
     +'&mfFrom=xinghe&mfApi='+encodeURIComponent(SITE_ORIGIN)
-    +'&mfBase='+encodeURIComponent(apiRoot)
+    +'&mfBase='+encodeURIComponent(apiRoot)+'&mfCid='+encodeURIComponent(clientToken)
     +'&mfConsole='+encodeURIComponent(SITE_ORIGIN);
   var label=which;
   var apps=appsOf(flowPack);
@@ -3464,7 +3464,7 @@ var StageConductor=(function(){
     var relay='';try{relay=String((webCfg&&webCfg.search&&webCfg.search.service)||'').trim().replace(/\/+$/,'');}catch(e){}
     return base+'?mfStage='+s.n+'&mfRun='+encodeURIComponent(S.runId)
       +'&mfFrom=xinghe&mfApi='+encodeURIComponent(SITE_ORIGIN)
-      +'&mfBase='+encodeURIComponent(apiRoot)
+      +'&mfBase='+encodeURIComponent(apiRoot)+'&mfCid='+encodeURIComponent(clientToken)
       +'&mfConsole='+encodeURIComponent(SITE_ORIGIN)
       +'&mfCompute='+encodeURIComponent(S.compute||inferCompute())
       +(relay?'&mfRelay='+encodeURIComponent(relay):'');
