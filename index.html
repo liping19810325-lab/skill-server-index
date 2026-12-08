@@ -8048,6 +8048,17 @@ async function sendMessage(autoSourceText) {
         /* 第三方API / 漫流算力：上下文长度跟随所选模型（自适应），不再发送 max_tokens */
         bodyObj = { model:inpModel.value.trim(), messages:messagesArr, temperature, top_p, stream:true };
     }
+    /* ★ 自动化输出预算（统一算力方案·A）：仅自动化网页（?mfStage）注入了 mfComputeBudget，
+       手动打开网页时该函数不存在，typeof 判空跳过——手动用户/其他租户零影响。
+       三种算力共用这一段：本机/第三方API/漫流算力都是 OpenAI 兼容 max_tokens，
+       给自动化单次生成设一个有界上限，跑完自然停，防止 Strata 断连不停时无限占用。
+       不改请求发给谁、不改地址/Key，只追加这一个标准字段。 */
+    if(typeof window.mfComputeBudget==="function"){
+        try{
+            var _autoBudget = window.mfComputeBudget();
+            if(_autoBudget > 0) bodyObj.max_tokens = _autoBudget;
+        }catch(e){}
+    }
     try {
         const mfPost = (url, body) => fetch(mfProxyUrl(url), {
             method: "POST", headers: fetchHeaders,
@@ -9189,6 +9200,6 @@ if(document.readyState === "loading"){
 <script src="./mf-compute-bridge.js"></script>
 <script src="./xh-console-btn.js"></script>
 <script src="./xh-voice.js"></script>
-<script src="./mf-stage.js?v=10"></script>
+<script src="./mf-stage.js?v=11"></script>
 </body>
 </html>

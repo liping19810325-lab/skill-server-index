@@ -1,5 +1,5 @@
 /* ============================================================
-   漫流 · 自动化遥控器 (mf-stage.js)  v10
+   漫流 · 自动化遥控器 (mf-stage.js)  v11
    ------------------------------------------------------------
    · 仅当网页被总控台以 ?mfStage=1..5 打开时激活，人工操作零影响
    · 总控台 = 遥控器；本网页 = 真实作业现场（原网页 loadSkill / sendMessage）
@@ -33,6 +33,21 @@
   };
   var isText = stage === 1 || stage === 2 || stage === 3;
   var BUSS = 'mf_auto_bus';
+
+  /* ★ v11 统一算力预算（A 方案）：这是「一套方案、三种算力共用」的落点。
+     只在自动化网页（URL 带 mfStage）里挂载；手动打开的网页本脚本第 21 行已 return，
+     不会走到这里，window.mfComputeBudget 不存在 → 创作台调用处 typeof 判空跳过，手动零影响。
+     三种算力（本机 / 第三方API / 漫流算力）本来就是 OpenAI 兼容 /chat/completions，
+     统一在「请求体构造后」追加这一个 max_tokens 字段，无需改请求链路、无需服务端中转。
+     作用：自动化单次生成有界，跑完自然停，避免 Strata 断连不停时无限占用算力。
+     返回值：本轮 max_tokens 上限；创作台只在本值 > 0 时才写入 body。 */
+  window.mfComputeBudget = function (stageNo) {
+    /* 按阶段给保守上限：①②③都是长文本，给足但设界（远小于 n_ctx，跑完即停）；
+       总控台可在 URL 加 mfBudget=数字 覆盖（不填走默认）。 */
+    var urlCap = parseInt(new URLSearchParams(location.search).get("mfBudget") || "0", 10);
+    if (urlCap >= 1024 && urlCap <= 1048576) return urlCap;
+    return 32768;
+  };
 
   /* 本页属于哪个原网页：决定算力档位的读取/应用方式 */
   var PAGE = /canvas(?:\.html)?$/i.test(location.pathname) ? "canvas"
