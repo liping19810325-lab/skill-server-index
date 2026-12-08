@@ -1,0 +1,623 @@
+/* ============================================================
+   漫流 · 自动化遥控器 (mf-stage.js)  v15
+   ------------------------------------------------------------
+   · 仅当网页被总控台以 ?mfStage=1..5 打开时激活，人工操作零影响
+   · 总控台 = 遥控器；本网页 = 真实作业现场（原网页 loadSkill / sendMessage）
+   · v8 核心①：指令确认闸门——写入指令后不立即生成，弹面板让用户核对指令框；
+     自动化轮询检测到「指令窗口确有指令」后给 15 秒宽限（用户可改指令/暂停/
+     点确认立即开始），才自动点开始。杜绝「来不及操作就被抢跑」。
+   · v8 核心②：清断点续写污染——进新项目前清 mfClarifyPending / mfResumeMode /
+     mfAutoContinue / mfTurnSnapshot 等，让原网页当「全新任务」而非「老项目中途续写」。
+   · v8 核心③：失败保护——Failed to fetch / 生成已中断 时不自动确认续写，
+     立即停掉原网页自动续写、回报总控台 stage_error，杜绝死循环。
+   · v7 沿用：指令写进 userInput；阶段②③载入上阶段产物 TXT；阶段②画风检测。
+   · v6 沿用：算力档位双向同步。
+   ============================================================ */
+(function () {
+  "use strict";
+  if (window.__MF_STAGE_UI__) return;
+  var qs = new URLSearchParams(location.search);
+  var stage = parseInt(qs.get("mfStage") || "0", 10);
+  if (!stage) return;
+  window.__MF_STAGE_UI__ = true;
+
+  var runId = qs.get("mfRun") || "";
+  var parentWin = (window.parent && window.parent !== window) ? window.parent : null;
+  var paused = false, stopped = false, finished = false;
+  var watchTimer = null, doneSent = false, gateTimer = null, pendingStart = null;
+  var gateReadySince = 0, chatBaseLen = 0;
+  var armedByBoot = false;  /* 闸门是否已由 localStorage 自举弹起，防总线 start 重复弹 */
+  var GATE_GRACE_MS = 15000;   /* 指令就绪后的确认宽限：给用户核对/改指令的时间 */
+  var TITLES = {
+    1: "项目1 · 剧本正文", 2: "项目2 · 美术资产提示词", 3: "项目3 · 全剧生视频提示词",
+    4: "导演画布 · 生图与生视频", 5: "AI剪辑台 · 视频上轨道"
+  };
+  var isText = stage === 1 || stage === 2 || stage === 3;
+  var BUSS = 'mf_auto_bus';
+
+  /* ★ v11 统一算力预算（A 方案）：这是「一套方案、三种算力共用」的落点。
+     只在自动化网页（URL 带 mfStage）里挂载；手动打开的网页本脚本第 21 行已 return，
+     不会走到这里，window.mfComputeBudget 不存在 → 创作台调用处 typeof 判空跳过，手动零影响。
+     三种算力（本机 / 第三方API / 漫流算力）本来就是 OpenAI 兼容 /chat/completions，
+     统一在「请求体构造后」追加这一个 max_tokens 字段，无需改请求链路、无需服务端中转。
+     作用：自动化单次生成有界，跑完自然停，避免 Strata 断连不停时无限占用算力。
+     返回值：本轮 max_tokens 上限；创作台只在本值 > 0 时才写入 body。 */
+  window.mfComputeBudget = function (stageNo) {
+    /* 按阶段给保守上限：①②③都是长文本，给足但设界（远小于 n_ctx，跑完即停）；
+       总控台可在 URL 加 mfBudget=数字 覆盖（不填走默认）。 */
+    var urlCap = parseInt(new URLSearchParams(location.search).get("mfBudget") || "0", 10);
+    if (urlCap >= 1024 && urlCap <= 1048576) return urlCap;
+    return 32768;
+  };
+
+  /* ★ B 方案：本机算力走中转 SSE，让「停止」能真正掐断 Strata。
+     总控台下发 mfRelay=中转公网地址（如 https://mf-svc.manflows.com），
+     创作台 sendMessage 检测到 window.mfRelayBase 就把本机算力请求改走
+     中转 /api/ai/stream，并在停止时调 /api/ai/cancel——cancel 断的是
+     「中转 → 本机 Strata」这段本机回环，Strata 立即停。
+     手动打开网页本脚本第 21 行已 return，此变量不存在，手动零影响。 */
+  window.mfRelayBase = (qs.get("mfRelay") || "").replace(/\/+$/, "");
+  window.mfRelayEnabled = !!window.mfRelayBase && (stage === 1 || stage === 2 || stage === 3);
+
+  /* 本页属于哪个原网页：决定算力档位的读取/应用方式 */
+  var PAGE = /canvas(?:\.html)?$/i.test(location.pathname) ? "canvas"
+    : /editor(?:\.html)?$/i.test(location.pathname) ? "editor" : "creative";
+  var LABEL = { manflow: "漫流算力（占位·不可运行）", local: "本机算力", api: "第三方API" };
+  var MODE_KEYS = { creative: "computeMode_index", canvas: "computeMode_canvas", editor: "computeMode_editor" };
+  var ED_MODE = { manflow: "manflow", local: "local", api: "third_party" };
+
+  /* 跨标签页总线 */
+  var bus = null;
+  try { if (window.BroadcastChannel) bus = new BroadcastChannel(BUSS); } catch (e) {}
+  function signal(type, payload) {
+    var m = { __mfStage: 1, from: 'child', type: type, stage: stage, runId: runId };
+    if (payload) for (var k in payload) m[k] = payload[k];
+    if (bus) { try { bus.postMessage(m); } catch (e) {} }
+    try { localStorage.setItem('mf_auto_bus_msg', JSON.stringify(m)); } catch (e) {}
+    if (parentWin) { try { parentWin.postMessage(m, "*"); } catch (e) {} }
+  }
+
+  /* 调用原网页词法作用域里的函数：顶层 classic 脚本声明，window.eval 可见 */
+  function callPage(expr) {
+    try { return window.eval(expr); } catch (e) { return undefined; }
+  }
+
+  /* ================= 算力档位：读取 / 应用 / 上报 / 下发 ================= */
+  function normalizeMode(m) {
+    m = String(m || "").trim();
+    if (m === "comfyui") return "local";
+    if (m === "third_party" || m === "third-party") return "api";
+    return (m === "manflow" || m === "local" || m === "api") ? m : "";
+  }
+  function readMode() {
+    var expr = PAGE === "creative"
+      ? 'typeof computeMode!=="undefined"?computeMode:""'
+      : PAGE === "canvas"
+        ? 'typeof cvGlobalEngine==="function"?cvGlobalEngine():""'
+        : 'typeof state!=="undefined"&&state&&state.compute?state.compute:""';
+    var m = "";
+    try { m = callPage(expr); } catch (e) {}
+    return normalizeMode(m);
+  }
+  function applyMode(mode) {
+    mode = normalizeMode(mode);
+    if (!mode) return;
+    try {
+      if (PAGE === "creative") {
+        callPage('typeof mfApplyExternalComputeMode==="function"&&mfApplyExternalComputeMode(' + JSON.stringify(mode) + ')');
+      } else if (PAGE === "canvas") {
+        callPage('typeof cvApplyExternalMode==="function"&&cvApplyExternalMode(' + JSON.stringify(mode) + ')');
+      } else {
+        callPage('typeof applyCompute==="function"&&applyCompute(' + JSON.stringify(ED_MODE[mode] || mode) + ',true,false)');
+      }
+      try { localStorage.setItem(MODE_KEYS[PAGE], mode); } catch (e) {}
+    } catch (e) {}
+    renderCompute(mode);
+  }
+  function renderCompute(mode) {
+    var el = document.getElementById("mfStageCompute");
+    if (el) {
+      el.textContent = "算力：" + (LABEL[mode] || mode || "未知");
+      el.className = "mfCmp" + (mode === "manflow" ? " warn" : "");
+    }
+  }
+  var consoleMode = normalizeMode(qs.get("mfCompute"));
+  var lastReported = "";
+  function reportCompute(force) {
+    var m = readMode();
+    if (!m) return;
+    if (!force && m === lastReported) return;
+    lastReported = m;
+    renderCompute(m);
+    signal("compute", { mode: m, page: PAGE });
+  }
+  function watchCompute() {
+    reportCompute(true);
+    setInterval(function () { if (!stopped) reportCompute(false); }, 1500);
+  }
+
+  function css() {
+    if (document.getElementById("mfStageCss")) return;
+    var s = document.createElement("style");
+    s.id = "mfStageCss";
+    s.textContent = [
+      /* v13：创作台(阶段1-3)顶部遥控栏隐藏——原网页自带「停止/开始」按钮，且该栏 fixed 会遮挡原顶栏。
+         画布/剪辑台(阶段4-5)保留，因为有「完成本阶段」按钮要手动放行。DOM 仍创建，hint/dot 逻辑照常。 */
+      ".mfStageBar{position:fixed;left:0;right:0;top:0;z-index:99980;display:flex;align-items:center;gap:10px;",
+      " padding:8px 14px;background:#06121c;border-bottom:1px solid #1c5a72;color:#d6fff8;",
+      " font:13px/1.5 -apple-system,'PingFang SC',system-ui,sans-serif;box-shadow:0 2px 14px rgba(0,0,0,.4)}",
+      (stage === 1 || stage === 2 || stage === 3) ? ".mfStageBar{display:none!important}" : "",
+      ".mfStageBar .mfDot{width:8px;height:8px;border-radius:50%;background:#2fd6b0;flex:0 0 8px}",
+      ".mfStageBar .mfDot.pause{background:#e0a53a}.mfStageBar .mfDot.stop{background:#8a94a0}",
+      ".mfStageBar .mfTtl{font-weight:500;letter-spacing:.5px}",
+      ".mfStageBar .mfHint{color:#7fb6cf;font-size:12px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+      ".mfStageBar .mfCmp{font-size:11px;padding:2px 8px;border-radius:10px;background:#0d2f39;",
+      " color:#7fe3d1;white-space:nowrap;border:1px solid #1c5a72}",
+      ".mfStageBar .mfCmp.warn{background:#3a2a12;color:#ffcf7a;border-color:#7a5418}",
+      ".mfStageBar button{background:#0b2231;border:1px solid #1c5a72;color:#a9e6dd;border-radius:6px;",
+      " padding:5px 12px;font-size:12px;cursor:pointer}.mfStageBar button:hover{border-color:#2fd6b0;color:#d6fff8}",
+      ".mfStageBar button.pri{background:#136b6b;border-color:#2fd6b0;color:#eafffb}",
+      /* 确认闸门面板 */
+      ".mfGate{position:fixed;right:18px;top:56px;width:360px;z-index:99979;display:none;",
+      " background:#0a1c28;border:1px solid #3a7a90;border-radius:12px;padding:14px 15px;",
+      " box-shadow:0 10px 40px rgba(0,0,0,.55);color:#d6fff8;",
+      " font:13px/1.65 -apple-system,'PingFang SC',system-ui,sans-serif}",
+      ".mfGate.on{display:block}",
+      ".mfGate .gt{font-weight:600;color:#ffd98a;margin-bottom:6px}",
+      ".mfGate .gb{color:#bfe3ee;font-size:12px}",
+      ".mfGate .gcmd{margin:8px 0;padding:8px 10px;background:#06121c;border:1px solid #1c5a72;",
+      " border-radius:7px;font-size:12px;color:#9fe6d8;max-height:96px;overflow:auto;word-break:break-all}",
+      ".mfGate .gstate{margin:6px 0;font-size:12px;padding:5px 9px;border-radius:6px;background:#0d2f39;color:#8fd9cf}",
+      ".mfGate .gstate.wait{background:#3a2a12;color:#ffcf7a}",
+      ".mfGate .gstate.err{background:#3a1414;color:#ff9c9c;border:1px solid #7a2424}",
+      ".mfGate ol{margin:8px 0 10px;padding-left:18px;color:#bfe3ee;font-size:12px}",
+      ".mfGate .gfile{margin:8px 0;padding:6px 9px;background:#0d2f39;border:1px solid #1c5a72;",
+      " border-radius:7px;font-size:11px;color:#8fd9cf;word-break:break-all}",
+      ".mfGate .gBtn{width:100%;margin-top:6px;background:#136b6b;border:1px solid #2fd6b0;color:#eafffb;",
+      " border-radius:7px;padding:8px;font-size:12px;cursor:pointer}",
+      ".mfGate .gBtn.ghost{background:transparent;border-color:#3a7a90;color:#9fc6d6}",
+      /* v19 半自动：阶段完成侧边确认卡（右下角，缩小不遮挡剧本正文） */
+      ".mfDoneCard{position:fixed;right:16px;bottom:16px;width:300px;z-index:99981;display:none;",
+      " background:#0a1c28;border:1px solid #2fd6b0;border-radius:12px;padding:12px 14px;",
+      " box-shadow:0 10px 40px rgba(0,0,0,.6);color:#d6fff8;",
+      " font:12px/1.6 -apple-system,'PingFang SC',system-ui,sans-serif}",
+      ".mfDoneCard.on{display:block}",
+      ".mfDoneCard.mini{width:auto;padding:8px 12px;cursor:pointer}",
+      ".mfDoneCard.mini .dd,.mfDoneCard.mini button{display:none}",
+      ".mfDoneCard.mini .dt{color:#7fe3d1;margin:0;font-size:12px}",
+      ".mfDoneCard .dt{font-weight:600;color:#7fe3d1;margin-bottom:5px}",
+      ".mfDoneCard .dd{color:#bfe3ee;font-size:11px;margin-bottom:8px}",
+      ".mfDoneCard button{width:100%;margin-top:5px;background:#136b6b;border:1px solid #2fd6b0;",
+      " color:#eafffb;border-radius:7px;padding:8px;font-size:12px;cursor:pointer}",
+      ".mfDoneCard button.ghost{background:transparent;border-color:#3a7a90;color:#9fc6d6}"
+    ].join("\n");
+    document.head.appendChild(s);
+  }
+
+  function buildBar() {
+    var bar = document.createElement("div");
+    bar.className = "mfStageBar";
+    bar.id = "mfStageBar";
+    bar.innerHTML =
+      '<span class="mfDot" id="mfStageDot"></span>' +
+      '<span class="mfTtl">' + esc(TITLES[stage] || ("阶段 " + stage)) + ' · 自动遥控</span>' +
+      '<span class="mfCmp" id="mfStageCompute">算力：读取中…</span>' +
+      '<span class="mfHint" id="mfStageHint">等待总控台指令…</span>' +
+      '<button class="pri" id="mfStagePause">⏸ 暂停</button>' +
+      '<button id="mfStageResume" style="display:none">▶ 继续</button>' +
+      (isText ? '' : '<button id="mfStageNext">完成本阶段 →</button>') +
+      '<button id="mfStageStop">⏹ 停止</button>' +
+      '<button id="mfStageBack">↩ 总控台</button>';
+    document.body.appendChild(bar);
+    document.getElementById("mfStagePause").onclick = function () { setPaused(true, true); };
+    document.getElementById("mfStageResume").onclick = function () { setPaused(false, true); };
+    if (!isText) document.getElementById("mfStageNext").onclick = function () {
+      hint("本阶段已放行 · 进入下一阶段"); signal("stage_done", { stage: stage });
+    };
+    document.getElementById("mfStageStop").onclick = function () { doStop(); };
+    document.getElementById("mfStageBack").onclick = function () { signal("back"); };
+
+    /* 指令确认闸门面板 */
+    var gate = document.createElement("div");
+    gate.className = "mfGate"; gate.id = "mfGate";
+    gate.innerHTML =
+      '<div class="gt" id="mfGateTitle">🎯 请确认指令</div>' +
+      '<div class="gb" id="mfGateDesc">指令已同步到创作台指令窗口。请先核对指令、并在左侧切好算力/地址（跟随你上次的选择），确认无误后点下方按钮才会开始；本阶段不会自动开始。</div>' +
+      '<div class="gcmd" id="mfGateCmd"></div>' +
+      '<div class="gstate" id="mfGateState">⏳ 等待指令同步…</div>' +
+      '<div class="gfile" id="mfGateFile" style="display:none"></div>' +
+      '<ol id="mfGateStyle" style="display:none"><li>点原网页【🖼 上传画风参考图】上传（最多 3 张）；</li>' +
+      '<li>或在【🎨 画风预选】2D / 3D / 真人 共 27 种里选一种。</li></ol>' +
+      '<button class="gBtn" id="mfGateGo">✓ 确认无误，立即开始</button>' +
+      '<button class="gBtn ghost" id="mfGateSkip" style="display:none">暂不选画风，直接生成</button>';
+    document.body.appendChild(gate);
+    document.getElementById("mfGateGo").onclick = function () { releaseGate(); };
+    document.getElementById("mfGateSkip").onclick = function () { releaseGate(true); };
+
+    /* v19 半自动：阶段完成侧边确认卡（右下角，不遮挡剧本；用户可先在本页查看/修改正文） */
+    var done = document.createElement("div");
+    done.className = "mfDoneCard"; done.id = "mfDoneCard";
+    done.innerHTML =
+      '<div class="dt" id="mfDoneTitle">✓ 阶段' + stage + ' 生成完成</div>' +
+      '<div class="dd" id="mfDoneDesc">可先在本页查看/修改正文；改好后点下方按钮进入下一阶段。正文会自动带上你的修改。</div>' +
+      '<button id="mfDoneNext">➡ 进入下一阶段</button>' +
+      '<button class="ghost" id="mfDoneStay">留在本页查看/修改</button>';
+    document.body.appendChild(done);
+    document.getElementById("mfDoneNext").onclick = function () { confirmStageDone(); };
+    document.getElementById("mfDoneStay").onclick = function () {
+      /* 缩成右下角小浮标，不遮挡正文；用户改好后点它重新展开确认卡 */
+      done.classList.remove("on"); done.classList.add("mini");
+      var t = document.getElementById("mfDoneTitle");
+      if (t) t.textContent = "✓ 阶段" + stage + "完成 · 点此进入下一步";
+      done.onclick = function () { done.classList.remove("mini"); done.classList.add("on"); done.onclick = null; };
+      hint("已留在本页 · 查看/修改好后，点右下角「阶段完成」小浮标继续");
+    };
+  }
+
+  /* v19 半自动：阶段完成确认——读取最新的（可能已被用户编辑保存的）正文再回报总控台 */
+  function confirmStageDone() {
+    var card = document.getElementById("mfDoneCard");
+    if (card) card.classList.remove("on");
+    var text = "";
+    try { text = String(callPage('typeof fullAiText==="string" ? fullAiText : ""') || ""); } catch (e) {}
+    if (!text.trim()) {
+      try { text = String(callPage('typeof lastAiMsg==="function" && lastAiMsg() ? msgFullText(lastAiMsg()) : ""') || ""); } catch (e) {}
+    }
+    hint("阶段" + stage + " 已确认 · 进入下一阶段");
+    signal("stage_done", { stage: stage, text: text, chars: text.length });
+  }
+
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function hint(t) { var h = document.getElementById("mfStageHint"); if (h) h.textContent = t; }
+  function dot(cls) { var d = document.getElementById("mfStageDot"); if (d) d.className = "mfDot" + (cls ? " " + cls : ""); }
+
+  function setPaused(on, fromUser) {
+    paused = on;
+    var pb = document.getElementById("mfStagePause");
+    var rb = document.getElementById("mfStageResume");
+    if (dot) dot(on ? "pause" : "");
+    if (pb) pb.style.display = on ? "none" : "";
+    if (rb) rb.style.display = on ? "" : "none";
+    hint(on ? "已暂停 · 改完后点继续，总控台将从此处接着跑" : "自动化遥控中 · 你的介入会回传总控台");
+    if (on) callPage('typeof pauseGenerate==="function" && pauseGenerate()');
+    else callPage('typeof resumeGenerate==="function" && resumeGenerate()');
+    if (fromUser) signal(on ? "pause" : "resume");
+  }
+
+  function doStop() {
+    stopped = true;
+    if (watchTimer) { clearInterval(watchTimer); watchTimer = null; }
+    if (gateTimer) { clearInterval(gateTimer); gateTimer = null; }
+    var g = document.getElementById("mfGate"); if (g) g.classList.remove("on");
+    var dc = document.getElementById("mfDoneCard"); if (dc) { dc.classList.remove("on"); dc.classList.remove("mini"); }
+    pendingStart = null;
+    callPage('typeof stopGenerate==="function" && stopGenerate()');
+    hint("已停止生成 · 可回总控台或直接编辑本页");
+    dot("stop");
+    signal("stop");
+  }
+
+  /* ================= v8：指令 / 文件 / 确认闸门 / 失败保护 ================= */
+
+  function dramaTitle(text) {
+    var m = String(text || "").match(/《([^》\n]{2,40})》/);
+    return m ? m[1] : "";
+  }
+  function scriptOnly(text) {
+    var s = String(text || "");
+    var m = s.match(/(?:^|\n)[ \t#*>]{0,4}(?:全剧)?剧本正文(?:[ \t]*[:：]?[ \t]*|$)/);
+    if (!m) m = s.match(/(?:^|\n)[ \t#*>]{0,4}正文(?:[ \t]*[:：]?[ \t]*|$)/);
+    if (m && m.index + m[0].length < s.length) return s.slice(m.index).trim();
+    return s;
+  }
+  function attachTxt(name, text) {
+    var expr = 'try{'
+      + 'fileStore=[{name:' + JSON.stringify(name) + ',content:' + JSON.stringify(String(text || "")) + ',checked:true}];'
+      + 'if(typeof renderFileList==="function")renderFileList();'
+      + 'if(typeof saveLiveSession==="function")saveLiveSession();'
+      + '}catch(e){console.error("mf attach txt:",e);}';
+    callPage(expr);
+  }
+
+  /* 读原网页指令框的真实内容（mfInputVal 兼顾 mfTurnCmd 回退） */
+  function liveCmd() {
+    return String(callPage('typeof mfInputVal==="function"?mfInputVal():""') || "");
+  }
+  function readChat() {
+    return String(callPage('(function(){var c=document.getElementById("chatBox");return c?(c.innerText||c.textContent||""):"";})()') || "");
+  }
+  function styleChosen() {
+    var picked = 0, refs = 0;
+    try { picked = Number(callPage('typeof selectedStylePresets==="function"?selectedStylePresets().length:0')) || 0; } catch (e) {}
+    try { refs = Number(callPage('typeof refImages!=="undefined"&&refImages?refImages.length:0')) || 0; } catch (e) {}
+    return picked > 0 || refs > 0;
+  }
+
+  /* ★ 核心②：把原网页的「断点续写 / 中断确认 / 自动续写 / 轮次快照」全部清干净，
+     让它把本次指令当成全新任务开局，而不是老项目中途续写。 */
+  function cleanResumeState() {
+    var expr = 'try{'
+      + 'if(typeof stopGenerate==="function")stopGenerate(true);'
+      + 'if(typeof mfClarifyPending!=="undefined")mfClarifyPending=null;'
+      + 'if(typeof mfResumeMode!=="undefined")mfResumeMode=false;'
+      + 'if(typeof mfResumeDom!=="undefined")mfResumeDom=null;'
+      + 'if(typeof mfResumeUserNote!=="undefined")mfResumeUserNote="";'
+      + 'if(typeof mfResumeHoldAfter!=="undefined")mfResumeHoldAfter=false;'
+      + 'if(typeof mfAutoContinue!=="undefined")mfAutoContinue=null;'
+      + 'if(typeof mfScriptGoal!=="undefined")mfScriptGoal=null;'
+      + 'if(typeof mfTurnSnapshot!=="undefined")mfTurnSnapshot=null;'
+      + 'if(typeof mfTurnCmd!=="undefined")mfTurnCmd="";'
+      + 'if(typeof mfSkillPendingCmd!=="undefined")mfSkillPendingCmd=null;'
+      + '}catch(e){console.error("mf clean state:",e);}';
+    callPage(expr);
+  }
+
+  /* ★ 核心①第一步：清污染 → loadSkill → 写指令到指令框，但「不点开始」 */
+  function prepareInstruction(skillKey, instruction, needStyle, fileName) {
+    if (stopped) return;
+    var want = String(instruction || "");
+    pendingStart = { skillKey: skillKey, instruction: want, needStyle: !!needStyle, fileName: fileName || "" };
+    gateReadySince = 0;
+    dot("pause");
+    /* 算力兜底：占位档时套用总控台已配档位 */
+    var cur = readMode();
+    if (cur === "manflow" && consoleMode && consoleMode !== "manflow") { applyMode(consoleMode); cur = readMode(); }
+    if (cur === "manflow") {
+      hint("⚠ 当前是「漫流算力」占位档，无法真正生成；请在左栏切到本机算力 / 第三方API（会自动同步总控台）");
+    }
+    cleanResumeState();
+    /* 只把指令写进指令框（让闸门检测到「指令已同步」）。loadSkill 延后到确认放行后：
+       阶段②必须先选好画风，loadSkill 才能带上画风预选参数去请求技能。 */
+    callPage('if(typeof userInput!=="undefined"&&userInput){userInput.value=' + JSON.stringify(want) + ';}');
+    paintGate("", false, false, 0);
+    var g = document.getElementById("mfGate"); if (g) g.classList.add("on");
+    hint("请核对指令、切好算力/地址，再点确认框里的「立即开始」；不会自动开始");
+    if (gateTimer) clearInterval(gateTimer);
+    gateTimer = setInterval(tickGate, 700);
+    tickGate();
+  }
+
+  function paintGate(cmd, cmdOK, styleOK, left) {
+    var t = document.getElementById("mfGateTitle");
+    var d = document.getElementById("mfGateDesc");
+    var c = document.getElementById("mfGateCmd");
+    var st = document.getElementById("mfGateState");
+    var f = document.getElementById("mfGateFile");
+    var sy = document.getElementById("mfGateStyle");
+    var sk = document.getElementById("mfGateSkip");
+    var p = pendingStart || {};
+    if (t) t.textContent = '🎯 阶段' + stage + ' · 请确认指令';
+    if (d) d.textContent = '自动化已把指令写入创作台指令窗口，请核对；要改就直接改指令框，改完点「立即开始」。';
+    if (c) c.textContent = cmd || p.instruction || "";
+    if (f) { if (p.fileName) { f.style.display = ""; f.textContent = "📄 已自动载入：" + p.fileName; } else f.style.display = "none"; }
+    if (sy) sy.style.display = p.needStyle ? "" : "none";
+    if (sk) sk.style.display = p.needStyle ? "" : "none";
+    if (st) {
+      if (!cmdOK) { st.className = "gstate wait"; st.textContent = "⏳ 等待指令同步到指令窗口…"; }
+      else if (p.needStyle && !styleOK) { st.className = "gstate wait"; st.textContent = "✓ 指令已同步 · ⏳ 请在创作台选画风（参考图 / 27 种预选）"; }
+      else { st.className = "gstate"; st.textContent = "✓ 指令已就绪 · 请在创作台切好算力/地址后，点下方「确认无误，立即开始」"; }
+    }
+  }
+
+  /* ★ v16：不再自动放行——必须用户点「确认无误，立即开始」才生成。
+     原先 15 秒宽限到期自动 releaseGate，用户来不及切算力/地址，Strata 已抢跑；
+     且手动加载技能会经 mfRunPendingSkillCommand 抢发一次。现在两处都堵死：
+     ① 这里只检测指令就绪、只更新提示，绝不自动点开始；
+     ② index.html 的 mfRunPendingSkillCommand 在自动化页不再自动发。
+     「何时开始」完全交给用户在闸门面板上确认，杜绝任何抢跑。 */
+  function tickGate() {
+    if (!pendingStart || stopped) return;
+    if (paused) return;
+    var cmd = liveCmd();
+    var cmdOK = !!cmd.trim();
+    var styleOK = !pendingStart.needStyle || styleChosen();
+    if (!cmdOK) { gateReadySince = 0; paintGate(cmd, false, styleOK, 0); return; }
+    if (!styleOK) { gateReadySince = 0; paintGate(cmd, true, false, 0); return; }
+    paintGate(cmd, true, true, 0);   /* 仅提示就绪，等待用户点确认；不自动放行 */
+  }
+
+  /* 用户点确认 / 宽限到 → 以指令框当前内容为准真正开始 */
+  function releaseGate(skipStyle) {
+    if (!pendingStart) return;
+    var cmd = liveCmd();
+    if (!cmd.trim()) { hint("⚠ 指令框为空，请先在创作台指令框填写指令"); return; }
+    if (pendingStart.needStyle && !skipStyle && !styleChosen()) {
+      hint("⚠ 请先在创作台上传画风参考图或选一种画风"); return;
+    }
+    var p = pendingStart; pendingStart = null;
+    if (gateTimer) { clearInterval(gateTimer); gateTimer = null; }
+    var g = document.getElementById("mfGate"); if (g) g.classList.remove("on");
+    fireGenerate(p.skillKey, cmd);
+  }
+
+  /* ★ v9 真正代人点开始：加载技能后把指令写进指令框，再触发 sendMsgBtn.click()，
+     走与手动点「开始」完全相同的 handler（mfPrefabShow / 轮次快照 / 指令转移到吐字窗
+     / 确认态分支）。原网页 line3974 注释明确要求"复用 sendMsgBtn.click() 而不是另写
+     一份发送逻辑"——v8 用 eval 直调 sendMessage() 绕过了这套前置逻辑，导致
+     mfInputVal() 读到空、Failed to fetch，而手动点按钮能成功。 */
+  function fireGenerate(skillKey, cmd) {
+    if (stopped) return;
+    chatBaseLen = readChat().length;   /* 记录基线，只检测本轮新增的失败文本 */
+    hint("已确认指令 · 正在加载技能并代点开始…");
+    dot("");
+    var expr = '(async function(){'
+      /* 先清技能挂起标记，避免 loadSkill 内部把它当成"加载后自动执行"而双发指令 */
+      + 'if(typeof mfSkillPendingCmd!=="undefined"){mfSkillPendingCmd=null;}'
+      + 'if(typeof loadSkill==="function"){try{await loadSkill(' + JSON.stringify(String(skillKey || "")) + ');}catch(e){console.error("mf loadSkill:",e);}}'
+      + 'if(typeof mfSkillPendingCmd!=="undefined"){mfSkillPendingCmd=null;}'
+      + 'if(typeof userInput!=="undefined"&&userInput){userInput.value=' + JSON.stringify(cmd) + ';}'
+      /* ★ 代人点按钮：与手动完全同一条 handler，不再 eval 直调 sendMessage */
+      + 'if(typeof sendMsgBtn!=="undefined"&&sendMsgBtn){try{sendMsgBtn.click();}catch(e){console.error("mf auto click:",e);}}'
+      + 'else if(typeof sendMessage==="function"){try{sendMessage();}catch(e){console.error("mf auto send:",e);}}'
+      + '})()';
+    /* 等 loadSkill + sendMessage 真正启动后再开始轮询，避免技能加载期间误判完成 */
+    var pr = callPage(expr);
+    if (pr && typeof pr.then === "function") {
+      try { pr.then(function () { watchGeneration(); }, function () { watchGeneration(); }); }
+      catch (e) { setTimeout(watchGeneration, 1200); }
+    } else {
+      setTimeout(watchGeneration, 1200);
+    }
+  }
+
+  /* 总控台下发 start */
+  function prepareAndRun(skillKey, cmd, material) {
+    if (!isText) return;
+    var instruction = String(cmd || "");
+    var src = String(material || "");
+    if (!instruction) { hint("⚠ 未收到指令，请回总控台填写后重新提交"); return; }
+    if (stage === 1) { prepareInstruction(skillKey, instruction, false, ""); return; }
+    /* 阶段②③：先把上阶段产物落到「+载入文件TXT」 */
+    var title = dramaTitle(src);
+    var fileName = stage === 2
+      ? ("项目1剧本" + (title ? "《" + title + "》" : "") + "-总纲剧本正文全套.txt")
+      : ("项目1剧本" + (title ? "《" + title + "》" : "") + "-剧本正文.txt");
+    var payload = stage === 3 ? scriptOnly(src) : src;
+    if (!payload.trim()) {
+      hint("⚠ 上阶段产物为空，阶段" + stage + "缺少素材；请回总控台检查阶段①是否完成");
+      return;
+    }
+    attachTxt(fileName, payload);
+    prepareInstruction(skillKey, instruction, stage === 2, fileName);
+  }
+
+  /* ★ 核心③：轮询生成状态 + 失败保护（失败时不自动确认续写） */
+  function watchGeneration() {
+    if (watchTimer) clearInterval(watchTimer);
+    var t0 = Date.now();
+    watchTimer = setInterval(function () {
+      if (stopped || finished) { clearInterval(watchTimer); watchTimer = null; return; }
+      if (paused) return;
+      var fresh = readChat().slice(chatBaseLen);
+      /* 失败关键字：算力未连通 / 生成中断 → 立即停，不自动确认续写 */
+      if (/请求异常|Failed to fetch|生成已中断|开工前先跟你确认/.test(fresh)) {
+        clearInterval(watchTimer); watchTimer = null;
+        stopped = true;
+        callPage('try{'
+          + 'if(typeof stopGenerate==="function")stopGenerate(true);'
+          + 'if(typeof mfClarifyPending!=="undefined")mfClarifyPending=null;'
+          + 'if(typeof mfAutoContinue!=="undefined")mfAutoContinue=null;'
+          + 'if(typeof mfResumeMode!=="undefined")mfResumeMode=false;'
+          + '}catch(e){}');
+        dot("stop");
+        hint("⚠ 算力请求失败（Failed to fetch），已停止自动续写，请检查算力后回总控台重试");
+        var st = document.getElementById("mfGateState");
+        if (st) { st.className = "gstate err"; st.textContent = "⚠ 算力请求失败（Failed to fetch），已停止自动续写。请检查本机算力 / 第三方API 后回总控台重试。"; }
+        signal("stage_error", { stage: stage, reason: "Failed to fetch / 算力未连通" });
+        return;
+      }
+      var generating = false;
+      try { generating = !!callPage('typeof isGenerating==="function" && isGenerating()'); } catch (e) {}
+      var text = "";
+      try { text = String(callPage('typeof fullAiText==="string" ? fullAiText : ""') || ""); } catch (e) {}
+      if (!generating && text.trim() && !doneSent) {
+        doneSent = true;
+        clearInterval(watchTimer); watchTimer = null;
+        /* v19 半自动：文本阶段（1-3，剧本/生图提示词/生视频提示词）生成完不自动推进，
+           弹右下角侧边确认卡，让用户先看/改正文，再手动点「进入下一阶段」。
+           画布/剪辑台（4-5）保留原样：它们非文本正文，且自带「完成本阶段」放行按钮。 */
+        if (stage <= 3) {
+          finished = true;
+          hint("阶段" + stage + " 生成完毕 · 请在侧边确认卡决定是否进入下一阶段");
+          var card = document.getElementById("mfDoneCard");
+          if (card) { card.classList.remove("mini"); card.onclick = null; card.classList.add("on"); }
+          else { /* 兜底：卡片不存在则退回自动回报，避免流程卡死 */
+            signal("stage_done", { stage: stage, text: text, chars: text.length });
+          }
+        } else {
+          finished = true;
+          hint("本阶段生成完毕 · 已回报总控台");
+          signal("stage_done", { stage: stage, text: text, chars: text.length });
+        }
+      }
+      if (Date.now() - t0 > 90 * 60 * 1000) {
+        clearInterval(watchTimer); watchTimer = null;
+        hint("生成超时 · 请回总控台检查");
+      }
+    }, 1000);
+  }
+
+  function handleCommand(d) {
+    if (!d || d.__mfStage !== 1) return;
+    if (d.from === 'bus' && d.stage && d.stage !== stage) return;
+    /* ★ v10：全局控制消息不带 runId（总控台清场 stop），必须放行给所有历史标签页——
+       它们 runId 是旧的，若按 runId 过滤就会被跳过、继续占着算力生成，正是 Failed to fetch 根因。
+       带 runId 的普通指令维持原样，只作用于本轮任务。 */
+    if (d.runId && runId && d.runId !== runId) return;
+    if (d.type === "start") {
+      /* 若 boot 已从 localStorage 自举弹起闸门，忽略总线重复 start，避免重置用户正在核对的指令 */
+      if (armedByBoot && pendingStart) return;
+      prepareAndRun(d.skillKey, d.cmd, d.material);
+    }
+    else if (d.type === "compute") {
+      if (d.mode) { consoleMode = normalizeMode(d.mode); applyMode(d.mode); }
+    }
+    else if (d.type === "hint") { hint(d.text || ""); }
+    else if (d.type === "pause") { setPaused(true, false); }
+    else if (d.type === "resume") { setPaused(false, false); }
+    else if (d.type === "stop") {
+      doStop();
+      /* 总控台强制清场（close:1）：自行关闭标签页，彻底清掉累积的残留网页 */
+      if (d.close) {
+        hint("已被总控台全局停止 · 本窗口即将关闭");
+        setTimeout(function () { try { window.close(); } catch (e) {} }, 400);
+      }
+    }
+    else if (d.type === "final") { finished = true; hint("全流程完成"); }
+  }
+
+  window.addEventListener("message", function (e) { handleCommand(e.data); });
+  if (bus) bus.onmessage = function (e) { if (e.data && e.data.from === 'bus') handleCommand(e.data); };
+  window.addEventListener('storage', function (e) {
+    if (e.key !== 'mf_auto_bus_cmd' || !e.newValue) return;
+    try { var d = JSON.parse(e.newValue); if (d.from === 'bus') handleCommand(d); } catch (err) {}
+  });
+
+  function ensureCanvasAuto() {
+    if (stage !== 4) return;
+    try {
+      if (localStorage.getItem("manflows_canvas_autorun") !== "1") {
+        localStorage.setItem("manflows_canvas_autorun", "1");
+      }
+      var b = document.getElementById("autoRunBtn");
+      if (b) b.textContent = "⚙ 自动执行：开";
+    } catch (e) {}
+  }
+
+  /* ★ 闸门自举：从总控台预写进同源 localStorage 的指令直接弹闸门。
+     不依赖 BroadcastChannel 的 ready→start 握手（那条链路一旦某环丢失，闸门永不弹）。
+     仅文本阶段①②③有闸门；runId 必须匹配，避免误读上一次任务的残留指令。 */
+  function bootFromPending(){
+    if (!isText || !runId) return false;
+    var raw = "";
+    try { raw = localStorage.getItem("mf_auto_pending_" + stage) || ""; } catch (e) { return false; }
+    if (!raw) return false;
+    var d = null;
+    try { d = JSON.parse(raw); } catch (e) { return false; }
+    if (!d || d.runId !== runId || !d.cmd) return false;
+    /* 超过 30 分钟的旧指令视为残留，不弹（防止历史任务反复弹窗） */
+    if (d.ts && (Date.now() - Number(d.ts) > 30 * 60 * 1000)) return false;
+    armedByBoot = true;
+    prepareAndRun(d.skillKey, d.cmd, d.material);
+    hint("指令已就位 · 请核对并点确认框里的「立即开始」");
+    return true;
+  }
+
+  function boot() {
+    css(); buildBar(); ensureCanvasAuto();
+    var want = normalizeMode(qs.get("mfCompute"));
+    if (want) applyMode(want);
+    watchCompute();
+    hint(isText ? "等待总控台代点生成…" : "网页自动执行中 · 可直接介入");
+    /* 优先本地自举弹闸门；成功则仍发 ready 让总控台同步状态，但 start 会被幂等忽略 */
+    var _armed = false;
+    try { _armed = bootFromPending(); } catch (e) {}
+    signal("ready");
+    setTimeout(function () { signal("ready"); }, 1200);
+    setTimeout(function () { signal("ready"); }, 3000);
+    if (!_armed) hint(isText ? "等待总控台指令…" : "网页自动执行中 · 可直接介入");
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();

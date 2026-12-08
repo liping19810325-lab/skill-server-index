@@ -3481,6 +3481,18 @@ var StageConductor=(function(){
     S.step=step;S.ready=false;S.stageDone=false;
     if(S.advanceTimer){clearTimeout(S.advanceTimer);S.advanceTimer=null;}
     renderCaps();renderCompute();
+    /* ★ 闸门自举：把本阶段指令直接写进同源 localStorage，弹窗 boot 时自己读取并弹闸门。
+       不再单纯依赖 BroadcastChannel 的 ready→start 往返——那条链路任一环丢失（总线未初始化、
+       跨窗口消息被拦、ready 早于监听），闸门就永远不弹。总控台与三网页同源，localStorage 直读100%可达。 */
+    try{
+      var _s=STEPS[step-1];
+      var _cmd=(step===1)?String(S.prompt||''):String((_s&&_s.cmd)||'');
+      var _mat=String(S.artifacts[1]||'');
+      localStorage.setItem('mf_auto_pending_'+step, JSON.stringify({
+        runId:S.runId, step:step, skillKey:(_s&&_s.skillKey)||'',
+        cmd:_cmd, material:_mat, ts:Date.now()
+      }));
+    }catch(e){}
     /* 弹出独立新标签页：每个阶段一个网页，已开的保留可回看 */
     var url=frameSrc(step);
     var w=null;

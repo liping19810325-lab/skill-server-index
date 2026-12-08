@@ -2711,6 +2711,19 @@ function stopGenerate(keepContinuation) {
         try{ chatBox.dataset.stoppedDraft = "1"; }catch(e){}
         if(!mfStopQuiet) append("⚠️ 已停止生成", "tip");
     }
+    /* ★ B 方案：中止经中转的本机生成时，浏览器 abort 只断浏览器→CF 这段，
+       Strata 收不到。必须额外通知中转服务 shutdown「中转→本机 Strata」的 socket，
+       让 Strata 因本机回环断连而立即停。jobId 精确对应本轮请求；尽力而为，失败无妨。 */
+    if(window.mfRelayEnabled && window.mfRelayBase && window.__mfRelayJobId){
+        var _stopJid = window.__mfRelayJobId;
+        window.__mfRelayJobId = "";
+        try{
+            fetch(window.mfRelayBase + "/api/ai/cancel", {
+                method:"POST", headers:{"Content-Type":"application/json"},
+                body:JSON.stringify({jobId:_stopJid}), keepalive:true
+            }).catch(function(){});
+        }catch(e){}
+    }
     if(!internal){
         /* 用户主动停止 → 排队任务、待确认卡片与自动续写一并撤销，避免"停了却又自动开始下一个"。
            ★ 这段从 if(abortController) 里移出：没有 abortController 的间隙也要清。 */
@@ -3979,6 +3992,12 @@ function mfRunPendingSkillCommand(){
     mfSkillPendingCmd = null;
     if(!p || typeof p !== "object" || typeof p.cmd !== "string" || !currentSkillKey) return;
     if(Date.now() - Number(p.at || 0) > 10*60*1000) return;   /* 过期不执行 */
+    /* ★ 自动化弹窗（URL 带 mfStage）：加载技能后不自动发送挂起指令。
+       自动化流程的「何时开始」统一由演出脚本 mf-stage.js 的确认闸门控制——
+       用户必须核对指令、切好算力/地址后点「确认无误，立即开始」才生成。
+       否则用户手动加载技能瞬间会抢发一次，出现「技能还在加载、Strata 已抢跑」。
+       手动网页不带 mfStage → 此分支跳过，加载技能后自动执行的行为原样保留，手动用户零影响。 */
+    try{ if(new URLSearchParams(location.search).get("mfStage")) return; }catch(e){}
     if(typeof sendMsgBtn === "undefined" || !sendMsgBtn) return;
     userInput.value = p.cmd;
     append("▶️ 技能已就绪，自动执行你之前写下的「" + p.cmd + "」…", "tip");
@@ -6162,6 +6181,10 @@ function setVisionLoadState(status, detail){
    判据：返回正文里出现 蓝/红/绿/天空/太阳/草/绿/flag/旗 等词之一即视为识图成功。 */
 let visionTestRunning = false;
 async function mfTestVision(){
+    /* ★ 自动化弹窗（URL 带 mfStage）禁用视觉实测检测（双保险，见按钮绑定处注释）。
+       该函数会向当前算力真实发一条带测试图的推理请求，自动化流程里任何
+       「非用户点确认」的 Strata 请求都会造成抢跑/困惑；手动网页不受影响。 */
+    try{ if(new URLSearchParams(location.search).get("mfStage")) return; }catch(e){}
     if(visionTestRunning) return;
     const btn = mfEl("visionTestBtn");
     const txt = mfEl("visionLoadText");
@@ -8048,6 +8071,46 @@ async function sendMessage(autoSourceText) {
         /* 第三方API / 漫流算力：上下文长度跟随所选模型（自适应），不再发送 max_tokens */
         bodyObj = { model:inpModel.value.trim(), messages:messagesArr, temperature, top_p, stream:true };
     }
+    /* ★ B 方案（自动化·本机算力走中转 SSE）：提到三种模式分支之外统一执行，
+       避免因 computeMode 被本地 localStorage 旧值覆盖而跳过 relay —— 这正是"配了中转却
+       没走中转、cancelled=0、三个停止全无效"的根因。
+       触发条件只有 URL 带 mfRelay（=总控台自动化任务且配了中转地址）；手动网页无此参数，
+       window.mfRelayEnabled 不存在 → 整段跳过，零影响。
+       中转用它配置的本机回环目标(127.0.0.1:8080)，不传公网域名，cancel 才能断本机型。 */
+    if(window.mfRelayEnabled && window.mfRelayBase){
+        var _thinking = {};
+        ["chat_template_kwargs","reasoning_budget_tokens","thinking_budget_tokens"].forEach(function(k){
+            if(Object.prototype.hasOwnProperty.call(bodyObj,k)) _thinking[k] = bodyObj[k];
+        });
+        /* key：优先本机算力配置的 key；api 模式下取当前 profile 的 key，保证鉴权不丢 */
+        var _rkey = "";
+        try{
+            var _lh = mfLocalHeaders();
+            if(_lh && _lh.Authorization) _rkey = String(_lh.Authorization).replace(/^Bearer\s+/i,"");
+        }catch(e){}
+        window.__mfRelayJobId = "mf" + Date.now() + "_" + Math.random().toString(36).slice(2,10);
+        var _relayBody = {
+            key:_rkey, model:(localModelName || (typeof inpModel!=="undefined"?inpModel.value.trim():"") || "local"),
+            messages:messagesArr, temperature:temperature, top_p:top_p,
+            jobId:window.__mfRelayJobId, extra_fields:_thinking
+        };
+        if(!tokenAutoEnabled()) _relayBody.max_tokens = max_tokens;
+        bodyObj = _relayBody;
+        fetchUrl = window.mfRelayBase + "/api/ai/stream";
+        fetchHeaders = { "Content-Type":"application/json" };
+        try{ append("🔗 自动化算力已走中转：" + window.mfRelayBase + " · jobId=" + window.__mfRelayJobId, "tip"); }catch(e){}
+    }
+    /* ★ 自动化输出预算（统一算力方案·A）：仅自动化网页（?mfStage）注入了 mfComputeBudget，
+       手动打开网页时该函数不存在，typeof 判空跳过——手动用户/其他租户零影响。
+       三种算力共用这一段：本机/第三方API/漫流算力都是 OpenAI 兼容 max_tokens，
+       给自动化单次生成设一个有界上限，跑完自然停，防止 Strata 断连不停时无限占用。
+       不改请求发给谁、不改地址/Key，只追加这一个标准字段。 */
+    if(typeof window.mfComputeBudget==="function"){
+        try{
+            var _autoBudget = window.mfComputeBudget();
+            if(_autoBudget > 0) bodyObj.max_tokens = _autoBudget;
+        }catch(e){}
+    }
     try {
         const mfPost = (url, body) => fetch(mfProxyUrl(url), {
             method: "POST", headers: fetchHeaders,
@@ -8060,7 +8123,7 @@ async function sendMessage(autoSourceText) {
             /* 首选地址在网络层连不上（HTTPS 主站的私有网络拦截、软件刚重启、换了端口）：
                自动补试其它已探测到的本机服务 / 常见端口，选中能正常返回的那个。
                首选地址能通时一次都不会走这里，Windows 原有通路不变。 */
-            if(computeMode !== "local") throw netErr;
+            if(computeMode !== "local" || (window.mfRelayEnabled && window.mfRelayBase)) throw netErr;
             for(const b of mfFallbackBases(fetchUrl)){
                 try{
                     const r = await mfPost(mfChatUrl(b), bodyObj);
@@ -8199,6 +8262,12 @@ async function sendMessage(autoSourceText) {
     } catch (e) {
         console.error(e);
         if(e.name !== "AbortError"){
+            /* 自诊断：Failed to fetch 时明确报告请求目标与 relay 状态，一眼定位链路 */
+            try{
+                var _diagUrl = (typeof fetchUrl!=="undefined" ? String(fetchUrl) : "?");
+                var _relayOn = !!(window.mfRelayEnabled && window.mfRelayBase);
+                append("🔍 诊断：请求目标=" + _diagUrl + " ｜ 走中转=" + (_relayOn?"是":"否") + " ｜ 模式=" + (typeof computeMode!=="undefined"?computeMode:"?") + " ｜ 错误=" + e.name, "tip");
+            }catch(e2){}
             append(`❌ 请求异常：${e.message}`, "err");
             /* 非用户停止的异常（网络/模型/超时）→ 记下原因，finally 里转成"确认后续写"，绝不自动乱写 */
             mfInterruptReason = String((e && e.message) || "请求异常").slice(0, 100);
@@ -8209,6 +8278,7 @@ async function sendMessage(autoSourceText) {
         mfDialogueIntent = null;
         mfTurnCmd = "";   /* 本回合指令快照用完即清，避免污染下一轮/自动续写 */
         abortController = null;
+        if(window.__mfRelayJobId) window.__mfRelayJobId = "";  /* 本轮已结束，避免下次 stop 误 cancel */
         syncSendToCanvasBtn();
         /* 立即把"生成已结束"落盘（同步，不等 scheduleLiveSave 的 250ms 防抖）：
            否则用户在结束后极短时间内刷新，会读到旧的 generating=true 而误触发续写。 */
@@ -8495,6 +8565,16 @@ function initUI(){
     });
     if(autoDetectBtn) autoDetectBtn.addEventListener("click", ()=> mfDetectLocal());
     const visionTestBtn = document.getElementById("visionTestBtn");
+    /* ★ 自动化弹窗（URL 带 mfStage）：隐藏「视觉实测检测」按钮。
+       该检测会向当前算力真实发一条带测试图的推理请求，用户切算力时误点会让
+       Strata 空跑一发、破坏「没点确认就不该生成」的半自动约定，别的终端用户也会困惑。
+       手动网页不带 mfStage → 按钮和检测功能完全保留。 */
+    try{
+      if(new URLSearchParams(location.search).get("mfStage") && visionTestBtn){
+        visionTestBtn.style.display="none";
+        var _vl=document.getElementById("visionLoadState"); if(_vl) _vl.style.display="none";
+      }
+    }catch(e){}
     if(visionTestBtn) visionTestBtn.addEventListener("click", ()=> mfTestVision());
     /* 页面加载即渲染已保存的清单下拉（不触发扫描），刷新后用户仍能选/删历史地址 */
     mfRenderBaseList(savedBase || mfCurrentBase());
@@ -9185,8 +9265,10 @@ if(document.readyState === "loading"){
     initUI();   // DOM 已就绪：立即绑定，不等一个可能永远不会再触发的事件
 }
 </script>
-<script src="./mf-bridge.js"></script>
+<script src="./mf-bridge.js?v=2"></script>
 <script src="./mf-compute-bridge.js"></script>
 <script src="./xh-console-btn.js"></script>
+<script src="./xh-voice.js"></script>
+<script src="./mf-stage.js?v=16"></script>
 </body>
 </html>

@@ -26,6 +26,7 @@
   var paused = false, stopped = false, finished = false;
   var watchTimer = null, doneSent = false, gateTimer = null, pendingStart = null;
   var gateReadySince = 0, chatBaseLen = 0;
+  var armedByBoot = false;  /* 闸门是否已由 localStorage 自举弹起，防总线 start 重复弹 */
   var GATE_GRACE_MS = 15000;   /* 指令就绪后的确认宽限：给用户核对/改指令的时间 */
   var TITLES = {
     1: "项目1 · 剧本正文", 2: "项目2 · 美术资产提示词", 3: "项目3 · 全剧生视频提示词",
@@ -544,7 +545,11 @@
        它们 runId 是旧的，若按 runId 过滤就会被跳过、继续占着算力生成，正是 Failed to fetch 根因。
        带 runId 的普通指令维持原样，只作用于本轮任务。 */
     if (d.runId && runId && d.runId !== runId) return;
-    if (d.type === "start") { prepareAndRun(d.skillKey, d.cmd, d.material); }
+    if (d.type === "start") {
+      /* 若 boot 已从 localStorage 自举弹起闸门，忽略总线重复 start，避免重置用户正在核对的指令 */
+      if (armedByBoot && pendingStart) return;
+      prepareAndRun(d.skillKey, d.cmd, d.material);
+    }
     else if (d.type === "compute") {
       if (d.mode) { consoleMode = normalizeMode(d.mode); applyMode(d.mode); }
     }
@@ -580,15 +585,38 @@
     } catch (e) {}
   }
 
+  /* ★ 闸门自举：从总控台预写进同源 localStorage 的指令直接弹闸门。
+     不依赖 BroadcastChannel 的 ready→start 握手（那条链路一旦某环丢失，闸门永不弹）。
+     仅文本阶段①②③有闸门；runId 必须匹配，避免误读上一次任务的残留指令。 */
+  function bootFromPending(){
+    if (!isText || !runId) return false;
+    var raw = "";
+    try { raw = localStorage.getItem("mf_auto_pending_" + stage) || ""; } catch (e) { return false; }
+    if (!raw) return false;
+    var d = null;
+    try { d = JSON.parse(raw); } catch (e) { return false; }
+    if (!d || d.runId !== runId || !d.cmd) return false;
+    /* 超过 30 分钟的旧指令视为残留，不弹（防止历史任务反复弹窗） */
+    if (d.ts && (Date.now() - Number(d.ts) > 30 * 60 * 1000)) return false;
+    armedByBoot = true;
+    prepareAndRun(d.skillKey, d.cmd, d.material);
+    hint("指令已就位 · 请核对并点确认框里的「立即开始」");
+    return true;
+  }
+
   function boot() {
     css(); buildBar(); ensureCanvasAuto();
     var want = normalizeMode(qs.get("mfCompute"));
     if (want) applyMode(want);
     watchCompute();
     hint(isText ? "等待总控台代点生成…" : "网页自动执行中 · 可直接介入");
+    /* 优先本地自举弹闸门；成功则仍发 ready 让总控台同步状态，但 start 会被幂等忽略 */
+    var _armed = false;
+    try { _armed = bootFromPending(); } catch (e) {}
     signal("ready");
     setTimeout(function () { signal("ready"); }, 1200);
     setTimeout(function () { signal("ready"); }, 3000);
+    if (!_armed) hint(isText ? "等待总控台指令…" : "网页自动执行中 · 可直接介入");
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
