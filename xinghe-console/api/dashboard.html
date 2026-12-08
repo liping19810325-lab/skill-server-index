@@ -2253,8 +2253,23 @@ function forceStopAll(){
      确保仍开着、仍在生成的阶段标签页一定收到停止指令。 */
   try{StageConductor.stop(true);}catch(e){}
   try{StageConductor.forceBroadcastStop();}catch(e){}
-  /* ② 停后端单：先发 cancel，再清跟踪（无论后端返回如何都清空本地状态） */
+  /* ①b 直接掐断中转里所有 LLM job：绕开"创作台是否走 relay"的不确定性。
+     代理页同源脚本无法跨标签页关 Strata 的连接，只有中转服务持有上游 socket，
+     所以强制停止必须直接请求它的 /api/ai/cancel {all:true}。返回 cancelled=0 说明
+     创作台没走 relay(直连公网)，此时需检查中转地址配置。 */
   var chain=Promise.resolve();
+  try{
+    var _relay=String((webCfg&&webCfg.search&&webCfg.search.service)||'').trim().replace(/\/+$/,'');
+    if(_relay){
+      chain=chain.then(function(){
+        return fetch(_relay+'/api/ai/cancel',{method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({all:true})})
+          .then(function(x){return x.json();})
+          .then(function(d){pushLog('STOP','中转已取消 '+(d.cancelled||0)+' 个生成任务','bad');})
+          .catch(function(e){pushLog('STOP','中转 cancel 失败：'+e.message,'bad');});
+      });
+    }
+  }catch(e){}
   if(r){
     chain=fetch('/runs/'+r.run_id+'/cancel',{method:'POST'})
       .then(function(x){return x.json().then(function(d){if(!x.ok)throw new Error(d.detail||x.status);return d;});})
@@ -3273,6 +3288,15 @@ var StageConductor=(function(){
     if(S.advanceTimer){clearTimeout(S.advanceTimer);S.advanceTimer=null;}
     /* 全局停止：不带 runId，确保所有历史标签页（含之前残留、旧 runId）都收到并停下 */
     broadcast({type:'stop',scope:'all'},true);
+    /* 直接掐断中转里所有 LLM job：网页广播 stop 只能让创作台 abort 浏览器侧请求，
+       对已进入 Strata 的生成无效；只有中转持有上游 socket，cancel(all) 才能真停。 */
+    try{
+      var _relay=String((webCfg&&webCfg.search&&webCfg.search.service)||'').trim().replace(/\/+$/,'');
+      if(_relay){
+        fetch(_relay+'/api/ai/cancel',{method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({all:true})}).catch(function(e){});
+      }
+    }catch(e){}
     pushLog('AUTO','全自动流程已停止','bad');
     if(fromConsole)toast('已停止');
     setTimeout(exit,600);
