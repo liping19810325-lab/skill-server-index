@@ -30,7 +30,10 @@
   var paused = false, stopped = false, finished = false;
   var watchTimer = null, doneSent = false, gateTimer = null, pendingStart = null;
   var gateReadySince = 0, chatBaseLen = 0;
-  var armedByBoot = false;  /* 闸门是否已由 localStorage 自举弹起，防总线 start 重复弹 */
+  var armedByBoot = false;  /* 闸门是否已由 localStorage 自举弹起（历史标记，保留兼容） */
+  var gateArmed = false;    /* ★ v17.1：本阶段闸门是否已武装过。一旦弹过闸门就置位，
+                             用户确认放行会清空 pendingStart，但 gateArmed 不清——
+                             迟到的重复 start（自举+postMessage 双通道）据此拦截，根治弹两次。 */
   var GATE_GRACE_MS = 15000;   /* 指令就绪后的确认宽限：给用户核对/改指令的时间 */
   var TITLES = {
     1: "项目1 · 剧本正文", 2: "项目2 · 美术资产提示词", 3: "项目3 · 全剧生视频提示词",
@@ -363,6 +366,7 @@
   function prepareInstruction(skillKey, instruction, needStyle, fileName) {
     if (stopped) return;
     var want = String(instruction || "");
+    gateArmed = true;   /* 闸门已武装：后续任何重复 start/自举都不得再弹 */
     pendingStart = { skillKey: skillKey, instruction: want, needStyle: !!needStyle, fileName: fileName || "" };
     gateReadySince = 0;
     dot("pause");
@@ -470,7 +474,11 @@
   /* 总控台下发 start */
   function prepareAndRun(skillKey, cmd, material) {
     if (!isText) return;
+    /* ★ v17.1 幂等总闸：自举(localStorage)与 postMessage start 两条通道都会走到这里，
+       且放行后 pendingStart 会被清空、旧判断失效。用独立标记彻底保证一个阶段只弹一次闸门。 */
+    if (gateArmed) return;
     var instruction = String(cmd || "");
+    if (!instruction.trim()) return;
     var src = String(material || "");
     if (!instruction) { hint("⚠ 未收到指令，请回总控台填写后重新提交"); return; }
     if (stage === 1) { prepareInstruction(skillKey, instruction, false, ""); return; }
@@ -552,8 +560,9 @@
        带 runId 的普通指令维持原样，只作用于本轮任务。 */
     if (d.runId && runId && d.runId !== runId) return;
     if (d.type === "start") {
-      /* 若 boot 已从 localStorage 自举弹起闸门，忽略总线重复 start，避免重置用户正在核对的指令 */
-      if (armedByBoot && pendingStart) return;
+      /* gateArmed 在 prepareInstruction 里统一置位、放行后也不清；重复 start 一律忽略。
+         比旧的 (armedByBoot && pendingStart) 更严密——pendingStart 放行后会被清空导致漏判。 */
+      if (gateArmed) return;
       prepareAndRun(d.skillKey, d.cmd, d.material);
     }
     else if (d.type === "compute") {
