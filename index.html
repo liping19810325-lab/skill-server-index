@@ -8078,6 +8078,8 @@ async function sendMessage(autoSourceText) {
             bodyObj = _relayBody;
             fetchUrl = window.mfRelayBase + "/api/ai/stream";
             fetchHeaders = { "Content-Type":"application/json" };
+            /* 自诊断：明确告诉用户本次走的是中转 SSE（能优雅停止），便于排查 Failed to fetch */
+            try{ append("🔗 自动化本机算力已走中转：" + window.mfRelayBase + " · jobId=" + window.__mfRelayJobId, "tip"); }catch(e){}
         }
     } else {
         fetchUrl = inpEndpoint.value.trim();
@@ -8247,6 +8249,12 @@ async function sendMessage(autoSourceText) {
     } catch (e) {
         console.error(e);
         if(e.name !== "AbortError"){
+            /* 自诊断：Failed to fetch 时明确报告请求目标与 relay 状态，一眼定位链路 */
+            try{
+                var _diagUrl = (typeof fetchUrl!=="undefined" ? String(fetchUrl) : "?");
+                var _relayOn = !!(window.mfRelayEnabled && window.mfRelayBase);
+                append("🔍 诊断：请求目标=" + _diagUrl + " ｜ 走中转=" + (_relayOn?"是":"否") + " ｜ 模式=" + (typeof computeMode!=="undefined"?computeMode:"?") + " ｜ 错误=" + e.name, "tip");
+            }catch(e2){}
             append(`❌ 请求异常：${e.message}`, "err");
             /* 非用户停止的异常（网络/模型/超时）→ 记下原因，finally 里转成"确认后续写"，绝不自动乱写 */
             mfInterruptReason = String((e && e.message) || "请求异常").slice(0, 100);
@@ -9238,6 +9246,6 @@ if(document.readyState === "loading"){
 <script src="./mf-compute-bridge.js"></script>
 <script src="./xh-console-btn.js"></script>
 <script src="./xh-voice.js"></script>
-<script src="./mf-stage.js?v=13"></script>
+<script src="./mf-stage.js?v=14"></script>
 </body>
 </html>
