@@ -8055,37 +8055,40 @@ async function sendMessage(autoSourceText) {
            彻底解除人为上限（长剧本/全剧提示词不再被截在前2集）；关闭时才发送手动数字。 */
         bodyObj = { model: localModelName || "local", messages:messagesArr, temperature, top_p, stream:true, ...mfThinkingFields() };
         if(!tokenAutoEnabled()) bodyObj.max_tokens = max_tokens;
-        /* ★ B 方案（自动化·本机算力走中转）：总控台下发 mfRelayBase 时，把请求改走
-           本机中转的 SSE 端点。中转插在链路里，停止时 /api/ai/cancel 能 shutdown
-           「中转 → 本机 Strata」这段回环 socket，让 Strata 立即停（直连公网隧道做不到）。
-           手动网页 mfRelayEnabled 不存在 → 整段跳过，仍按原样直连，零影响。
-           注意：不传 endpoint，让中转用它配置的本机回环目标（127.0.0.1:8080），
-           绝不传公网隧道域名——否则 cancel 断的是 CF 段，Strata 无感知。 */
-        if(window.mfRelayEnabled && window.mfRelayBase){
-            var _thinking = {};
-            ["chat_template_kwargs","reasoning_budget_tokens","thinking_budget_tokens"].forEach(function(k){
-                if(Object.prototype.hasOwnProperty.call(bodyObj,k)) _thinking[k] = bodyObj[k];
-            });
-            var _lh = mfLocalHeaders();
-            var _rkey = _lh.Authorization ? String(_lh.Authorization).replace(/^Bearer\s+/i, "") : "";
-            window.__mfRelayJobId = "mf" + Date.now() + "_" + Math.random().toString(36).slice(2,10);
-            var _relayBody = {
-                key:_rkey, model:(localModelName || "local"), messages:messagesArr,
-                temperature:temperature, top_p:top_p,
-                jobId:window.__mfRelayJobId, extra_fields:_thinking
-            };
-            if(!tokenAutoEnabled()) _relayBody.max_tokens = max_tokens;
-            bodyObj = _relayBody;
-            fetchUrl = window.mfRelayBase + "/api/ai/stream";
-            fetchHeaders = { "Content-Type":"application/json" };
-            /* 自诊断：明确告诉用户本次走的是中转 SSE（能优雅停止），便于排查 Failed to fetch */
-            try{ append("🔗 自动化本机算力已走中转：" + window.mfRelayBase + " · jobId=" + window.__mfRelayJobId, "tip"); }catch(e){}
-        }
     } else {
         fetchUrl = inpEndpoint.value.trim();
         fetchHeaders = { "Content-Type":"application/json", "Authorization":`Bearer ${inpKey.value.trim()}` };
         /* 第三方API / 漫流算力：上下文长度跟随所选模型（自适应），不再发送 max_tokens */
         bodyObj = { model:inpModel.value.trim(), messages:messagesArr, temperature, top_p, stream:true };
+    }
+    /* ★ B 方案（自动化·本机算力走中转 SSE）：提到三种模式分支之外统一执行，
+       避免因 computeMode 被本地 localStorage 旧值覆盖而跳过 relay —— 这正是"配了中转却
+       没走中转、cancelled=0、三个停止全无效"的根因。
+       触发条件只有 URL 带 mfRelay（=总控台自动化任务且配了中转地址）；手动网页无此参数，
+       window.mfRelayEnabled 不存在 → 整段跳过，零影响。
+       中转用它配置的本机回环目标(127.0.0.1:8080)，不传公网域名，cancel 才能断本机型。 */
+    if(window.mfRelayEnabled && window.mfRelayBase){
+        var _thinking = {};
+        ["chat_template_kwargs","reasoning_budget_tokens","thinking_budget_tokens"].forEach(function(k){
+            if(Object.prototype.hasOwnProperty.call(bodyObj,k)) _thinking[k] = bodyObj[k];
+        });
+        /* key：优先本机算力配置的 key；api 模式下取当前 profile 的 key，保证鉴权不丢 */
+        var _rkey = "";
+        try{
+            var _lh = mfLocalHeaders();
+            if(_lh && _lh.Authorization) _rkey = String(_lh.Authorization).replace(/^Bearer\s+/i,"");
+        }catch(e){}
+        window.__mfRelayJobId = "mf" + Date.now() + "_" + Math.random().toString(36).slice(2,10);
+        var _relayBody = {
+            key:_rkey, model:(localModelName || (typeof inpModel!=="undefined"?inpModel.value.trim():"") || "local"),
+            messages:messagesArr, temperature:temperature, top_p:top_p,
+            jobId:window.__mfRelayJobId, extra_fields:_thinking
+        };
+        if(!tokenAutoEnabled()) _relayBody.max_tokens = max_tokens;
+        bodyObj = _relayBody;
+        fetchUrl = window.mfRelayBase + "/api/ai/stream";
+        fetchHeaders = { "Content-Type":"application/json" };
+        try{ append("🔗 自动化算力已走中转：" + window.mfRelayBase + " · jobId=" + window.__mfRelayJobId, "tip"); }catch(e){}
     }
     /* ★ 自动化输出预算（统一算力方案·A）：仅自动化网页（?mfStage）注入了 mfComputeBudget，
        手动打开网页时该函数不存在，typeof 判空跳过——手动用户/其他租户零影响。
@@ -9246,6 +9249,6 @@ if(document.readyState === "loading"){
 <script src="./mf-compute-bridge.js"></script>
 <script src="./xh-console-btn.js"></script>
 <script src="./xh-voice.js"></script>
-<script src="./mf-stage.js?v=14"></script>
+<script src="./mf-stage.js?v=15"></script>
 </body>
 </html>
