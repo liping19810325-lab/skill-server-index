@@ -3183,6 +3183,14 @@ var StageConductor=(function(){
         if(d.text&&d.stage){S.artifacts[d.stage]=String(d.text);}
         onStageDone(d.stage);
       }
+      else if(d.type==='stage_error'){
+        /* 网页侧生成失败（如算力未连通 Failed to fetch）：停掉演出并明确提示，
+           绝不让流程静默卡死或误当成完成。子网页已自行清掉断点续写态。 */
+        pushLog('AUTO','阶段'+(d.stage||S.step)+'失败：'+(d.reason||'生成异常')+'（已停止自动续写）','bad');
+        var sh=$('stageHint');if(sh)sh.textContent='⚠ 阶段'+(d.stage||S.step)+'失败：'+(d.reason||'生成异常')+' · 请检查算力后重新提交';
+        stop(false);
+        toast('阶段生成失败，已停止：'+(d.reason||'生成异常'));
+      }
     }
     if(bus)bus.onmessage=function(e){onCmd(e.data);};
     window.addEventListener('storage',function(e){

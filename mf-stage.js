@@ -1,16 +1,17 @@
 /* ============================================================
-   漫流 · 自动化遥控器 (mf-stage.js)  v7
+   漫流 · 自动化遥控器 (mf-stage.js)  v8
    ------------------------------------------------------------
    · 仅当网页被总控台以 ?mfStage=1..5 打开时激活，人工操作零影响
-   · 总控台 = 遥控器，只发「加载技能 + 生成 / 停止 / 算力」指令
-   · 本网页 = 真实作业现场：用原网页自带的 loadSkill / sendMessage
-     真实流式吐字；正文留在原网页 chatBox 里
-   · v7 关键修复：指令必须写进原网页 userInput 再调 sendMessage()
-     ——sendMessage 的参数是「已附带文字」，不是指令；旧版把提示词
-       塞进参数、却把输入框清空，导致阶段①空输入报错。
-   · v7 新增：阶段②③自动把上阶段产物载入「+载入文件TXT」；
-     阶段②生成前弹画风闸门（参考图 / 27 种预选画风二选一）。
-   · v6 沿用：算力档位双向同步（打开时套用总控台档位，手动切即上报）。
+   · 总控台 = 遥控器；本网页 = 真实作业现场（原网页 loadSkill / sendMessage）
+   · v8 核心①：指令确认闸门——写入指令后不立即生成，弹面板让用户核对指令框；
+     自动化轮询检测到「指令窗口确有指令」后给 15 秒宽限（用户可改指令/暂停/
+     点确认立即开始），才自动点开始。杜绝「来不及操作就被抢跑」。
+   · v8 核心②：清断点续写污染——进新项目前清 mfClarifyPending / mfResumeMode /
+     mfAutoContinue / mfTurnSnapshot 等，让原网页当「全新任务」而非「老项目中途续写」。
+   · v8 核心③：失败保护——Failed to fetch / 生成已中断 时不自动确认续写，
+     立即停掉原网页自动续写、回报总控台 stage_error，杜绝死循环。
+   · v7 沿用：指令写进 userInput；阶段②③载入上阶段产物 TXT；阶段②画风检测。
+   · v6 沿用：算力档位双向同步。
    ============================================================ */
 (function () {
   "use strict";
@@ -24,6 +25,8 @@
   var parentWin = (window.parent && window.parent !== window) ? window.parent : null;
   var paused = false, stopped = false, finished = false;
   var watchTimer = null, doneSent = false, gateTimer = null, pendingStart = null;
+  var gateReadySince = 0, chatBaseLen = 0;
+  var GATE_GRACE_MS = 15000;   /* 指令就绪后的确认宽限：给用户核对/改指令的时间 */
   var TITLES = {
     1: "项目1 · 剧本正文", 2: "项目2 · 美术资产提示词", 3: "项目3 · 全剧生视频提示词",
     4: "导演画布 · 生图与生视频", 5: "AI剪辑台 · 视频上轨道"
@@ -126,14 +129,19 @@
       ".mfStageBar button{background:#0b2231;border:1px solid #1c5a72;color:#a9e6dd;border-radius:6px;",
       " padding:5px 12px;font-size:12px;cursor:pointer}.mfStageBar button:hover{border-color:#2fd6b0;color:#d6fff8}",
       ".mfStageBar button.pri{background:#136b6b;border-color:#2fd6b0;color:#eafffb}",
-      /* 画风闸门面板 */
-      ".mfGate{position:fixed;right:18px;top:56px;width:330px;z-index:99979;display:none;",
+      /* 确认闸门面板 */
+      ".mfGate{position:fixed;right:18px;top:56px;width:360px;z-index:99979;display:none;",
       " background:#0a1c28;border:1px solid #3a7a90;border-radius:12px;padding:14px 15px;",
       " box-shadow:0 10px 40px rgba(0,0,0,.55);color:#d6fff8;",
       " font:13px/1.65 -apple-system,'PingFang SC',system-ui,sans-serif}",
       ".mfGate.on{display:block}",
       ".mfGate .gt{font-weight:600;color:#ffd98a;margin-bottom:6px}",
       ".mfGate .gb{color:#bfe3ee;font-size:12px}",
+      ".mfGate .gcmd{margin:8px 0;padding:8px 10px;background:#06121c;border:1px solid #1c5a72;",
+      " border-radius:7px;font-size:12px;color:#9fe6d8;max-height:96px;overflow:auto;word-break:break-all}",
+      ".mfGate .gstate{margin:6px 0;font-size:12px;padding:5px 9px;border-radius:6px;background:#0d2f39;color:#8fd9cf}",
+      ".mfGate .gstate.wait{background:#3a2a12;color:#ffcf7a}",
+      ".mfGate .gstate.err{background:#3a1414;color:#ff9c9c;border:1px solid #7a2424}",
       ".mfGate ol{margin:8px 0 10px;padding-left:18px;color:#bfe3ee;font-size:12px}",
       ".mfGate .gfile{margin:8px 0;padding:6px 9px;background:#0d2f39;border:1px solid #1c5a72;",
       " border-radius:7px;font-size:11px;color:#8fd9cf;word-break:break-all}",
@@ -167,17 +175,19 @@
     document.getElementById("mfStageStop").onclick = function () { doStop(); };
     document.getElementById("mfStageBack").onclick = function () { signal("back"); };
 
-    /* 画风闸门面板（阶段②才有内容，其它阶段不显示） */
+    /* 指令确认闸门面板 */
     var gate = document.createElement("div");
     gate.className = "mfGate"; gate.id = "mfGate";
     gate.innerHTML =
-      '<div class="gt">🎨 阶段② · 请先定画风</div>' +
-      '<div class="gb">为了让全剧资产提示词自带统一画风，请二选一：</div>' +
-      '<ol><li>点原网页【🖼 上传画风参考图】上传参考图（最多 3 张）；</li>' +
-      '<li>或在原网页【🎨 画风预选】的 2D / 3D / 真人 共 27 种里选一种。</li></ol>' +
-      '<div class="gfile" id="mfGateFile"></div>' +
-      '<button class="gBtn" id="mfGateGo">✓ 已选好，继续自动化</button>' +
-      '<button class="gBtn ghost" id="mfGateSkip">暂不选画风，直接生成</button>';
+      '<div class="gt" id="mfGateTitle">🎯 请确认指令</div>' +
+      '<div class="gb" id="mfGateDesc">指令已同步到创作台指令窗口，请核对无误；也可直接在指令框修改。</div>' +
+      '<div class="gcmd" id="mfGateCmd"></div>' +
+      '<div class="gstate" id="mfGateState">⏳ 等待指令同步…</div>' +
+      '<div class="gfile" id="mfGateFile" style="display:none"></div>' +
+      '<ol id="mfGateStyle" style="display:none"><li>点原网页【🖼 上传画风参考图】上传（最多 3 张）；</li>' +
+      '<li>或在【🎨 画风预选】2D / 3D / 真人 共 27 种里选一种。</li></ol>' +
+      '<button class="gBtn" id="mfGateGo">✓ 确认无误，立即开始</button>' +
+      '<button class="gBtn ghost" id="mfGateSkip" style="display:none">暂不选画风，直接生成</button>';
     document.body.appendChild(gate);
     document.getElementById("mfGateGo").onclick = function () { releaseGate(); };
     document.getElementById("mfGateSkip").onclick = function () { releaseGate(true); };
@@ -213,14 +223,12 @@
     signal("stop");
   }
 
-  /* ================= v7 新增：指令 / 文件 / 画风闸门 ================= */
+  /* ================= v8：指令 / 文件 / 确认闸门 / 失败保护 ================= */
 
-  /* 从剧本正文里提取剧名，用于产物文件名 */
   function dramaTitle(text) {
     var m = String(text || "").match(/《([^》\n]{2,40})》/);
     return m ? m[1] : "";
   }
-  /* 阶段③只要「剧本正文」：优先认明确的正文标题；找不到就整篇带上，绝不丢内容 */
   function scriptOnly(text) {
     var s = String(text || "");
     var m = s.match(/(?:^|\n)[ \t#*>]{0,4}(?:全剧)?剧本正文(?:[ \t]*[:：]?[ \t]*|$)/);
@@ -228,7 +236,6 @@
     if (m && m.index + m[0].length < s.length) return s.slice(m.index).trim();
     return s;
   }
-  /* 把上阶段产物写进原网页 fileStore，等价于人工点「+载入文件TXT」选了这个 TXT */
   function attachTxt(name, text) {
     var expr = 'try{'
       + 'fileStore=[{name:' + JSON.stringify(name) + ',content:' + JSON.stringify(String(text || "")) + ',checked:true}];'
@@ -236,85 +243,147 @@
       + 'if(typeof saveLiveSession==="function")saveLiveSession();'
       + '}catch(e){console.error("mf attach txt:",e);}';
     callPage(expr);
-    hint("已载入上阶段产物：" + name);
   }
-  /* 检测用户是否已上传参考图或选定画风（两类都是原网页顶层词法变量/函数） */
+
+  /* 读原网页指令框的真实内容（mfInputVal 兼顾 mfTurnCmd 回退） */
+  function liveCmd() {
+    return String(callPage('typeof mfInputVal==="function"?mfInputVal():""') || "");
+  }
+  function readChat() {
+    return String(callPage('(function(){var c=document.getElementById("chatBox");return c?(c.innerText||c.textContent||""):"";})()') || "");
+  }
   function styleChosen() {
     var picked = 0, refs = 0;
     try { picked = Number(callPage('typeof selectedStylePresets==="function"?selectedStylePresets().length:0')) || 0; } catch (e) {}
     try { refs = Number(callPage('typeof refImages!=="undefined"&&refImages?refImages.length:0')) || 0; } catch (e) {}
     return picked > 0 || refs > 0;
   }
-  function releaseGate(skip) {
-    if (!pendingStart) return;
-    if (gateTimer) { clearInterval(gateTimer); gateTimer = null; }
-    var g = document.getElementById("mfGate"); if (g) g.classList.remove("on");
-    var p = pendingStart; pendingStart = null;
-    if (skip) hint("未选画风 · 按当前技能直接生成");
-    doGenerate(p.skillKey, p.instruction);
-  }
-  function showStyleGate(p, fileName) {
-    pendingStart = p;
-    var g = document.getElementById("mfGate");
-    if (g) {
-      var f = document.getElementById("mfGateFile");
-      if (f) f.textContent = "📄 已自动载入：" + fileName;
-      g.classList.add("on");
-    }
-    hint("等待你选画风（参考图 / 27 种预选二选一）· 选好自动继续");
-    /* 已选过则直接放行；未选则轮询，暂停/停止时不推进 */
-    if (styleChosen()) { setTimeout(function () { if (pendingStart) releaseGate(); }, 600); return; }
-    if (gateTimer) clearInterval(gateTimer);
-    gateTimer = setInterval(function () {
-      if (stopped) { if (gateTimer) clearInterval(gateTimer); gateTimer = null; return; }
-      if (paused) return;
-      if (styleChosen()) {
-        if (gateTimer) clearInterval(gateTimer); gateTimer = null;
-        hint("画风已选定 · 正在代点生成…");
-        setTimeout(function () { if (pendingStart) releaseGate(); }, 700);
-      }
-    }, 1000);
+
+  /* ★ 核心②：把原网页的「断点续写 / 中断确认 / 自动续写 / 轮次快照」全部清干净，
+     让它把本次指令当成全新任务开局，而不是老项目中途续写。 */
+  function cleanResumeState() {
+    var expr = 'try{'
+      + 'if(typeof stopGenerate==="function")stopGenerate(true);'
+      + 'if(typeof mfClarifyPending!=="undefined")mfClarifyPending=null;'
+      + 'if(typeof mfResumeMode!=="undefined")mfResumeMode=false;'
+      + 'if(typeof mfResumeDom!=="undefined")mfResumeDom=null;'
+      + 'if(typeof mfResumeUserNote!=="undefined")mfResumeUserNote="";'
+      + 'if(typeof mfResumeHoldAfter!=="undefined")mfResumeHoldAfter=false;'
+      + 'if(typeof mfAutoContinue!=="undefined")mfAutoContinue=null;'
+      + 'if(typeof mfScriptGoal!=="undefined")mfScriptGoal=null;'
+      + 'if(typeof mfTurnSnapshot!=="undefined")mfTurnSnapshot=null;'
+      + 'if(typeof mfTurnCmd!=="undefined")mfTurnCmd="";'
+      + 'if(typeof mfSkillPendingCmd!=="undefined")mfSkillPendingCmd=null;'
+      + '}catch(e){console.error("mf clean state:",e);}';
+    callPage(expr);
   }
 
-  /* ★ 真正的「代人点生成」：把指令写进原网页输入框，再调它自己的 sendMessage。
-     sendMessage(autoSourceText) 的参数是「已附带文字」而非指令，所以必须走输入框。 */
-  function doGenerate(skillKey, instruction) {
+  /* ★ 核心①第一步：清污染 → loadSkill → 写指令到指令框，但「不点开始」 */
+  function prepareInstruction(skillKey, instruction, needStyle, fileName) {
     if (stopped) return;
+    var want = String(instruction || "");
+    pendingStart = { skillKey: skillKey, instruction: want, needStyle: !!needStyle, fileName: fileName || "" };
+    gateReadySince = 0;
+    dot("pause");
+    /* 算力兜底：占位档时套用总控台已配档位 */
     var cur = readMode();
-    if (cur === "manflow" && consoleMode && consoleMode !== "manflow") {
-      applyMode(consoleMode); cur = readMode();
-    }
+    if (cur === "manflow" && consoleMode && consoleMode !== "manflow") { applyMode(consoleMode); cur = readMode(); }
     if (cur === "manflow") {
       hint("⚠ 当前是「漫流算力」占位档，无法真正生成；请在左栏切到本机算力 / 第三方API（会自动同步总控台）");
     }
-    hint("总控台已代点生成 · " + (TITLES[stage] || ""));
-    dot("");
-    var expr = '(async function(){'
-      + 'try{if(typeof stopGenerate==="function")stopGenerate(true);}catch(e){}'
-      + 'if(typeof loadSkill==="function"){try{await loadSkill(' + JSON.stringify(String(skillKey || "")) + ');}catch(e){console.error("mf loadSkill:",e);}}'
-      /* 指令写进原网页输入框；同时补上轮次快照，中断续写也拿得到原话 */
-      + 'if(typeof userInput!=="undefined"&&userInput){userInput.value=' + JSON.stringify(String(instruction || "")) + ';}'
-      + 'try{mfTurnCmd=' + JSON.stringify(String(instruction || "")) + ';'
-      + 'mfTurnSnapshot={cmd:' + JSON.stringify(String(instruction || "")) + ',stagePrepOnly:false,stages:[],skillKey:' + JSON.stringify(String(skillKey || "")) + ',at:Date.now()};}catch(e){}'
-      /* 与人工点「开始」同一入口；跳过开工对齐探测，避免无人值守时被理解稿卡住 */
-      + 'if(typeof sendMessage==="function"){try{sendMessage();}catch(e){console.error("mf auto send:",e);}}'
-      + '})()';
-    callPage(expr);
-    hint("原网页正在真实流式生成 · 可随时暂停/停止");
-    watchGeneration();
+    cleanResumeState();
+    /* 只把指令写进指令框（让闸门检测到「指令已同步」）。loadSkill 延后到确认放行后：
+       阶段②必须先选好画风，loadSkill 才能带上画风预选参数去请求技能。 */
+    callPage('if(typeof userInput!=="undefined"&&userInput){userInput.value=' + JSON.stringify(want) + ';}');
+    paintGate("", false, false, 0);
+    var g = document.getElementById("mfGate"); if (g) g.classList.add("on");
+    hint("请核对指令框 · 检测到指令同步后自动开始");
+    if (gateTimer) clearInterval(gateTimer);
+    gateTimer = setInterval(tickGate, 700);
+    tickGate();
   }
 
-  /* 总控台下发 start：阶段①用总控台提示词；②③用固定指令 + 上阶段产物 TXT */
-  function autoGenerate(skillKey, cmd, material) {
+  function paintGate(cmd, cmdOK, styleOK, left) {
+    var t = document.getElementById("mfGateTitle");
+    var d = document.getElementById("mfGateDesc");
+    var c = document.getElementById("mfGateCmd");
+    var st = document.getElementById("mfGateState");
+    var f = document.getElementById("mfGateFile");
+    var sy = document.getElementById("mfGateStyle");
+    var sk = document.getElementById("mfGateSkip");
+    var p = pendingStart || {};
+    if (t) t.textContent = '🎯 阶段' + stage + ' · 请确认指令';
+    if (d) d.textContent = '自动化已把指令写入创作台指令窗口，请核对；要改就直接改指令框，改完点「立即开始」。';
+    if (c) c.textContent = cmd || p.instruction || "";
+    if (f) { if (p.fileName) { f.style.display = ""; f.textContent = "📄 已自动载入：" + p.fileName; } else f.style.display = "none"; }
+    if (sy) sy.style.display = p.needStyle ? "" : "none";
+    if (sk) sk.style.display = p.needStyle ? "" : "none";
+    if (st) {
+      if (!cmdOK) { st.className = "gstate wait"; st.textContent = "⏳ 等待指令同步到指令窗口…"; }
+      else if (p.needStyle && !styleOK) { st.className = "gstate wait"; st.textContent = "✓ 指令已同步 · ⏳ 请在创作台选画风（参考图 / 27 种预选）"; }
+      else if (left > 0) { st.className = "gstate"; st.textContent = "✓ 指令已同步 · " + left + " 秒后自动开始（可点「立即开始」跳过等待）"; }
+      else { st.className = "gstate"; st.textContent = "✓ 指令已确认 · 正在代点开始…"; }
+    }
+  }
+
+  /* ★ 核心①第二步：轮询检测「指令窗口确有指令」→ 宽限后自动放行 */
+  function tickGate() {
+    if (!pendingStart || stopped) return;
+    if (paused) return;
+    var cmd = liveCmd();
+    var cmdOK = !!cmd.trim();
+    var styleOK = !pendingStart.needStyle || styleChosen();
+    if (!cmdOK) { gateReadySince = 0; paintGate(cmd, false, styleOK, 0); return; }
+    if (!styleOK) { gateReadySince = 0; paintGate(cmd, true, false, 0); return; }
+    if (!gateReadySince) gateReadySince = Date.now();
+    var left = Math.ceil((GATE_GRACE_MS - (Date.now() - gateReadySince)) / 1000);
+    paintGate(cmd, true, true, Math.max(0, left));
+    if (left <= 0) releaseGate();
+  }
+
+  /* 用户点确认 / 宽限到 → 以指令框当前内容为准真正开始 */
+  function releaseGate(skipStyle) {
+    if (!pendingStart) return;
+    var cmd = liveCmd();
+    if (!cmd.trim()) { hint("⚠ 指令框为空，请先在创作台指令框填写指令"); return; }
+    if (pendingStart.needStyle && !skipStyle && !styleChosen()) {
+      hint("⚠ 请先在创作台上传画风参考图或选一种画风"); return;
+    }
+    var p = pendingStart; pendingStart = null;
+    if (gateTimer) { clearInterval(gateTimer); gateTimer = null; }
+    var g = document.getElementById("mfGate"); if (g) g.classList.remove("on");
+    fireGenerate(p.skillKey, cmd);
+  }
+
+  /* ★ 真正代人点开始：先加载技能（阶段②此时画风已选好），再把指令写回框内、调 sendMessage。
+     不再塞参数、不再注入 mfTurnSnapshot——避免原网页误判成断点续写。 */
+  function fireGenerate(skillKey, cmd) {
+    if (stopped) return;
+    chatBaseLen = readChat().length;   /* 记录基线，只检测本轮新增的失败文本 */
+    hint("已确认指令 · 正在加载技能并代点开始…");
+    dot("");
+    var expr = '(async function(){'
+      + 'if(typeof loadSkill==="function"){try{await loadSkill(' + JSON.stringify(String(skillKey || "")) + ');}catch(e){console.error("mf loadSkill:",e);}}'
+      + 'if(typeof userInput!=="undefined"&&userInput){userInput.value=' + JSON.stringify(cmd) + ';}'
+      + 'if(typeof sendMessage==="function"){try{await sendMessage();}catch(e){console.error("mf auto send:",e);}}'
+      + '})()';
+    /* 等 loadSkill + sendMessage 真正启动后再开始轮询，避免技能加载期间误判完成 */
+    var pr = callPage(expr);
+    if (pr && typeof pr.then === "function") {
+      try { pr.then(function () { watchGeneration(); }, function () { watchGeneration(); }); }
+      catch (e) { setTimeout(watchGeneration, 1200); }
+    } else {
+      setTimeout(watchGeneration, 1200);
+    }
+  }
+
+  /* 总控台下发 start */
+  function prepareAndRun(skillKey, cmd, material) {
     if (!isText) return;
     var instruction = String(cmd || "");
     var src = String(material || "");
-    dot("");
-    if (stage === 1) {
-      if (!instruction) hint("⚠ 总控台未下发指令，请在总控台提示词窗填写后重新提交");
-      doGenerate(skillKey, instruction);
-      return;
-    }
+    if (!instruction) { hint("⚠ 未收到指令，请回总控台填写后重新提交"); return; }
+    if (stage === 1) { prepareInstruction(skillKey, instruction, false, ""); return; }
     /* 阶段②③：先把上阶段产物落到「+载入文件TXT」 */
     var title = dramaTitle(src);
     var fileName = stage === 2
@@ -326,20 +395,34 @@
       return;
     }
     attachTxt(fileName, payload);
-    if (stage === 2) {
-      showStyleGate({ skillKey: skillKey, instruction: instruction }, fileName);
-    } else {
-      doGenerate(skillKey, instruction);
-    }
+    prepareInstruction(skillKey, instruction, stage === 2, fileName);
   }
 
-  /* 轮询原网页生成状态：isGenerating() true→false 视为完成 */
+  /* ★ 核心③：轮询生成状态 + 失败保护（失败时不自动确认续写） */
   function watchGeneration() {
     if (watchTimer) clearInterval(watchTimer);
     var t0 = Date.now();
     watchTimer = setInterval(function () {
       if (stopped || finished) { clearInterval(watchTimer); watchTimer = null; return; }
       if (paused) return;
+      var fresh = readChat().slice(chatBaseLen);
+      /* 失败关键字：算力未连通 / 生成中断 → 立即停，不自动确认续写 */
+      if (/请求异常|Failed to fetch|生成已中断|开工前先跟你确认/.test(fresh)) {
+        clearInterval(watchTimer); watchTimer = null;
+        stopped = true;
+        callPage('try{'
+          + 'if(typeof stopGenerate==="function")stopGenerate(true);'
+          + 'if(typeof mfClarifyPending!=="undefined")mfClarifyPending=null;'
+          + 'if(typeof mfAutoContinue!=="undefined")mfAutoContinue=null;'
+          + 'if(typeof mfResumeMode!=="undefined")mfResumeMode=false;'
+          + '}catch(e){}');
+        dot("stop");
+        hint("⚠ 算力请求失败（Failed to fetch），已停止自动续写，请检查算力后回总控台重试");
+        var st = document.getElementById("mfGateState");
+        if (st) { st.className = "gstate err"; st.textContent = "⚠ 算力请求失败（Failed to fetch），已停止自动续写。请检查本机算力 / 第三方API 后回总控台重试。"; }
+        signal("stage_error", { stage: stage, reason: "Failed to fetch / 算力未连通" });
+        return;
+      }
       var generating = false;
       try { generating = !!callPage('typeof isGenerating==="function" && isGenerating()'); } catch (e) {}
       var text = "";
@@ -362,7 +445,7 @@
     if (!d || d.__mfStage !== 1) return;
     if (d.from === 'bus' && d.stage && d.stage !== stage) return;
     if (d.runId && runId && d.runId !== runId) return;
-    if (d.type === "start") { autoGenerate(d.skillKey, d.cmd, d.material); }
+    if (d.type === "start") { prepareAndRun(d.skillKey, d.cmd, d.material); }
     else if (d.type === "compute") {
       if (d.mode) { consoleMode = normalizeMode(d.mode); applyMode(d.mode); }
     }
