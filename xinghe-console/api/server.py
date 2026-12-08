@@ -9,9 +9,11 @@ import hmac
 import ipaddress
 import json
 import os
+import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -29,6 +31,24 @@ from core.platform_access import GuideAccess
 from core.tenant import (
     ADMIN_ID, DEFAULT_ID, TenantError, is_admin, new_client_id, resolve_tenant, scope_guard,
 )
+
+def drama_title(prompt: str, state_title: str = "") -> str:
+    """从用户输入指令里提取剧名，供三产物 / 画布 / 剪辑台的项目名共用。
+
+    优先取书名号《…》里的剧名（人工习惯写法，如「用《凡人修仙传》做一集」）；
+    没有书名号时退回 state.title，再退回指令首句去掉常见动词前缀，保证多项目可分辨。
+    """
+    s = (prompt or "").strip()
+    m = re.search(r"《([^》]{1,40})》", s)
+    if m:
+        return m.group(1).strip()
+    if (state_title or "").strip():
+        return state_title.strip()
+    # 无书名号：取首句前 24 字做剧名，去掉句首常见指令前缀
+    head = re.split(r"[。！？\n，,]", s)[0].strip()[:24]
+    head = re.sub(r"^(帮我|请|用|做|生成|创作|写一个?|来一?[集部段])+", "", head).strip()
+    return head or "未命名剧目"
+
 
 CONFIG_PATH = os.getenv("XINGHE_CONFIG", str(Path(__file__).parent.parent / "config" / "base.yaml"))
 config = Config.load(CONFIG_PATH)
@@ -80,9 +100,10 @@ async def auth_guard(request: Request, call_next):
     path = request.url.path
     public = {"/health", "/dashboard", "/docs", "/openapi.json", "/redoc"}
     is_public = path in public or path.startswith("/docs/")
-    # 身份解析（含签名校验）：公开路径也要解析，/api/identity 才能回显真实 client_id
+    # 身份解析（含签名校验）：公开路径也要解析，/api/identity 才能回显真实 client_id。
+    # /api/identity 是握手入口：允许浏览器拿本地裸 id 来换签名身份，其他接口一律要签名。
     try:
-        tid, adm = resolve_tenant(request)
+        tid, adm = resolve_tenant(request, allow_bare=(path == "/api/identity"))
     except TenantError as e:
         return JSONResponse(status_code=403, content={"detail": str(e)})
     # config 里的 auth_token 也视为管理员凭据（兼容 v0.6 配置方式）
@@ -252,6 +273,7 @@ async def studio_inbox(request: Request, run_id: str):
         "rev": _inbox_rev(state, run),
         "prompt": run.get("prompt", ""),
         "title": state.get("title", ""), "style": state.get("style", ""),
+        "drama": drama_title(run.get("prompt", ""), state.get("title", "")),
         # 十工位产物
         "premise": state.get("premise", {}), "outline": state.get("outline", {}),
         "setting": state.get("setting", {}), "episodes": state.get("episodes", []),
@@ -314,6 +336,8 @@ class RunIn(BaseModel):
     options: dict = Field(default_factory=dict)
     plan: dict | None = None
     priority: int = 0
+    with_studio_skills: bool = True   # 第一阶段：用三个真实 Skill 复刻人工三产物（manju_auto 默认开）
+    web_perform: bool = False         # 网页演出模式：总控台提交只登记不生成，生成全由网页确认后驱动
 
 
 class PlanIn(BaseModel):
@@ -369,6 +393,26 @@ class GuideSecretIn(BaseModel):
 
 class RedoIn(BaseModel):
     station: str = ""
+
+
+class ArtifactEditIn(BaseModel):
+    kind: str
+    content: Any
+    note: str = ""
+
+
+class ArtifactRestoreIn(BaseModel):
+    version: int
+
+
+class RegenerateIn(BaseModel):
+    from_station: str = ""
+    kinds: list[str] | None = None
+
+
+class ProjectIn(BaseModel):
+    name: str = ""
+    structure: dict = Field(default_factory=dict)
 
 
 _MARK = "••••••"
@@ -540,10 +584,56 @@ class ComputeShareIn(BaseModel):
     payload: dict = Field(default_factory=dict)
 
 
+class ComputePassIn(BaseModel):
+    passphrase: str = ""
+
+
+def _require_compute_pass(request: Request, tid: str) -> None:
+    """设了访问口令的租户，读/写算力配置都必须带正确口令。未设口令的租户
+    直接放行——其他用户不设口令时行为完全不变。"""
+    rec = compute_share.pass_status(tid)
+    if not rec.get("enabled"):
+        return
+    supplied = request.headers.get("x-compute-pass", "")
+    if not compute_share.verify_pass(tid, supplied):
+        raise HTTPException(status_code=403, detail="算力配置已加密：需要访问口令")
+
+
+@app.get("/api/compute/pass")
+async def get_compute_pass(request: Request):
+    """查询本租户是否设置了算力访问口令（不回显口令本身）。"""
+    tid, adm = tenant_of(request)
+    return compute_share.pass_status(tid)
+
+
+@app.post("/api/compute/pass")
+async def set_compute_pass(request: Request, body: ComputePassIn):
+    """设置/更换算力访问口令。重启不明文存储，只存 salt+hash。"""
+    tid, adm = tenant_of(request)
+    # 已有口令时，更换需先验证旧口令，防止拿到身份的人改口令接管
+    if compute_share.pass_status(tid).get("enabled"):
+        if not compute_share.verify_pass(tid, request.headers.get("x-compute-pass", "")):
+            raise HTTPException(status_code=403, detail="旧口令不正确")
+    if len(body.passphrase or "") < 4:
+        raise HTTPException(status_code=400, detail="口令至少 4 位")
+    return compute_share.set_pass(tid, body.passphrase)
+
+
+@app.delete("/api/compute/pass")
+async def clear_compute_pass(request: Request):
+    """取消算力访问口令：需带正确口令。"""
+    tid, adm = tenant_of(request)
+    if not compute_share.verify_pass(tid, request.headers.get("x-compute-pass", "")):
+        raise HTTPException(status_code=403, detail="口令不正确")
+    compute_share.clear_pass(tid)
+    return {"ok": True}
+
+
 @app.get("/api/compute/share")
 async def get_compute_share(request: Request):
     """三网页共用的算力配置：本人可读，明文只在 HTTPS 响应里出现。"""
     tid, adm = tenant_of(request)
+    _require_compute_pass(request, tid)
     cfg = compute_share.get(tid)
     cfg["client_id"] = tid
     return cfg
@@ -553,6 +643,7 @@ async def get_compute_share(request: Request):
 async def save_compute_share(request: Request, body: ComputeShareIn):
     """总控台「算力配置」页保存：整包加密落 NAS SQLite，重启不丢。"""
     tid, adm = tenant_of(request)
+    _require_compute_pass(request, tid)
     if not body.payload:
         raise HTTPException(status_code=400, detail="配置为空")
     cfg = compute_share.save(tid, body.payload)
@@ -562,6 +653,7 @@ async def save_compute_share(request: Request, body: ComputeShareIn):
 @app.delete("/api/compute/share")
 async def clear_compute_share(request: Request):
     tid, adm = tenant_of(request)
+    _require_compute_pass(request, tid)
     compute_share.clear(tid)
     return {"ok": True}
 
@@ -621,6 +713,13 @@ async def pools():
     return engine.pools.snapshot()
 
 
+@app.get("/agents/roles")
+async def agent_roles():
+    """L3：查看当前角色分工；Agno 未安装时仍返回角色定义，调用自动降级。"""
+    from core.agents import AgentLayer
+    return {"agno": AgentLayer.available(), "roles": AgentLayer.roles()}
+
+
 @app.get("/")
 async def root():
     """根路径自动跳转到总控台（兼容 /control 与 /control/ 访问）。"""
@@ -671,10 +770,10 @@ async def get_config(request: Request):
             item["base_url"] = ""
             item["workflow"] = ""
             item["video_workflow"] = ""
-    for src in (view.get("sources") or {}).values():
-        for pr in src.get("presets") or []:
-            for c in (pr.get("connectors") or {}).values():
-                c["base_url"] = ""
+    # 预设（sources[].presets）出厂为空，全部是用户自己通过面板保存的算力地址；
+    # 这里必须原样回显 base_url，否则「保存预设 → 重新打开编辑」会变成未填写。
+    # 安全性：api_key 已在 _connector_view() 里掩码，内置默认地址在 sources_detail（已 pop），
+    # 预设里只有用户自填的算力地址，回显不存在内置地址外泄风险。
     view["saved_to"] = "私有配置（仅自己可见）"
     return view
 
@@ -852,7 +951,17 @@ async def setup_status(request: Request):
     """前端首次进入时查询：是否需要引导。不提平台算力，不提额度。"""
     tid, adm = tenant_of(request)
     st = guide_access.status(tid)
-    return {"setup_done": st.get("connected", False),
+    done = st.get("connected", False)
+    # 用户直接在「基座后台 → 网页算力」填过 LLM 地址也算已接通：
+    # 这类用户没走过向导的 connected 标记，否则每次刷新都会被反复弹向导。
+    if not done:
+        try:
+            cfg = compute_share.get(tid)
+            if str((cfg.get("local") or {}).get("base", "")).strip():
+                done = True
+        except Exception:
+            pass
+    return {"setup_done": done,
             "probe_ready": True}
 
 
@@ -918,7 +1027,8 @@ async def set_guide_secret(body: GuideSecretIn, request: Request):
 
 
 @app.websocket("/ws/tasks")
-async def ws_tasks(ws: WebSocket, cid: str | None = None, token: str | None = None):
+async def ws_tasks(ws: WebSocket, cid: str | None = None, token: str | None = None,
+                   replay: int = 0, run_id: str | None = None):
     # v0.8：只订阅自己租户的事件；管理员 token 可看全部事件流
     secret = str(os.getenv("XINGHE_TENANT_SECRET", "") or "")
     admin_token = str(config.security.auth_token or os.getenv("XINGHE_AUTH_TOKEN", "") or "")
@@ -939,6 +1049,17 @@ async def ws_tasks(ws: WebSocket, cid: str | None = None, token: str | None = No
     q = engine.bus.subscribe()
     try:
         await ws.send_json({"type": "hello", "ts": round(time.time(), 3), "snapshot": engine.snapshot()})
+        if replay and run_id:
+            # 断线重连：先把历史事件补齐，再接实时流；按 seq 排序保证顺序。
+            history = engine.storage.events(run_id, limit=2000)
+            for row in history:
+                if not is_adm and row.get("tenant_id") not in (None, "", tid):
+                    continue
+                await ws.send_json({
+                    "type": "event", "event": row.get("event"), "run_id": row.get("run_id"),
+                    "tenant_id": row.get("tenant_id"), "pack_id": row.get("pack_id"),
+                    "ts": row.get("ts"), "seq": row.get("seq"), **(row.get("payload") or {}),
+                })
         while True:
             try:
                 payload = await asyncio.wait_for(q.get(), timeout=2.0)
@@ -1252,13 +1373,42 @@ async def create_run(request: Request, body: RunIn):
     try:
         run_id = engine.submit(pack_id=pack_id, user_prompt=body.prompt,
                                tenant_id=tid, options=body.options,
-                               priority=body.priority, plan=body.plan)
+                               priority=body.priority, plan=body.plan,
+                               web_perform=body.web_perform)
     except KeyError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except RuntimeError as e:
         if "上限" in str(e):
             raise HTTPException(status_code=429, detail=str(e))
         raise HTTPException(status_code=500, detail=str(e))
+    # 第一阶段：并行启动三 Skill 复刻（用真 Skill + 用户配置 LLM 产出三份人工同款产物）
+    # web_perform 模式必须跳过：总控台只登记不生成，绝不能让这条后台链抢跑 Strata。
+    if body.with_studio_skills and not body.web_perform and pack_id == "manju_auto":
+        try:
+            opts = body.options or {}
+            # 生视频算力 → 视频提示词 Skill 分流（h3/minimax 用专用六段式 Skill）
+            vwf = str(opts.get("video_workflow", "") or "")
+            prov = str(opts.get("video_provider", "") or opts.get("third_video_model", "") or "")
+            if not (vwf or prov):
+                # 未显式传时，从租户 comfy 配置读工作流名补足判定
+                try:
+                    tc = engine.storage.tenant_config_get(tid, "connectors") or {}
+                    cm = (tc.get("comfy") or {})
+                    vwf = str(cm.get("video_workflow", "") or "")
+                    prov = str(cm.get("provider", "") or cm.get("model", "") or "")
+                except Exception:
+                    pass
+            sk = SkillsGenerateIn(
+                run_id=run_id, prompt=body.prompt,
+                episode_count=int(opts.get("episode_count", 1) or 1),
+                episode_seconds=int(opts.get("episode_seconds", 60) or 60),
+                style_preset=str(opts.get("style_preset", "") or ""),
+                video_workflow=vwf, video_provider=prov,
+            )
+            _tasks_skills[run_id] = asyncio.create_task(
+                _skills_generate_task(run_id, sk, tid))
+        except Exception as e:
+            print(f"[studio_skills] 启动失败 {run_id}: {e}")
     return {"run_id": run_id, "status": "queued", "poll": f"/runs/{run_id}"}
 
 
@@ -1281,6 +1431,141 @@ async def get_run(request: Request, run_id: str):
             "steps": data["steps"], "files": f"/files/{run_id}/"}
 
 
+@app.get("/runs/{run_id}/videos")
+async def get_run_videos(request: Request, run_id: str):
+    """L3→剪辑台：把本次任务生成的视频按 集/场/分镜 排序，拼成可直接拉取的清单。
+
+    只读，不改状态、不重新执行。剪辑台拿到后批量落到「视频 1」主轨道。
+    code 形如 E01S02T03；无法解析的排在后面，保持原相对顺序。
+    """
+    import re
+    tid, _adm = tenant_of(request)
+    guard_run(request, run_id)
+    data = await engine.read_state(run_id)
+    values = data.get("state") or {}
+    videos = values.get("videos") or []
+    base = f"/files/{run_id}/"
+    # 浏览器 <video src> 不会带 X-Client-Id 头，/files 归属校验靠 query cid。
+    # 把当前身份原样附到 URL 末尾（可能是 id.sig 签名形式），确保剪辑台能加载视频。
+    from urllib.parse import quote as _q
+    cid_qs = ("?cid=" + _q(tid, safe="")) if tid else ""
+
+    def code_of(v):
+        meta = v.get("meta") or {}
+        return str(meta.get("code") or v.get("code") or "")
+
+    def sort_key(pair):
+        idx, v = pair
+        code = code_of(v)
+        m = re.match(r"E(\d+)S(\d+)T(\d+)", code, re.I)
+        if m:
+            return (0, int(m.group(1)), int(m.group(2)), int(m.group(3)), idx)
+        return (1, 0, 0, 0, idx)
+
+    clips = []
+    for idx, v in sorted(enumerate(videos), key=sort_key):
+        if v.get("kind") != "video":
+            continue
+        code = code_of(v)
+        rel = str(v.get("rel") or "")
+        path = str(v.get("path") or "")
+        if not rel and path:
+            rel = path.rsplit("/", 1)[-1]
+        url = (base + rel.lstrip("/") + cid_qs) if rel else ""
+        clips.append({
+            "code": code,
+            "name": v.get("name") or (code + ".mp4"),
+            "url": url,
+            "duration": float((v.get("meta") or {}).get("duration") or 5),
+            "episode": int(re.search(r"E(\d+)", code, re.I).group(1)) if re.search(r"E(\d+)", code, re.I) else 0,
+            "scene": int(re.search(r"S(\d+)", code, re.I).group(1)) if re.search(r"S(\d+)", code, re.I) else 0,
+            "shot": int(re.search(r"T(\d+)", code, re.I).group(1)) if re.search(r"T(\d+)", code, re.I) else 0,
+        })
+    _run = data.get("run") or {}
+    return {"run_id": run_id, "drama": drama_title(_run.get("prompt", ""), values.get("title", "")),
+            "count": len(clips), "clips": clips}
+
+
+@app.get("/runs/{run_id}/artifacts")
+async def get_artifacts(request: Request, run_id: str):
+    """产物总线：列出本次 run 的全部 10 类产物，叠加编辑态。三网页统一从这里读。"""
+    guard_run(request, run_id)
+    try:
+        items = engine.artifacts_of(run_id)
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    return {"run_id": run_id, "count": len(items), "artifacts": items}
+
+
+@app.get("/runs/{run_id}/artifacts/{kind}")
+async def get_artifact(request: Request, run_id: str, kind: str):
+    guard_run(request, run_id)
+    try:
+        return engine.artifact_of(run_id, kind)
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.patch("/runs/{run_id}/artifacts/{kind}")
+async def save_artifact(request: Request, run_id: str, kind: str, body: ArtifactEditIn):
+    """编辑产物：旧版入快照，新内容写编辑态。媒体类拒绝（改提示词重生成）。"""
+    guard_run(request, run_id)
+    tid, _adm = tenant_of(request)
+    try:
+        return engine.save_artifact(run_id, kind, body.content, editor=tid, note=body.note)
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/runs/{run_id}/artifacts/{kind}/versions")
+async def artifact_versions(request: Request, run_id: str, kind: str):
+    guard_run(request, run_id)
+    return {"run_id": run_id, "kind": kind, "versions": engine.storage.artifact_versions(run_id, kind)}
+
+
+@app.post("/runs/{run_id}/artifacts/{kind}/restore")
+async def restore_artifact(request: Request, run_id: str, kind: str, body: ArtifactRestoreIn):
+    guard_run(request, run_id)
+    try:
+        return engine.restore_artifact(run_id, kind, body.version)
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.post("/runs/{run_id}/regenerate")
+async def regenerate_run(request: Request, run_id: str, body: RegenerateIn | None = None):
+    """级联重跑：把编辑后的产物注入 state，从最早受影响的工位续跑。同 run 覆盖。"""
+    guard_run(request, run_id)
+    try:
+        return await engine.regenerate(
+            run_id,
+            from_station=(body.from_station if body else "") or "",
+            kinds=(body.kinds if body else None),
+        )
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+@app.get("/runs/{run_id}/project")
+async def get_project(request: Request, run_id: str):
+    """剪辑工程：结构存后端，媒体复用 run 目录文件。"""
+    guard_run(request, run_id)
+    proj = engine.storage.project_get(run_id)
+    return {"run_id": run_id, "project": proj}
+
+
+@app.post("/runs/{run_id}/project")
+async def save_project(request: Request, run_id: str, body: ProjectIn):
+    guard_run(request, run_id)
+    tid, _adm = tenant_of(request)
+    engine.storage.project_set(run_id=run_id, tenant_id=tid, name=body.name, structure=body.structure)
+    return {"ok": True, "run_id": run_id, "name": body.name}
+
+
 @app.get("/runs/{run_id}/steps")
 async def get_steps(request: Request, run_id: str):
     guard_run(request, run_id)
@@ -1294,6 +1579,20 @@ async def get_logs(request: Request, run_id: str, limit: int = 200):
     if not p.exists():
         return {"lines": []}
     return {"lines": p.read_text(encoding="utf-8").strip().splitlines()[-limit:]}
+
+
+@app.get("/runs/{run_id}/events")
+async def get_run_events(request: Request, run_id: str, limit: int = 500, since: int = 0):
+    """L3：持久化事件流。前端断线重连后按 seq 续播，也能用来回放诊断。"""
+    guard_run(request, run_id)
+    return {"run_id": run_id, "events": engine.storage.events(run_id, limit=limit, since=since)}
+
+
+@app.get("/runs/{run_id}/replay")
+async def replay_run(request: Request, run_id: str):
+    """L4：完整事件回放。只读，不改任何状态、不重新执行任务。"""
+    guard_run(request, run_id)
+    return {"run_id": run_id, "events": engine.bus.replay(run_id, limit=5000)}
 
 
 @app.post("/runs/{run_id}/cancel")
@@ -1350,6 +1649,185 @@ async def memory_put(body: dict):
     engine.memory.remember(str(body.get("scope") or "user"), str(body.get("key") or ""),
                            body.get("value"))
     return {"ok": True}
+
+
+# ==================== 编导创作台「第一阶段」三 Skill 复刻 ====================
+# 让总控台像人工一样：用三个真实 Skill 分别建三个项目，产出与手动同款的历史产物。
+from core import studio_skills as _ss
+
+
+class SkillsGenerateIn(BaseModel):
+    run_id: str
+    prompt: str
+    episode_count: int = 1
+    episode_seconds: int = 60
+    style_preset: str = ""
+    video_workflow: str = ""   # 生视频算力：含 h3/minimax 时视频提示词用 minimaxh3 专用 Skill
+    video_provider: str = ""
+
+
+def _sp_dir(run_id: str) -> Path:
+    run = engine.storage.get(run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    d = Path(run["out_dir"]) / "studio_products"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _sp_status(run_id: str) -> dict:
+    p = _sp_dir(run_id) / "status.json"
+    try:
+        return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"status": "idle"}
+    except Exception:
+        return {"status": "idle"}
+
+
+def _sp_write_status(run_id: str, obj: dict) -> None:
+    (_sp_dir(run_id) / "status.json").write_text(
+        json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+async def _skills_generate_task(run_id: str, body: SkillsGenerateIn, tenant_id: str) -> None:
+    """后台跑三产物：用租户配置的 LLM + 三个真实 Skill。"""
+    from core.connectors import build_connectors, close_connectors
+    overrides = engine.storage.tenant_config_get(tenant_id, "connectors") or {}
+    # 三产物是纯文本生成，与十工位并行启动。若共用 engine.pools（gpu=1），
+    # 十工位持续占用唯一 GPU 名额会让三产物一直饿死在 acquire("gpu")（表现为首批卡住数分钟）。
+    # Strata 服务端自身会按能力排队，这里不占本地池，两条链路互不阻塞。
+    connectors = build_connectors(config, tenant_id, None, overrides)
+    llm = connectors.get("llm")
+    events: list[dict] = []
+
+    def emit(phase: str, kw: dict):
+        events.append({"phase": phase, "ts": time.time(), **kw})
+        if len(events) > 200:
+            del events[:100]
+        _sp_write_status(run_id, {"status": "running", "events": events[-60:]})
+
+    try:
+        _sp_write_status(run_id, {"status": "running", "events": []})
+        result = await _ss.generate_all(
+            llm,
+            prompt=body.prompt,
+            episode_count=body.episode_count,
+            episode_seconds=body.episode_seconds,
+            style_preset=body.style_preset,
+            video_workflow=body.video_workflow,
+            video_provider=body.video_provider,
+            emit=emit,
+        )
+        out = _sp_dir(run_id)
+        # 三产物落盘 + 写成创作台历史产物同款 record
+        # 项目名一律带剧名（如「项目1剧本《凡人修仙传》」），用户做多部剧时好分辨。
+        now = time.time()
+        drama = drama_title(body.prompt)
+        vstype = result["video_prompt"].get("skill_type", "b")
+        video_skill_name = ("导演分镜助手V5（MiniMax H3 专用提示词）" if vstype == "d"
+                            else "导演分镜助手V5（通用全剧视频提示词）")
+        order = [
+            ("script", "剧本创作助手V5", "a", f"项目1剧本《{drama}》"),
+            ("art_prompt", "美术画风助手V5", "c", f"项目2图片提示词《{drama}》"),
+            ("video_prompt", video_skill_name, vstype, f"项目3视频提示词《{drama}》"),
+        ]
+        records = []
+        for i, (key, skill_name, skill_key, title) in enumerate(order):
+            text = result[key]["text"]
+            (out / f"{key}.txt").write_text(text, encoding="utf-8")
+            # 三个项目按建项目时间递增，保证创作台「更多历史产物」按时间排序后顺序正确
+            ts = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(now + i))
+            rec = {
+                "time": ts,
+                "skillName": skill_name,
+                "skillKey": skill_key,
+                "systemPrompt": f"[自动化复刻] {skill_name}",
+                "projectId": f"auto_{run_id}_{key}",
+                "projectTitle": title,
+                "aiResult": text,
+                "skillType": vstype if key == "video_prompt" else skill_key,
+                "chatHtml": "",
+                "fileStore": {},
+                "autoSource": True,
+                "runId": run_id,
+                "drama": drama,   # 剧名：画布/剪辑台自动建项目时用于命名
+            }
+            records.append(rec)
+        (out / "records.json").write_text(
+            json.dumps(records, ensure_ascii=False), encoding="utf-8")
+        _sp_write_status(run_id, {
+            "status": "done", "elapsed": result["elapsed"],
+            "drama": drama,
+            "batches": {k: result[k]["batches"] for k, *_ in order},
+            "events": events[-60:],
+        })
+    except Exception as e:
+        _sp_write_status(run_id, {"status": "error", "error": f"{type(e).__name__}: {e}",
+                                  "events": events[-60:]})
+    finally:
+        await close_connectors(connectors)
+
+
+@app.post("/studio/skills/generate")
+async def studio_skills_generate(request: Request, body: SkillsGenerateIn):
+    tid, _adm = tenant_of(request)
+    guard_run(request, body.run_id)
+    st = _sp_status(body.run_id)
+    if st.get("status") == "running":
+        return {"ok": True, "status": "running", "note": "已在生成中"}
+    _tasks_skills[body.run_id] = asyncio.create_task(
+        _skills_generate_task(body.run_id, body, tid))
+    return {"ok": True, "status": "running", "run_id": body.run_id}
+
+
+@app.get("/studio/skills/status/{run_id}")
+async def studio_skills_status(request: Request, run_id: str):
+    guard_run(request, run_id)
+    task = _tasks_skills.get(run_id)
+    st = _sp_status(run_id)
+    st["running_task"] = bool(task and not task.done())
+    return st
+
+
+@app.get("/studio/skills/products/all")
+async def studio_skills_products_all(request: Request):
+    """聚合接口：返回当前租户所有「已完成且未签收」的三产物批次。
+    创作台常驻轮询此接口一次即可，不逐个 run 查询。签收靠 productId 去重（前端记已写入的 id）。"""
+    tid, adm = tenant_of(request)
+    rows = engine.storage.list(tenant_id=None if adm else tid, limit=100) or []
+    out: list[dict] = []
+    for run in rows:
+        rid = run.get("run_id") or run.get("id")
+        if not rid:
+            continue
+        st = _sp_status(rid)
+        if st.get("status") != "done":
+            continue
+        p = _sp_dir(rid) / "records.json"
+        try:
+            records = json.loads(p.read_text(encoding="utf-8")) if p.exists() else []
+        except Exception:
+            records = []
+        if records:
+            out.append({"run_id": rid, "records": records})
+    return {"ready": bool(out), "batches": out}
+
+
+@app.get("/studio/skills/products/{run_id}")
+async def studio_skills_products(request: Request, run_id: str):
+    """创作台轮询此接口：有产物就返回三条历史产物 record，前端写入本机历史库。"""
+    guard_run(request, run_id)
+    st = _sp_status(run_id)
+    if st.get("status") != "done":
+        return {"ready": False, "status": st.get("status", "idle")}
+    p = _sp_dir(run_id) / "records.json"
+    try:
+        records = json.loads(p.read_text(encoding="utf-8")) if p.exists() else []
+    except Exception:
+        records = []
+    return {"ready": True, "records": records, "run_id": run_id}
+
+
+_tasks_skills: dict[str, asyncio.Task] = {}
 
 
 @app.exception_handler(Exception)

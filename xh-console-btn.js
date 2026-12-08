@@ -16,10 +16,9 @@
     return "https://www.manflows.com";
   }
   function dashboardUrl() {
-    var t = "";
-    try { t = localStorage.getItem("mf_console_token") || localStorage.getItem("mf_console_cid") || ""; } catch (e) {}
+    /* v1.1 安全：身份走同源 localStorage，不再塞进 URL，避免链接泄露被冒用 */
     /* CF Pages 把 /dashboard.html 308 重定向到 /dashboard，直接用无扩展名路径 */
-    return consoleBase() + "/dashboard" + (t ? "?mfCid=" + encodeURIComponent(t) : "");
+    return consoleBase() + "/dashboard";
   }
 
   function injectTopbar() {

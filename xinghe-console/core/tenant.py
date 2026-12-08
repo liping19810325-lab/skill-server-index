@@ -52,11 +52,16 @@ def is_admin(request) -> bool:
     return False
 
 
-def resolve_tenant(request) -> tuple[str, bool]:
+def resolve_tenant(request, allow_bare: bool = False) -> tuple[str, bool]:
     """从请求解析 (tenant_id, is_admin)。
 
     优先级：管理员 token > X-Client-Id 头 > query cid > 默认 demo。
     若配置了 XINGHE_TENANT_SECRET，则 X-Client-Id 需为 'id.sig' 形式并通过验签。
+
+    allow_bare：仅 /api/identity 握手接口可传 True —— 允许浏览器用本地裸 id
+    换取签名 token。其余接口在启用签名后一律拒绝裸 id，堵住「拿到别人的裸
+    client_id 就能直接冒用」的缺口。签名不改 client_id 本身，老用户的配置
+    不会因为启用签名而丢失。
     """
     if is_admin(request):
         return ADMIN_ID, True
@@ -73,6 +78,9 @@ def resolve_tenant(request) -> tuple[str, bool]:
         expect = sign_client_id(client_id, secret).rpartition(".")[2]
         if not hmac.compare_digest(sig, expect):
             raise TenantError("身份签名无效，请刷新页面重试")
+    elif secret and not allow_bare and client_id not in (DEFAULT_ID, ADMIN_ID):
+        # 启用签名后，普通接口不接受裸 id；只能先经 /api/identity 换取签名身份
+        raise TenantError("身份签名无效，请刷新页面重试")
     # 纯开放模式允许任意合法 id；配了密钥时强制 id 合法
     if client_id not in (DEFAULT_ID, ADMIN_ID) and not _ID_RE.match(client_id):
         raise TenantError("client_id 格式不合法")

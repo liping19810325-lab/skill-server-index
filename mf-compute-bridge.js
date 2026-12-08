@@ -27,6 +27,7 @@
 
   var K = {
     cid: "mf_console_cid", token: "mf_console_token", synced: "mf_compute_synced_at",
+    pass: "xinghe_compute_pass",
     base: "manflows_local_base", model: "manflows_local_model",
     llama: "manflows_llama_api_key", priv: "manflows_private_compute",
     profiles: "manflows_api_profiles", curProfile: "manflows_current_profile_id",
@@ -45,10 +46,12 @@
   function api(path) { return BASE + path; }
   function token() { return ls(K.token) || ls(K.cid); }
 
-  /* ---------- 身份：与总控台共用 client_id ---------- */
+  /* ---------- 身份：与总控台共用 client_id ----------
+     v1.1 安全：不再从 URL mfCid 读身份（会进历史/分享链接泄露）。
+     三页与总控台同源，直接读共享 localStorage 的 xinghe_client_id。 */
   function ensureIdentity() {
-    var fromUrl = q.get("mfCid") || "";
-    if (fromUrl) { ls(K.cid, fromUrl); ls(K.token, fromUrl); }
+    var shared = ls("xinghe_client_id") || "";
+    if (shared) { ls(K.cid, shared); }
     var cid = ls(K.cid);
     if (!cid) {
       cid = "u_" + Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -63,18 +66,24 @@
       .catch(function () { window.MF_CONSOLE_CID = token(); return {}; });
   }
 
-  function headers() {
-    var t = token();
-    return t ? { "X-Client-Id": t } : {};
+  function headers(path) {
+    var t = token(), h = {};
+    if (t) h["X-Client-Id"] = t;
+    /* 算力配置请求附本浏览器口令；口令不进 URL，别人拿到链接也读不到 Key */
+    if (path && path.indexOf("/api/compute/") === 0) {
+      var pass = ls(K.pass);
+      if (pass) h["X-Compute-Pass"] = pass;
+    }
+    return h;
   }
   function getCfg() {
-    return fetch(api("/api/compute/share"), { headers: headers(), cache: "no-store" })
+    return fetch(api("/api/compute/share"), { headers: headers("/api/compute/share"), cache: "no-store" })
       .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); });
   }
   function postCfg(payload) {
     return fetch(api("/api/compute/share"), {
       method: "POST", cache: "no-store",
-      headers: Object.assign({ "Content-Type": "application/json" }, headers()),
+      headers: Object.assign({ "Content-Type": "application/json" }, headers("/api/compute/share")),
       body: JSON.stringify({ payload: payload })
     });
   }
@@ -150,8 +159,8 @@
 
   /* ---------- 面板：保留档位按钮，配置入口统一指到总控台 ---------- */
   function dashboardUrl() {
-    var t = token();
-    return BASE + "/dashboard?mfTab=webcfg" + (t ? "&mfCid=" + encodeURIComponent(t) : "");
+    /* v1.1 安全：身份走同源 localStorage，不再塞进 URL，避免链接泄露被冒用 */
+    return BASE + "/dashboard?mfTab=webcfg";
   }
   function injectUI() {
     var host = document.querySelector(CLS);

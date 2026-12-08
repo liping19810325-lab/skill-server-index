@@ -75,9 +75,42 @@ def empty_config() -> dict:
     }
 
 
+PASS_KEY = "compute_pass"
+
+
+def _pass_hash(passphrase: str, salt: bytes) -> str:
+    return hashlib.pbkdf2_hmac("sha256", passphrase.encode("utf-8"), salt, _ROUNDS).hex()
+
+
 class ComputeShare:
     def __init__(self, storage: Storage):
         self.storage = storage
+
+    # ---------- 算力配置访问口令（按租户隔离，明文只留浏览器） ----------
+    def pass_status(self, tenant_id: str) -> dict:
+        rec = self.storage.tenant_config_get(tenant_id, PASS_KEY) or {}
+        return {"enabled": bool(rec.get("salt") and rec.get("hash"))}
+
+    def set_pass(self, tenant_id: str, passphrase: str) -> dict:
+        salt = secrets.token_bytes(16)
+        self.storage.tenant_config_set(tenant_id, PASS_KEY, {
+            "salt": base64.b64encode(salt).decode("ascii"),
+            "hash": _pass_hash(passphrase, salt),
+        })
+        return {"enabled": True}
+
+    def verify_pass(self, tenant_id: str, passphrase: str) -> bool:
+        rec = self.storage.tenant_config_get(tenant_id, PASS_KEY) or {}
+        if not rec.get("salt") or not rec.get("hash"):
+            return True  # 未设口令的租户沿用开放行为，不影响其他用户
+        try:
+            salt = base64.b64decode(rec["salt"])
+        except Exception:
+            return False
+        return hmac.compare_digest(_pass_hash(passphrase or "", salt), rec["hash"])
+
+    def clear_pass(self, tenant_id: str) -> None:
+        self.storage.tenant_config_delete(tenant_id, PASS_KEY)
 
     def get(self, tenant_id: str) -> dict:
         rec = self.storage.tenant_config_get(tenant_id, KEY) or {}

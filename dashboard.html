@@ -854,6 +854,16 @@ a.gear.nav{color:#9fc6dc}
       <h4>网页算力配置 <em>SHARED BY 3 WEB APPS</em></h4>
       <p>漫流编导创作台 / 漫流导演画布 / 漫流AI剪辑台 <b>只在这里填网址和密钥</b>；三页保留「漫流算力 / 本机算力 / 第三方API」切换按钮，配置自动同步过去。密钥加密保存在 NAS 的 SQLite，前端不回显原文。</p>
       <div class="pNote" id="wcState">读取中…</div>
+      <div class="fld" id="wcPassBox" style="border:1px solid #2f6f8f;border-radius:8px;padding:10px 12px;background:rgba(24,70,92,.18)">
+        <label>访问口令<em>ACCESS PASSPHRASE</em></label>
+        <div class="pNote" id="wcPassHint" style="margin:0 0 8px"></div>
+        <input id="wcPassNew" type="password" placeholder="设置新口令（至少 4 位）">
+        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+          <button type="button" id="wcPassSet">设置 / 更换口令</button>
+          <button type="button" id="wcPassClear">取消口令</button>
+        </div>
+        <div class="pNote" style="margin:8px 0 0">口令只存在你这台浏览器，不进链接、不回显。设了之后，别人即使拿到你的链接也读不到下面的 Key；其他用户各自设各自的口令、填各自的 Key，互不影响。<b>请务必记住口令</b>：换浏览器或清缓存后需重新设置。</div>
+      </div>
       <div class="fld"><label>本机模型地址<em>LOCAL LLM BASE</em></label><input id="wcLocalBase" placeholder="http://127.0.0.1:8080"></div>
       <div class="fld"><label>本机模型名<em>LOCAL MODEL</em></label><input id="wcLocalModel" placeholder="qwen3.8-flash-next-iq3_s"></div>
       <div class="fld"><label>本机 API Key（选填）<em>OPTIONAL</em></label><input id="wcLocalKey" type="password" placeholder="留空＝保留原值，清空请点下方按钮"></div>
@@ -969,8 +979,10 @@ a.gear.nav{color:#9fc6dc}
 "use strict";
 /* ===== v0.8 开放试用身份：每浏览器一个匿名 client_id，所有请求自动携带 ===== */
 var CID_KEY='xinghe_client_id';
+var PASS_KEY='xinghe_compute_pass'; /* 算力访问口令只存本浏览器，绝不放 URL */
 var _qs=new URLSearchParams(location.search);
-var clientId=_qs.get('mfCid')||localStorage.getItem(CID_KEY)||'';
+/* v1.1 安全：身份不再从 URL 读取（mfCid 会进历史/分享链接泄露），只认本浏览器本地值 */
+var clientId=localStorage.getItem(CID_KEY)||'';
 if(!clientId){
   clientId='u_'+Math.random().toString(36).slice(2)+Date.now().toString(36);
 }
@@ -1007,7 +1019,13 @@ var SITE_ORIGIN=location.origin;
     window.fetch=function(u,o){
       o=o||{};
       if(typeof u==='string'&&u.charAt(0)==='/'){
-        var h=Object.assign({},o.headers);h['X-Client-Id']=clientToken;o.headers=h;
+        var h=Object.assign({},o.headers);h['X-Client-Id']=clientToken;
+        /* 算力配置读写附本浏览器口令；口令永不进 URL，别人拿到链接也读不到 key */
+        if(u.indexOf('/api/compute/')===0){
+          var pass='';try{pass=localStorage.getItem(PASS_KEY)||'';}catch(e){}
+          if(pass)h['X-Compute-Pass']=pass;
+        }
+        o.headers=h;
       }
       return of(withPrefix(u),o);
     };
@@ -1582,7 +1600,7 @@ function openStudio(which,url){
   var apiRoot=apiRootAbs();
   var q='?mfRun='+encodeURIComponent(rid||'')+'&mfStation='+encodeURIComponent(stnSid||'')
     +'&mfFrom=xinghe&mfApi='+encodeURIComponent(SITE_ORIGIN)
-    +'&mfBase='+encodeURIComponent(apiRoot)+'&mfCid='+encodeURIComponent(clientToken)
+    +'&mfBase='+encodeURIComponent(apiRoot)
     +'&mfConsole='+encodeURIComponent(SITE_ORIGIN);
   var label=which;
   var apps=appsOf(flowPack);
@@ -2859,10 +2877,46 @@ function wcFill(){
   wcRenderProfiles();
 }
 function loadWebCfg(){
-  return fetch('/api/compute/share').then(function(r){return r.json();}).then(function(c){
-    webCfg=Object.assign(emptyWebCfg(),c||{});wcFill();return webCfg;
-  }).catch(function(e){$('wcState').textContent='读取失败：'+e.message;});
+  return fetch('/api/compute/share').then(function(r){
+    if(r.status===403)throw new Error('NEED_PASS');
+    return r.json();
+  }).then(function(c){
+    webCfg=Object.assign(emptyWebCfg(),c||{});wcFill();loadPassStatus();return webCfg;
+  }).catch(function(e){
+    if(e.message==='NEED_PASS'){
+      loadPassStatus();
+      $('wcState').textContent='⚠ 算力配置已加密：请在上方输入本浏览器的访问口令后再读取';
+      var pv=prompt('这台浏览器设置了算力访问口令，请输入以查看/修改配置：','');
+      if(pv){try{localStorage.setItem(PASS_KEY,pv);}catch(_){ } return loadWebCfg();}
+    }else $('wcState').textContent='读取失败：'+e.message;
+  });
 }
+/* 访问口令：状态 / 设置 / 更换 / 取消（口令只存本浏览器 localStorage） */
+function loadPassStatus(){
+  return fetch('/api/compute/pass').then(function(r){return r.json();}).then(function(d){
+    var on=!!(d&&d.enabled), hint=$('wcPassHint');
+    if(hint)hint.innerHTML=on
+      ? '<b style="color:#2f9e6f">✓ 本租户已启用访问口令</b> · 输入见下方；更换需先填正确旧口令。当前浏览器口令：'
+        +(localStorage.getItem(PASS_KEY)?'<span style="color:#2f9e6f">已保存</span>':'<span style="color:#e0a24f">未保存（读取会提示输入）</span>')
+      : '当前<b>未设置</b>口令。设置后，只有本浏览器能读出下面的 Key；不设置则与其他用户一样开放（各自仍按独立身份隔离）。';
+    var clr=$('wcPassClear');if(clr)clr.style.display=on?'':'none';
+  }).catch(function(){});
+}
+$('wcPassSet').onclick=function(){
+  var np=($('wcPassNew').value||'').trim();
+  if(np.length<4){toast('口令至少 4 位');return;}
+  fetch('/api/compute/pass',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({passphrase:np})})
+    .then(function(r){return r.json().then(function(x){if(!r.ok)throw new Error(x.detail||r.status);return x;});})
+    .then(function(){try{localStorage.setItem(PASS_KEY,np);}catch(e){}$('wcPassNew').value='';loadPassStatus();toast('访问口令已设置，请牢记');})
+    .catch(function(e){toast('设置失败：'+e.message);});
+};
+$('wcPassClear').onclick=function(){
+  if(!confirm('取消访问口令后，任何拿到你链接的人都能读到算力 Key。确定取消？'))return;
+  fetch('/api/compute/pass',{method:'DELETE'}).then(function(r){return r.json().then(function(x){if(!r.ok)throw new Error(x.detail||r.status);return x;});})
+    .then(function(){try{localStorage.removeItem(PASS_KEY);}catch(e){}loadPassStatus();toast('口令已取消');})
+    .catch(function(e){toast('取消失败：'+e.message);});
+};
 function wcCollect(){
   var c=webCfg;
   c.local=c.local||{};c.search=c.search||{};
@@ -2995,7 +3049,8 @@ function openSetupWizard(){
   }).catch(function(){});
   swzShow(1);
 }
-function closeSetupWizard(){ $('swz').classList.remove('on'); }
+var SWZ_DISMISS_KEY='xinghe_setup_dismissed';
+function closeSetupWizard(){ $('swz').classList.remove('on'); try{localStorage.setItem(SWZ_DISMISS_KEY,'1');}catch(e){} }
 function swzRenderFinal(){
   var box=$('swzFinal');if(!box)return;
   var url=($('swzUrl').value||'').trim(), model=($('swzModel').value||'').trim();
@@ -3090,8 +3145,9 @@ function boot(){
   refreshRuns(true);
   // 工位进度条：有任务在跑时每 5 秒重绘，让「进行中 %」随时间平滑推进
   setInterval(function(){if(activeSeats().length)renderFlow();},5000);
-  // 首次进入：未完成算力接入的普通用户自动弹出向导（深链到网页算力时不打扰）
-  if(_qs.get('mfTab')!=='webcfg'){
+  // 首次进入：未完成算力接入的普通用户自动弹出向导（深链到网页算力、或已关闭过向导则不再打扰）
+  var swzDismissed=false;try{swzDismissed=localStorage.getItem(SWZ_DISMISS_KEY)==='1';}catch(e){}
+  if(_qs.get('mfTab')!=='webcfg' && !swzDismissed){
     fetch('/setup/status').then(function(r){return r.json();}).then(function(d){
       if(d&&d.setup_done===false)openSetupWizard();
     }).catch(function(){});
@@ -3408,7 +3464,7 @@ var StageConductor=(function(){
     var relay='';try{relay=String((webCfg&&webCfg.search&&webCfg.search.service)||'').trim().replace(/\/+$/,'');}catch(e){}
     return base+'?mfStage='+s.n+'&mfRun='+encodeURIComponent(S.runId)
       +'&mfFrom=xinghe&mfApi='+encodeURIComponent(SITE_ORIGIN)
-      +'&mfBase='+encodeURIComponent(apiRoot)+'&mfCid='+encodeURIComponent(clientToken)
+      +'&mfBase='+encodeURIComponent(apiRoot)
       +'&mfConsole='+encodeURIComponent(SITE_ORIGIN)
       +'&mfCompute='+encodeURIComponent(S.compute||inferCompute())
       +(relay?'&mfRelay='+encodeURIComponent(relay):'');
