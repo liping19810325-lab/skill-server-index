@@ -9211,7 +9211,11 @@ async function importAutoTrack(){
         try{
             if(window.MF&&window.MF.saveProject&&typeof projectPayload==="function"){
                 const payload=projectPayload();
-                window.MF.saveProject(rid,String(state.projName||("自动化剪辑-"+rid.slice(-8))),payload)
+                /* AI 新建工程名带剧名：自动化剪辑《剧名》，多部剧好分辨 */
+                const drama=String(d.drama||d.title||"").trim();
+                const autoName=drama?("自动化剪辑《"+drama+"》"):("自动化剪辑-"+rid.slice(-8));
+                if(!String(state.projName||"").trim()){ state.projName=autoName; try{ renderProjInfo(); }catch(e){} }
+                window.MF.saveProject(rid,String(state.projName||autoName),payload)
                     .then(()=>{ try{ setActiveProject(state.date); }catch(e){} })
                     .catch(()=>{});
             }

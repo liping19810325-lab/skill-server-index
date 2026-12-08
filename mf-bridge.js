@@ -142,10 +142,12 @@
 
   function intoCanvas(d) {
     var nodes = buildNodes(d);
+    var drama = d.drama || d.title || "";
     var payload = {
       id: "xh_" + runId,
       ts: Date.now(),
-      title: "漫流AI · " + (d.title || runId.slice(-8)),
+      title: "漫流AI · " + (drama || runId.slice(-8)),
+      drama: drama,
       skillKey: "xinghe",
       target: "new",
       text: buildText(d),              // 旧链路保留：兼容未升级的画布

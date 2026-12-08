@@ -1284,12 +1284,13 @@ async function switchDoc(id){
     applyViewport(); renderAll(); renderDocTabs(); renderWorkflowInfo(); resetHistory();
     setStatus("已切换到 "+docName(id),"ok");
 }
-async function newDoc(){
+async function newDoc(customName){
     clearTimeout(saveTimer);
     try{ await persist(); }catch(e){}
-    let n=1; while(docList.some(d=>d.name==="画布"+n)) n++;
+    let nm=String(customName||"").trim();
+    let n=1; while(docList.some(d=>d.name===(nm||"画布"+n))) { if(nm) nm=String(customName).trim()+" ("+(++n)+")"; else n++; }
     const id="c"+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
-    docList.push({id:id,name:"画布"+n});
+    docList.push({id:id,name:nm||"画布"+n});
     docId=id;
     seedStarterWorkflow();
     resetRuntimeFlags();
@@ -4968,7 +4969,9 @@ async function drainInbox(){
             let reuseSeedPrompt = false;
             if(p && p.target === "new" && !window.__mfNewDocApplied){
                 window.__mfNewDocApplied = true;
-                await newDoc();
+                /* 自动化新建画布名带剧名：画布《剧名》，多部剧好分辨 */
+                var cd = String((p && p.drama) || "").trim();
+                await newDoc(cd ? ("画布《"+cd+"》") : "");
                 reuseSeedPrompt = true;
             }
             if(addFromPayload(p, reuseSeedPrompt)) got++;
