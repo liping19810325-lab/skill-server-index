@@ -355,17 +355,25 @@
     fireGenerate(p.skillKey, cmd);
   }
 
-  /* ★ 真正代人点开始：先加载技能（阶段②此时画风已选好），再把指令写回框内、调 sendMessage。
-     不再塞参数、不再注入 mfTurnSnapshot——避免原网页误判成断点续写。 */
+  /* ★ v9 真正代人点开始：加载技能后把指令写进指令框，再触发 sendMsgBtn.click()，
+     走与手动点「开始」完全相同的 handler（mfPrefabShow / 轮次快照 / 指令转移到吐字窗
+     / 确认态分支）。原网页 line3974 注释明确要求"复用 sendMsgBtn.click() 而不是另写
+     一份发送逻辑"——v8 用 eval 直调 sendMessage() 绕过了这套前置逻辑，导致
+     mfInputVal() 读到空、Failed to fetch，而手动点按钮能成功。 */
   function fireGenerate(skillKey, cmd) {
     if (stopped) return;
     chatBaseLen = readChat().length;   /* 记录基线，只检测本轮新增的失败文本 */
     hint("已确认指令 · 正在加载技能并代点开始…");
     dot("");
     var expr = '(async function(){'
+      /* 先清技能挂起标记，避免 loadSkill 内部把它当成"加载后自动执行"而双发指令 */
+      + 'if(typeof mfSkillPendingCmd!=="undefined"){mfSkillPendingCmd=null;}'
       + 'if(typeof loadSkill==="function"){try{await loadSkill(' + JSON.stringify(String(skillKey || "")) + ');}catch(e){console.error("mf loadSkill:",e);}}'
+      + 'if(typeof mfSkillPendingCmd!=="undefined"){mfSkillPendingCmd=null;}'
       + 'if(typeof userInput!=="undefined"&&userInput){userInput.value=' + JSON.stringify(cmd) + ';}'
-      + 'if(typeof sendMessage==="function"){try{await sendMessage();}catch(e){console.error("mf auto send:",e);}}'
+      /* ★ 代人点按钮：与手动完全同一条 handler，不再 eval 直调 sendMessage */
+      + 'if(typeof sendMsgBtn!=="undefined"&&sendMsgBtn){try{sendMsgBtn.click();}catch(e){console.error("mf auto click:",e);}}'
+      + 'else if(typeof sendMessage==="function"){try{sendMessage();}catch(e){console.error("mf auto send:",e);}}'
       + '})()';
     /* 等 loadSkill + sendMessage 真正启动后再开始轮询，避免技能加载期间误判完成 */
     var pr = callPage(expr);
