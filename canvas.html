@@ -44,6 +44,11 @@
     .add-btn{background:#1e3a5f;border-color:#2b5488;color:#cfe3ff;}
     .add-btn:hover{background:#254a7a;}
     .tb-sep{width:1px;height:24px;background:var(--border2);margin:0 1px;}
+    /* 顶部「全局自动化」暂停/开始：与漫流AI自动化总控台双向联动，手动用户也能看到（带标识，只对自动化有意义） */
+    .mf-auto-ctl{display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border:1px solid #1c5a72;border-radius:8px;background:#0d2f39;}
+    .mf-auto-ctl-lbl{font-size:10px;color:#7fe3d1;white-space:nowrap;margin-right:2px;}
+    .tb-btn.mf-auto-pause{background:#3a2a12;border-color:#7a5418;color:#ffcf7a;}
+    .tb-btn.mf-auto-start{background:#136b6b;border-color:#2fd6b0;color:#eafffb;}
     .save-state{position:absolute;right:14px;bottom:52px;font-size:11px;color:var(--muted);padding:4px 8px;border-radius:6px;background:var(--panel);border:1px solid var(--border2);white-space:nowrap;pointer-events:none;z-index:9;}
     .save-state.ok{color:#a7f3d0;} .save-state.busy{color:#fcd34d;} .save-state.err{color:#fca5a5;}
 
@@ -401,6 +406,12 @@
         <div class="doc-tabs" id="docTabs"></div>
         <button class="tb-btn" id="newDocBtn" title="新建一份空白画布">＋ 新建画布</button>
         <button class="tb-btn" id="xhSyncBtn" title="把画布里改过的提示词/参考回写给总控台这一单" style="display:none">↩ 回写总控台</button>
+        <button class="tb-btn" id="autoRunBtn" title="开启后，收到的自动化任务会在本机 ComfyUI 自动生图/生视频；上一步结果图自动作为下一步参考图，全程不跨公网">⚙ 自动执行：关</button>
+        <span class="mf-auto-ctl" id="mfGlobalCtl" title="这两个按钮控制的是漫流AI自动化总控台的全局流程，与总控台实时联动">
+            <span class="mf-auto-ctl-lbl">全局自动化</span>
+            <button class="tb-btn mf-auto-pause" id="mfGlobalPause" title="暂停全局自动化：所有阶段网页与后端流程一起挂起（同步总控台）">⏸ 暂停</button>
+            <button class="tb-btn mf-auto-start" id="mfGlobalStart" style="display:none" title="继续全局自动化：从断点接着跑（同步总控台）">▶ 开始</button>
+        </span>
         <div class="doc-wrap">
             <button class="tb-btn" id="moreDocsBtn" title="查看全部画布、改名与删除">更多画布 ▾</button>
             <div class="doc-menu" id="docMenu"></div>
@@ -4898,10 +4909,30 @@ function buildXingheChain(payload){
             if(item.refs&&item.refs.length) rn.data.xingheRefs=item.refs.slice();
         }
         const gn=newNode("generate",x,y+96,{engine:(canvas.settings&&canvas.settings.defaultEngine)||"comfyui",
-            xingheCode:item.code||"",xingheKind:kind});
+            kind:kind, xingheCode:item.code||"",xingheKind:kind});
         gn.title=(kind==="video"?"生视频 · ":"生图 · ")+(item.code||"");
+        /* 自动执行要能真正开跑：生视频节点需匹配一份生视频工作流，否则会按生图处理。
+           优先用 payload 指定的工作流 id，其次自动挑一份已导入的 video 工作流。 */
+        try{
+            if(item.workflowId) gn.data.workflowId=item.workflowId;
+            if(!gn.data.workflowId&&kind==="video"){
+                const vw=(canvas.settings&&canvas.settings.workflows||[]).find(w=>w&&cvWfKind(w)==="video");
+                if(vw) gn.data.workflowId=vw.id;
+            }
+            if(!gn.data.workflowId&&kind==="image"){
+                const iw=(canvas.settings&&canvas.settings.workflows||[]).find(w=>w&&cvWfKind(w)!=="video");
+                if(iw) gn.data.workflowId=iw.id;
+            }
+        }catch(e){}
         if(item.duration&&kind==="video") gn.data.seconds=String(item.duration);
         addEdge(pn.id,gn.id); addEdge(rn.id,gn.id);
+        /* 生视频额外连一个「资产参考图」节点（image 类型）：MiniMax H3 生视频的参考是角色/场景图片，
+           放在这里，自动执行时由 cvAutoFeedResult 把上一步生图结果注入。 */
+        if(kind==="video"&&item.refs&&item.refs.length){
+            const arn=newNode("image",x+250,y+70,{images:[],assetImages:[],xingheCode:item.code||"",xingheRefs:item.refs.slice()});
+            arn.title="资产参考图 · "+(item.code||"");
+            addEdge(arn.id,gn.id);
+        }
         /* 自动化已生成的图片/视频：直接填进结果节点 + 历史结果总览库（产物留浏览器缓存，用户无需手点） */
         const pd=item.product;
         if(pd && pd.url){
@@ -4939,7 +4970,69 @@ function buildXingheChain(payload){
     arrangeXingheGroups();
     if(firstResult) selectNode(firstResult);
     setStatus("已按编号排好 "+made+" 条星核工作流"+(filled?("，其中 "+filled+" 条已填入自动化产物"):"")+"（每张图一组，节点不重叠）","ok");
+    /* 自动化自动执行：把生图结果连到依赖它的生视频生成节点，然后依次开跑。
+       只在「自动执行」开关打开时触发；产物生成后用本机 ComfyUI 直连，参考图直接取上一步结果节点，全程不跨公网。 */
+    try{ cvAutoLinkAndRun(payload); }catch(e){ console.warn("[画布] 自动执行触发失败：",e); }
     return true;
+}
+
+/* ============ 自动化：结果图就近作为下一步生视频参考图 + 自动执行 ============
+   复用人工已跑通的链路：collectInputs() 会把「连进生成节点的结果节点」里的图片
+   自动当作参考图，所以只要把生图的结果节点连到生视频生成节点，就能把上一步
+   ComfyUI 生成的图直接作为下一步生视频的参考图——图留在浏览器缓存，零上传、零画质损失。 */
+function cvAutoEnabled(){
+    try{ return safeStorage.get("manflows_canvas_autorun")==="1"; }catch(e){ return false; }
+}
+function cvSetAutoEnabled(on){
+    try{ safeStorage.set("manflows_canvas_autorun",on?"1":"0"); }catch(e){}
+    const b=el("autoRunBtn"); if(b) b.textContent=on?"⚙ 自动执行：开":"⚙ 自动执行：关";
+    setStatus(on?"自动执行已开启：后续收到的自动化任务会在本机 ComfyUI 自动生图/生视频":"自动执行已关闭",on?"ok":"busy");
+}
+function cvAutoLinkAndRun(payload){
+    if(!cvAutoEnabled()) return;
+    const list=Array.isArray(payload.xingheNodes)?payload.xingheNodes:[];
+    if(!list.length) return;
+    /* code → 生图生成节点（用 xingheCode 标记）。生视频节点的 refs 指向这些 code。 */
+    const codeGen={};
+    canvas.nodes.forEach(n=>{
+        if(n.type==="generate"&&n.data&&n.data.xingheCode) codeGen[String(n.data.xingheCode)]=n;
+    });
+    const gens=[];
+    list.forEach(item=>{
+        const code=String(item.code||"");
+        const gen=codeGen[code];
+        if(!gen) return;
+        /* 已有结果的节点跳过；没有结果的加入待跑队列 */
+        const res=canvas.nodes.find(n=>n.type==="result"&&canvas.edges.some(e=>e.from===gen.id&&e.to===n.id));
+        const hasResult=res&&res.data&&res.data.url&&!/生成失败/.test(String(res.data.text||""));
+        if(!hasResult) gens.push(gen);
+    });
+    if(!gens.length){ setStatus("自动执行：本批工作流已有全部结果，无需重跑","ok"); return; }
+    setStatus("自动执行：开始依次生成 "+gens.length+" 条（本机 ComfyUI，结果图自动作为下一步参考图）","busy");
+    /* 逐条入队（cvGenQueue 是 FIFO 串行调度器，runGenerate 内部会 pump）。
+       用 setTimeout 错开，确保生图节点先跑完、结果写入后再轮到依赖它的生视频节点。 */
+    gens.forEach((gen,i)=>{
+        setTimeout(()=>{
+            try{ runGenerate(gen); }catch(e){ console.warn("[画布] 自动执行单条失败：",e); }
+        }, 400*i);
+    });
+}
+/* 生图完成后：把结果图注入依赖该 code 的生视频节点参考图节点。
+   参考图节点存 data.images=[url]；collectInputs() 会把连进生成节点的参考图节点图片
+   自动作为参考图上传给本机 ComfyUI，从而实现"上一步结果图 → 下一步参考图"。 */
+function cvAutoFeedResult(code,url,name){
+    if(!url) return;
+    let fed=0;
+    canvas.nodes.forEach(n=>{
+        if(!n||n.type!=="image"||!n.data||!n.data.xingheRefs) return;  /* 只处理视频词的参考图节点（带 xingheRefs） */
+        if(n.data.xingheRefs.map(String).indexOf(String(code))<0) return;
+        const arr=Array.isArray(n.data.images)?n.data.images:(n.data.images=[]);
+        if(arr.indexOf(url)<0){ arr.push(url); fed++; }
+        /* 同步显示缩略图 */
+        const box=document.querySelector('.node[data-id="'+n.id+'"]');
+        if(box) refreshNodeDom(n.id);
+    });
+    if(fed){ scheduleSave(); setStatus("自动执行：已把 "+code+" 的结果图喂给 "+fed+" 个生视频参考图节点","ok"); }
 }
 function addFromPayload(payload, reuseSeedPrompt){
     if(!payload||!payload.text) return false;
@@ -6780,6 +6873,12 @@ async function cvRunGenerateNow(n){
                 docId:docId, category:guessAssetCat(input.prompt,outKind)
             });
             cvTrimResultHistory();
+            /* 自动执行：把本条生图结果作为下游生视频节点的参考图（结果图就近复用，零上传）。
+               生视频节点的 xingheRefs 记着依赖的资产 code；按 code 找到刚出图的生成节点，
+               把它的结果节点 url 注入下游参考图节点。 */
+            if(cvAutoEnabled()&&outKind==="image"&&out.url&&n.data&&n.data.xingheCode){
+                try{ cvAutoFeedResult(n.data.xingheCode,out.url,out.name||""); }catch(e){ console.warn("[画布] 自动喂参考图失败：",e); }
+            }
         }
         const parts=[];
         if(input.images.length) parts.push("参考图 "+input.images.length+" 张");
@@ -7146,6 +7245,8 @@ function bindToolbar(){
         q.title=(open?"点我收起":"点我看")+"说明";
     }));
     el("newDocBtn").addEventListener("click",newDoc);
+    el("autoRunBtn").addEventListener("click",function(){ cvSetAutoEnabled(!cvAutoEnabled()); });
+    try{ const b=el("autoRunBtn"); if(b&&cvAutoEnabled()) b.textContent="⚙ 自动执行：开"; }catch(e){}
     el("moreDocsBtn").addEventListener("click",e=>{ e.stopPropagation(); el("docMenu").classList.toggle("show"); });
     document.addEventListener("click",e=>{ if(!e.target.closest(".doc-wrap")) el("docMenu").classList.remove("show"); });
     el("arrangeBtn").addEventListener("click",autoArrange);
@@ -7420,7 +7521,8 @@ window.addEventListener("mf-canvas-history-changed",function(){
 </script>
 <script src="./mf-bridge.js"></script>
 <script src="./mf-compute-bridge.js"></script>
-<script src="./mf-artifacts.js"></script>
 <script src="./xh-console-btn.js"></script>
+<script src="./mf-stage.js?v=7"></script>
+<script src="./mf-global-ctl.js?v=1"></script>
 </body>
 </html>

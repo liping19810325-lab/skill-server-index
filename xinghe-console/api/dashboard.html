@@ -181,6 +181,70 @@ a.gear.nav{color:#9fc6dc}
 .log.warn .ev{background:rgba(255,180,60,.14);color:var(--warn)}
 .log.bad .ev{background:rgba(255,92,108,.14);color:var(--bad)}
 
+/* ---------- 体验增强：声音 / 事件时间轴 / 战报 / 语音 ---------- */
+.uxb{background:#0d1b2b;border:1px solid var(--line2);color:#6b9dbb;border-radius:4px;
+  padding:2px 7px;font-size:9.5px;letter-spacing:.3px;cursor:pointer;font-weight:400}
+.uxb:hover{border-color:var(--cyan);color:#9fe8dc}
+.uxb.on{border-color:var(--cyan);color:var(--cyan);background:rgba(40,230,205,.1)}
+.evTabs{display:flex;gap:3px;padding:5px 10px 4px;border-bottom:1px solid var(--line)}
+.evTabs span{font-size:9.5px;color:#4f6b86;padding:2px 9px;border-radius:9px;cursor:pointer;letter-spacing:.5px}
+.evTabs span:hover{color:#8fc7e0}
+.evTabs span.on{color:var(--cyan);background:rgba(40,230,205,.1);border:1px solid rgba(40,230,205,.3)}
+.evView{flex:1;min-height:0;overflow:auto;padding:7px 10px}
+.evView::-webkit-scrollbar{width:5px}
+.evView::-webkit-scrollbar-thumb{background:#1d3044;border-radius:3px}
+/* 时间轴：每个 run 一条泳道 */
+.tlRun{border:1px solid var(--line2);border-radius:6px;margin-bottom:7px;background:#08121e;overflow:hidden}
+.tlHead{display:flex;align-items:center;gap:8px;padding:5px 8px;font-size:9.5px;color:#6b9dbb}
+.tlHead b{color:#9fc7e0;font-weight:600}
+.tlHead .st{margin-left:auto;font-size:9px;padding:1px 6px;border-radius:8px;border:1px solid var(--line2)}
+.tlHead .st.done{color:var(--ok);border-color:rgba(40,230,205,.35)}
+.tlHead .st.failed{color:var(--bad);border-color:rgba(255,92,108,.35)}
+.tlHead .st.running{color:var(--warn);border-color:rgba(255,180,60,.35)}
+.tlTrack{position:relative;height:30px;padding:0 8px 6px}
+.tlBar{position:absolute;top:0;height:22px;border-radius:3px;background:linear-gradient(90deg,rgba(61,155,255,.5),rgba(40,230,205,.5));
+  border:1px solid rgba(61,155,255,.6);font-size:8.5px;color:#eaf6ff;line-height:20px;padding:0 5px;
+  white-space:nowrap;overflow:hidden;cursor:help}
+.tlBar.ok{background:linear-gradient(90deg,rgba(40,230,205,.55),rgba(40,230,205,.3))}
+.tlBar.err{border-color:var(--bad);background:rgba(255,92,108,.4)}
+.tlBar.agent{background:linear-gradient(90deg,rgba(180,120,255,.55),rgba(180,120,255,.25))}
+.tlNow{position:absolute;top:0;bottom:6px;width:1px;background:var(--cyan);opacity:.7}
+/* 战报卡 */
+.rpCard{border:1px solid var(--line2);border-left:3px solid var(--cyan);border-radius:6px;
+  margin-bottom:7px;background:#08121e;padding:8px 10px;font-size:10px}
+.rpCard.failed{border-left-color:var(--bad)}
+.rpCard.waiting{border-left-color:var(--warn)}
+.rpH{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.rpH b{color:#9fc7e0;font-size:10.5px}
+.rpH .st{margin-left:auto;font-size:9px;padding:1px 7px;border-radius:8px;color:var(--ok)}
+.rpCard.failed .rpH .st{color:var(--bad)}
+.rpCard.waiting .rpH .st{color:var(--warn)}
+.rpGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.rpGrid div{background:#0d1b2b;border-radius:5px;padding:5px 7px}
+.rpGrid span{display:block;color:#4f6b86;font-size:8.5px;letter-spacing:.4px}
+.rpGrid b{font-size:12px;color:#cfe6f8;font-weight:600}
+.rpFoot{margin-top:6px;color:#4f6b86;font-size:9px;line-height:1.6}
+.rpFoot b{color:#7fd9c8;font-weight:600}
+/* 声音设置弹层 */
+.sndCfg{position:absolute;right:10px;top:30px;z-index:20;width:246px;background:#0b1826;
+  border:1px solid var(--cyan);border-radius:8px;padding:11px 12px;box-shadow:0 8px 30px rgba(0,0,0,.5);display:none}
+.sndCfg.on{display:block}
+.sndCfg h5{margin:0 0 9px;font-size:10.5px;color:var(--cyan);letter-spacing:.5px;font-weight:600}
+.sndCfg label{display:flex;align-items:center;justify-content:space-between;gap:8px;
+  font-size:10px;color:#8aa9c0;margin:7px 0;cursor:pointer}
+.sndCfg select{background:#0d1b2b;border:1px solid var(--line2);color:#bcd8ea;border-radius:4px;
+  padding:2px 5px;font-size:10px;width:96px}
+.sndCfg .row{display:flex;align-items:center;gap:5px;margin:7px 0;font-size:10px;color:#8aa9c0}
+.sndCfg input[type=time]{background:#0d1b2b;border:1px solid var(--line2);color:#bcd8ea;border-radius:4px;
+  padding:2px 4px;font-size:10px;width:78px}
+.sndCfg .tip{font-size:9px;color:#4f6b86;line-height:1.5;margin-top:9px;border-top:1px solid var(--line2);padding-top:7px}
+.sndCfg .tip b{color:#7fd9c8}
+.micBtn{background:#0d1b2b;border:1px solid var(--line2);color:#6b9dbb;border-radius:4px;
+  cursor:pointer;font-size:10px;letter-spacing:.5px;padding:0 6px;white-space:nowrap}
+.micBtn:hover{border-color:var(--cyan);color:#9fe8dc}
+.micBtn.on{background:rgba(255,92,108,.14);border-color:var(--bad);color:#ff8a96;animation:micPulse 1s infinite}
+@keyframes micPulse{50%{opacity:.45}}
+
 /* ---------- 下单 ---------- */
 .order{padding:9px 11px 11px;display:grid;gap:6px}
 .order label{font-size:9px;letter-spacing:1.5px;color:#3f5a74}
@@ -355,6 +419,17 @@ a.gear.nav{color:#9fc6dc}
 .stn .ft{display:flex;justify-content:space-between;margin-top:7px;font-size:9px;color:#3f5a74;
   font-family:ui-monospace,monospace}
 .stn .ft b{color:#7fe3d1;font-weight:500}
+/* 工位进度条：细轨 + 状态色，符合青色科技风；运行中带流光 */
+.stnProg{display:flex;align-items:center;gap:6px;margin-top:7px}
+.stnProgTrack{flex:1;height:3px;border-radius:2px;background:rgba(63,90,116,.32);overflow:hidden}
+.stnProgFill{height:100%;border-radius:2px;background:#2a4056;transition:width .5s ease}
+.stnProg.run .stnProgFill{background:linear-gradient(90deg,#28e6cd,#7fe3d1);box-shadow:0 0 8px rgba(40,230,205,.6)}
+.stnProg.ok .stnProgFill{background:#3ee8a0}
+.stnProg.err .stnProgFill{background:var(--bad)}
+.stnProgTx{font-size:8.5px;color:#4f6b86;font-family:ui-monospace,monospace;white-space:nowrap;min-width:42px;text-align:right}
+.stnProg.run .stnProgTx{color:#7fe3d1}
+.stnProg.ok .stnProgTx{color:#3ee8a0}
+.stnProg.err .stnProgTx{color:var(--bad)}
 .stn.live{border-color:rgba(40,230,205,.45);box-shadow:0 0 18px rgba(40,230,205,.10)}
 .stn.live::before{background:var(--ok);box-shadow:0 0 10px var(--ok)}
 .stn.wait{border-color:rgba(255,180,60,.5)}
@@ -621,8 +696,36 @@ a.gear.nav{color:#9fc6dc}
       <div id="trendBox"><canvas id="trend"></canvas></div>
     </div>
     <div class="panel" style="flex:1;min-height:0">
-      <h3><span class="tt"><u>事件流</u><em>EVENT STREAM</em><i>每个步骤的开始/结束/报错</i></span><span class="tag" id="logTag">0</span></h3>
+      <h3><span class="tt"><u>事件流</u><em>EVENT STREAM</em><i>步骤 / 时间轴 / 战报，分级声音提醒</i></span>
+        <span style="display:flex;align-items:center;gap:5px;margin-left:auto">
+          <button class="uxb" id="sndToggle" title="声音提醒总开关">声音 关</button>
+          <button class="uxb" id="sndCfgBtn" title="声音分级与勿扰设置">设置</button>
+          <span class="tag" id="logTag">0</span>
+        </span>
+      </h3>
+      <div class="evTabs">
+        <span data-ev="log" class="on">日志</span>
+        <span data-ev="tl">时间轴</span>
+        <span data-ev="rp">战报</span>
+      </div>
       <div class="logs" id="logs"></div>
+      <div class="evView" id="evTl" style="display:none"><div class="empty">尚无任务事件</div></div>
+      <div class="evView" id="evRp" style="display:none"><div class="empty">任务完成后自动生成战报</div></div>
+      <div class="sndCfg" id="sndCfg">
+        <h5>声音提醒设置</h5>
+        <label>总开关 <input type="checkbox" id="sndOn"></label>
+        <label>工位级提示音 <select id="sndLevel">
+          <option value="task">仅任务级（默认）</option>
+          <option value="all">含工位级</option>
+        </select></label>
+        <label>待授权/异常语音朗读 <select id="sndTts">
+          <option value="off">关闭</option>
+          <option value="on">开启（系统音色）</option>
+        </select></label>
+        <label>勿扰时段 <input type="checkbox" id="sndQuiet"></label>
+        <div class="row"><input type="time" id="sndFrom" value="23:00"> 至 <input type="time" id="sndTo" value="07:00"></div>
+        <div class="tip">声音由本机系统合成，<b>不调用 AI 语音模型</b>。工位级默认静音，细节留在日志与时间轴。设置存于本机浏览器。</div>
+      </div>
     </div>
     <div class="panel">
       <h3><span class="tt"><u>下发指令</u><em>SUBMIT TASK</em><i>选产线、写提示词指令，回车即跑</i></span></h3>
@@ -632,6 +735,7 @@ a.gear.nav{color:#9fc6dc}
         <label class="lblRow">提示词指令 <span id="promptHint" title="双击输入框或点右侧按钮，展开大编辑框">双击编辑 ⤢</span></label>
         <div class="promptWrap">
           <input id="promptIn" placeholder="青瓷复仇短剧，冷青色国风" title="双击展开完整编辑">
+          <button class="micBtn" id="promptMic" title="语音输入提示词（使用本机语音识别）">语音</button>
           <button id="promptExpand" title="展开完整编辑（也可双击输入框）">⤢</button>
         </div>
         <div class="row">
@@ -643,14 +747,19 @@ a.gear.nav{color:#9fc6dc}
             <input id="reviewChk" type="checkbox"> 审核
           </label>
         </div>
-        <div class="row" style="gap:6px;display:flex">
-          <button id="planBtn" style="flex:1">生成计划</button>
-          <button id="reportBtn" style="flex:1">晨报</button>
+        <div class="row" style="align-items:center;gap:6px;font-size:12px;margin-top:2px">
+          <label for="stopAfterSel" title="跑到这一档就停下，可查看并编辑产物，再继续下一档；全选则一次跑到尾（视频自动上剪辑台）">做到哪一步</label>
+          <select id="stopAfterSel" style="flex:1" title="选择停在哪一档">
+            <option value="script">① 剧本（总纲→剧本）</option>
+            <option value="asset_image">② 生图（含生图提示词+资产图）</option>
+            <option value="video">③ 生视频（含生视频提示词+镜头视频）</option>
+            <option value="publish" selected>④ 全程（含剪辑打包，视频自动上剪辑台）</option>
+          </select>
         </div>
         <pre id="planBox" style="display:none;max-height:130px;overflow:auto;font-size:11px;white-space:pre-wrap"></pre>
-        <pre id="reportBox" style="display:none;max-height:180px;overflow:auto;font-size:11px;white-space:pre-wrap"></pre>
         <div id="runCtlInfo" class="runCtlInfo" style="display:none"></div>
         <button id="sendBtn">提 交 任 务</button>
+        <button id="forceStopBtn" style="display:none;width:100%;margin-top:6px;background:#4a1216;border:1px solid #a8323a;color:#ffc9c9" title="一键停掉网页演出、后端引擎单，并清除跟踪，让按钮回到「提交任务」">⛔ 强制完全停止</button>
       </div>
     </div>
   </div>
@@ -669,18 +778,6 @@ a.gear.nav{color:#9fc6dc}
   <div class="body" id="stnBody"></div>
   <div class="foot" id="stnFoot"></div>
 </aside>
-
-<!-- ================= 内嵌创作台 / 导演画布 ================= -->
-<div class="frameMask" id="frameMask">
-  <div class="frameBar">
-    <b id="frameTitle">漫流编导创作台</b>
-    <span class="st" id="frameRun"></span>
-    <span class="sp"></span>
-    <button id="frameNew">新标签打开</button>
-    <button id="frameClose">关闭</button>
-  </div>
-  <div class="frameBody"><iframe id="frameIf" src="about:blank"></iframe></div>
-</div>
 
 <!-- ================= 参数设置抽屉 ================= -->
 <div class="mask" id="mask"></div>
@@ -923,6 +1020,14 @@ var API_BASE=(function(){
   }catch(e){}
 })();
 var $=function(id){return document.getElementById(id);};
+/* 密钥框不回显原文：用「✓已设置」+ 绿色边框明确告诉用户值还在，避免误以为保存后丢失。
+   has=true 表示后端已有值（用户留空即保留）；false 表示尚未设置。 */
+var markSecret=function(el,has){
+  if(!el)return;
+  el.value='';
+  if(has){el.placeholder='✓ 已设置（加密不回显，留空＝保留）';el.style.borderColor='#2f9e6f';el.title='密钥已保存，前端不回显原文；留空即保留原值';}
+  else{el.placeholder='未设置';el.style.borderColor='';el.title='';}
+};
 var esc=function(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){
   return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});};
 var pad=function(n){return n<10?'0'+n:''+n;};
@@ -937,16 +1042,18 @@ var totalEvents=0;
 var srcSel='local';
 
 /* 步骤中英对照：行业包里的英文节点名，界面上统一给中文 */
-var STEPCN={script:'剧本创作',review:'人工审核',image_prompt:'图片提示词',render:'图片生成',
-  video_prompt:'视频提示词',video:'视频生成',voice:'配音',assemble:'合成',publish:'发布',
-  brief:'需求解析',spec:'工艺单',advance:'推进',plan:'剧本分镜',start:'启动',resume:'续跑',end:'收尾'};
+var STEPCN={premise:'总纲',outline:'大纲',setting:'设定',episode:'分集大纲',script:'剧本创作',
+  review:'人工审核',image_prompt:'图片提示词',asset_prompt:'资产提示词',asset_image:'资产生图',
+  render:'图片生成',video_prompt:'视频提示词',video:'视频生成',edit:'剪辑台',voice:'配音',
+  assemble:'合成',publish:'发布',brief:'需求解析',spec:'工艺单',advance:'推进',plan:'剧本分镜',
+  start:'启动',resume:'续跑',end:'收尾'};
 function cnStep(s){
   if(s==null)return '';
   var key=String(s).replace(/[\s✓·]/g,'');
   return STEPCN[key]||String(s);
 }
 var EVCN={STEP:'步骤',RUN:'执行',QUEUE:'入队',FINISH:'完成',HOLD:'待审',ERR:'错误',
-  FAIL:'失败',SYS:'系统',SUBMIT:'提交',CFG:'配置'};
+  FAIL:'失败',SYS:'系统',SUBMIT:'提交',CFG:'配置',AGENT:'角色',GUARD:'监护',EDIT:'剪辑'};
 var STCN={running:'运行中',queued:'排队中',waiting_human:'待审核',done:'已完成',failed:'失败'};
 
 /* ================= 数据渲染 ================= */
@@ -993,9 +1100,12 @@ function renderPacks(){
   var sig=vis.map(function(p){return p.id+(p.is_default?'*':'');}).join(',');
   if(sel.getAttribute('data-sig')!==sig){
     sel.setAttribute('data-sig',sig);
+    var prev=sel.value;
     sel.innerHTML=vis.map(function(p){
       return '<option value="'+esc(p.id)+'">'+esc(p.name)+(p.is_default?' · 主力':'')+' ('+esc(p.id)+')</option>';}).join('');
-    if(!vis.some(function(p){return p.id===sel.value;}))sel.value=defaultPackId();
+    /* 重建 options 后浏览器会自动选中第一项；必须显式切回用户原选或默认包，
+       否则「下发指令」下拉永远停在第一个包（apparel），is_default 不生效。 */
+    sel.value=(prev && vis.some(function(p){return p.id===prev;}))?prev:defaultPackId();
   }
 }
 
@@ -1057,6 +1167,18 @@ function stationGroups(){
   return out;
 }
 
+function stnProgressHtml(sid,stt){
+  if(typeof UX==='undefined'||!UX.progressOf)return '';
+  var pct=UX.progressOf(flowPack,sid);
+  if(!pct)return '';
+  var label,cls='';
+  if(pct<0){label='失败';cls=' err';}
+  else if(pct>=100){label='完成';cls=' ok';}
+  else{label='进行中 '+pct+'%';cls=' run';}
+  return '<div class="stnProg'+cls+'" title="工位进度（按已耗时估算，允许小误差）">'
+    +'<div class="stnProgTrack"><div class="stnProgFill" style="width:'+Math.max(0,pct)+'%"></div></div>'
+    +'<span class="stnProgTx">'+label+'</span></div>';
+}
 function renderFlow(){
   var box=$('flow');if(!box)return;
   var sts=stationsOf(flowPack);
@@ -1083,6 +1205,7 @@ function renderFlow(){
         +'<div class="nm">'+esc(st.name)+'</div>'
         +'<div class="en">'+esc(st.en||'')+'</div>'
         +'<div class="ds">'+esc(st.desc||'')+'</div>'
+        +stnProgressHtml(st.id,stt)
         +'<div class="ft"><span>'+esc(st.out||'')+'</span><span>'+(stt.done?'流过 '+stt.done:'')+'</span></div>'
         +'</div>';
     }
@@ -1416,7 +1539,7 @@ function appUrl(key,pid){
   for(var i=0;i<apps.length;i++)if(apps[i].key===key)return apps[i].url;
   return '';
 }
-/* v0.8.1：创作台 / 画布直接用公网已上线的原版页面，不再用总控台里的旧副本。
+/* v0.8.1：创作台 / 画布 / 剪辑台统一跳公网已上线的老网页（以老网页为准，总控台不另存一套）。
    要换域名只改这里；自定义外部工作台（绝对 URL）仍按包里配置走。 */
 var STUDIO_PUBLIC='https://www.manflows.com';
 var STUDIO_MAP={creative:STUDIO_PUBLIC+'/',canvas:STUDIO_PUBLIC+'/canvas.html',editor:STUDIO_PUBLIC+'/editor.html'};
@@ -1441,13 +1564,13 @@ function openStudio(which,url){
   var label=which;
   var apps=appsOf(flowPack);
   for(var j=0;j<apps.length;j++)if(apps[j].key===which)label=apps[j].label;
-  $('frameTitle').textContent='漫流 · '+label;
-  $('frameRun').textContent=rid?('接续任务 '+(rid.slice(-12))):'未接任务';
-  $('frameIf').src=base+q;
-  $('frameMask').classList.add('on');
-  $('frameMask').setAttribute('data-url',base+q);
+  /* v1.0 瘦身：入口只做「跳转按钮」——新标签页直接打开老网页，总控台不再内嵌网页副本。
+     老网页(www.manflows.com)是唯一主体，脚本(mf-stage/mf-global-ctl)已随 CF Pages 部署。 */
+  var w=window.open(base+q,'_blank');
+  if(!w){toast('弹窗被拦截，请允许本站打开新标签页');return;}
+  toast('已打开「'+label+'」');
 }
-function closeStudio(){$('frameMask').classList.remove('on');$('frameIf').src='about:blank';}
+function closeStudio(){}
 
 var POOLNAME={gpu:'GPU / 显存',cpu:'CPU / 推理',net:'NET / 出站'};
 function renderPools(p){
@@ -1462,6 +1585,228 @@ function renderPools(p){
   }
   $('pools').innerHTML=html||'<div class="empty">未配置资源池</div>';
 }
+
+/* ===== v0.9 体验增强：分级声音 / 事件时间轴 / 运行战报 / 语音填词（纯前端，不碰后端内核） ===== */
+var UX=(function(){
+  var SKEY='xinghe_sound_cfg2';
+  var def={on:false,level:'task',tts:'off',quiet:false,from:'23:00',to:'07:00',view:'log'};
+  var cfg=(function(){var c={};try{c=JSON.parse(localStorage.getItem(SKEY)||'{}')||{};}catch(e){}
+    return Object.assign({},def,c);})();
+  function save(){try{localStorage.setItem(SKEY,JSON.stringify(cfg));}catch(e){}}
+  var actx=null;
+  function ac(){if(!actx){try{actx=new (window.AudioContext||window.webkitAudioContext)();}catch(e){}}return actx;}
+  /* 勿扰时段：跨午夜也正确处理 */
+  function inQuiet(){
+    if(!cfg.quiet)return false;
+    var n=new Date(),m=n.getHours()*60+n.getMinutes();
+    var f=cfg.from.split(':'),t=cfg.to.split(':');
+    var a=(+f[0])*60+(+f[1]),b=(+t[0])*60+(+t[1]);
+    return a<b?(m>=a&&m<b):(m>=a||m<b);
+  }
+  /* Web Audio 合成提示音：start=升调双音，done=和谐三音，error=降调，hold=两声轻叩 */
+  function tone(freq,dur,delay,type,vol){
+    var c=ac();if(!c)return;
+    try{
+      var o=c.createOscillator(),g=c.createGain(),t0=c.currentTime+(delay||0);
+      o.type=type||'sine';o.frequency.setValueAtTime(freq,t0);
+      g.gain.setValueAtTime(0.0001,t0);
+      g.gain.exponentialRampToValueAtTime(vol||0.09,t0+0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001,t0+dur);
+      o.connect(g);g.connect(c.destination);o.start(t0);o.stop(t0+dur+0.02);
+    }catch(e){}
+  }
+  var CHIME={
+    start:function(){tone(523,.12,0,'sine',.08);tone(784,.16,.1,'sine',.07);},
+    done:function(){tone(523,.13,0,'sine',.07);tone(659,.13,.1,'sine',.07);tone(880,.22,.2,'sine',.07);},
+    error:function(){tone(330,.16,0,'triangle',.09);tone(220,.28,.14,'triangle',.08);},
+    hold:function(){tone(660,.09,0,'sine',.07);tone(660,.09,.16,'sine',.07);},
+    step:function(){tone(880,.06,0,'sine',.04);}
+  };
+  function speak(text){
+    if(cfg.tts!=='on'||!('speechSynthesis' in window))return;
+    try{var u=new SpeechSynthesisUtterance(text);u.lang='zh-CN';u.rate=1.05;
+      speechSynthesis.cancel();speechSynthesis.speak(u);}catch(e){}
+  }
+  function play(kind,label){
+    if(!cfg.on||inQuiet())return;
+    try{CHIME[kind]&&CHIME[kind]();}catch(e){}
+    if((kind==='hold'||kind==='error')&&label)speak(label);
+  }
+  /* 声音事件分级映射 */
+  function react(e){
+    if(!cfg.on)return;
+    var ev=e.event||'';
+    if(ev==='run.started')play('start');
+    else if(ev==='run.done')play('done',(e.pack_name||'任务')+' 已完成');
+    else if(ev==='run.failed')play('error','任务失败，请检查');
+    else if(ev==='run.waiting_human')play('hold','有任务等待人工确认');
+    else if(ev==='guard.breaker')play('error','连续失败，建议检查算力');
+    else if(cfg.level==='all'&&(ev==='step.start'||ev==='step.done'))play('step');
+  }
+  /* ---- 事件聚合：时间轴 + 战报 ---- */
+  var runs={};   // run_id -> {id,pack,status,steps:[{name,t0,t1,err}],started,ended,artifacts,error}
+  function ensure(rid){
+    if(!runs[rid])runs[rid]={id:rid,pack:'',status:'running',steps:[],started:Date.now()/1000,ended:0,artifacts:0,error:''};
+    return runs[rid];
+  }
+  function track(e){
+    var rid=e.run_id;if(!rid)return;
+    var r=ensure(rid);
+    if(e.pack_id){r.pack=e.pack_name||e.pack_id;r.packId=e.pack_id;}
+    var now=Date.now()/1000,name,ev=e.event||'';
+    if(ev==='run.started'){r.started=now;r.status='running';}
+    else if(ev==='run.done'){r.status='done';r.ended=now;r.artifacts=e.artifacts||0;}
+    else if(ev==='run.failed'){r.status='failed';r.ended=now;r.error=e.error||'执行失败';}
+    else if(ev==='run.waiting_human'){r.status='waiting';}
+    else if(ev==='step.start'){
+      name=e.step||'';
+      if(!r.steps.some(function(s){return s.name===name&&!s.t1;}))r.steps.push({name:name,t0:now,t1:0,err:false});
+    }else if(ev==='step.done'){
+      name=e.step||'';
+      var open=null;
+      for(var i=r.steps.length-1;i>=0;i--){if(r.steps[i].name===name&&!r.steps[i].t1){open=r.steps[i];break;}}
+      if(open)open.t1=now;else r.steps.push({name:name,t0:now,t1:now,err:false});
+    }else if(ev==='step.error'){
+      name=e.step||'';var st=null;
+      for(var j=r.steps.length-1;j>=0;j--){if(r.steps[j].name===name){st=r.steps[j];break;}}
+      if(st)st.err=true;else r.steps.push({name:name,t0:now,t1:now,err:true});
+    }
+  }
+  /* 工位矩阵进度：返回某包某工位在「最近相关 run」里的完成度 0-100。
+   * 数据来自上面 track() 已记录的 step t0/t1，不新增事件通道。
+   * 运行中工位用对数衰减逼近 95%（不假满、允许小误差），完成后才 100%。 */
+  function progressOf(packId, stationId){
+    var pick=null,pickAny=null;
+    for(var rid in runs){
+      var r=runs[rid];
+      if(!pickAny||r.started>pickAny.started)pickAny=r;
+      var match=(r.packId===packId)||(r.pack===packId)||
+        (r.pack&&packId&&r.pack.indexOf(packId)>=0)||(r.packId&&packId&&r.packId.indexOf(packId)>=0);
+      if(match&&(!pick||r.started>pick.started))pick=r;
+    }
+    // 没有严格匹配时，回退到最近 run（比如 pack 名是中文别名）
+    if(!pick)pick=pickAny;
+    if(!pick)return 0;
+    var steps=pick.steps||[],found=null;
+    for(var i=0;i<steps.length;i++)if(normStep(steps[i].name)===normStep(stationId)){found=steps[i];break;}
+    if(!found)return 0;
+    if(found.t1)return found.err?-1:100;              // -1 表示失败
+    var now=Date.now()/1000,el=Math.max(0,now-(found.t0||now));
+    // 0s→18%，30s→~62%，120s→~85%，永远<95%直到真完成
+    var pct=18+77*(1-Math.exp(-el/32));
+    return Math.max(5,Math.min(94,Math.round(pct)));
+  }
+  function fmtDur(s){s=Math.round(s||0);return s<60?(s+'s'):(Math.floor(s/60)+'m'+(s%60)+'s');}
+  function renderTimeline(){
+    var box=$('evTl'),ids=Object.keys(runs);
+    if(!ids.length){box.innerHTML='<div class="empty">尚无任务事件</div>';return;}
+    ids.sort(function(a,b){return runs[b].started-runs[a].started;});
+    var h='';
+    ids.forEach(function(rid){
+      var r=runs[rid],steps=r.steps||[],base=r.started,span=Math.max(1,(r.ended||Date.now()/1000)-base);
+      var stCls=(r.status==='done'||r.status==='failed'||r.status==='waiting')?r.status:'running';
+      var stTxt=r.status==='done'?'完成':r.status==='failed'?'失败':r.status==='waiting'?'待确认':'运行中';
+      h+='<div class="tlRun"><div class="tlHead"><b>'+esc(r.pack||rid)
+        +'</b><span>'+String(rid).slice(-7)+'</span><span class="st '+stCls+'">'+stTxt+'</span></div><div class="tlTrack">';
+      steps.forEach(function(s){
+        var left=Math.max(0,Math.min(96,((s.t0-base)/span)*95));
+        var wid=Math.max(3,Math.min(96-left,((s.t1||Date.now()/1000)-s.t0)/span*95));
+        var cls=s.err?'err':(r.status==='done'?'ok':(String(s.name).indexOf('agent')>=0?'agent':''));
+        h+='<div class="tlBar '+cls+'" style="left:'+left+'%;width:'+wid+'%" title="'
+          +esc(cnStep(s.name))+' · '+fmtDur((s.t1||Date.now()/1000)-s.t0)+'">' +esc(cnStep(s.name))+'</div>';
+      });
+      if(!steps.length)h+='<div class="empty" style="padding:4px 8px">等待工位事件…</div>';
+      h+='</div></div>';
+    });
+    box.innerHTML=h;
+  }
+  function renderReport(){
+    var box=$('evRp'),ids=Object.keys(runs).filter(function(k){return runs[k].status!=='running';});
+    if(!ids.length){box.innerHTML='<div class="empty">任务完成后自动生成战报</div>';return;}
+    ids.sort(function(a,b){return (runs[b].ended||0)-(runs[a].ended||0);});
+    var h='';
+    ids.forEach(function(rid){
+      var r=runs[rid],steps=r.steps||[],errs=steps.filter(function(s){return s.err;}).length;
+      var cls=r.status==='failed'?'failed':r.status==='waiting'?'waiting':'';
+      var stTxt=r.status==='done'?'成功':r.status==='failed'?'失败':r.status==='waiting'?'待确认':r.status;
+      h+='<div class="rpCard '+cls+'"><div class="rpH"><b>'+esc(r.pack||rid)+'</b>'
+        +'<span>'+String(rid).slice(-7)+'</span><span class="st">'+stTxt+'</span></div>'
+        +'<div class="rpGrid">'
+        +'<div><span>总耗时</span><b>'+fmtDur(r.ended?r.ended-r.started:0)+'</b></div>'
+        +'<div><span>工位</span><b>'+steps.length+'</b></div>'
+        +'<div><span>产物</span><b>'+(r.artifacts||0)+'</b></div>'
+        +'<div><span>失败步</span><b>'+errs+'</b></div></div>'
+        +'<div class="rpFoot">'+(r.error?('错误 · '+esc(r.error)):
+          ('工位 · '+esc(steps.map(function(s){return cnStep(s.name);}).filter(Boolean).slice(0,8).join(' → ')||'—')))+'</div></div>';
+    });
+    box.innerHTML=h;
+  }
+  var lastView=0;
+  function onEvent(e){
+    react(e);track(e);
+    var now=Date.now();
+    if(now-lastView>400){lastView=now;if(cfg.view==='tl')renderTimeline();else if(cfg.view==='rp')renderReport();}
+  }
+  function setView(v){
+    cfg.view=v;save();
+    ['log','tl','rp'].forEach(function(k){
+      var tab=document.querySelector('.evTabs [data-ev="'+k+'"]');if(tab)tab.classList.toggle('on',k===v);
+    });
+    $('logs').style.display=v==='log'?'':'none';
+    $('evTl').style.display=v==='tl'?'':'none';
+    $('evRp').style.display=v==='rp'?'':'none';
+    if(v==='tl')renderTimeline();if(v==='rp')renderReport();
+  }
+  function syncUI(){
+    $('sndOn').checked=cfg.on;$('sndLevel').value=cfg.level;$('sndTts').value=cfg.tts;
+    $('sndQuiet').checked=cfg.quiet;$('sndFrom').value=cfg.from;$('sndTo').value=cfg.to;
+    $('sndToggle').textContent='声音 '+(cfg.on?'开':'关');
+    $('sndToggle').classList.toggle('on',cfg.on);
+  }
+  function init(){
+    syncUI();setView(cfg.view||'log');
+    $('sndToggle').onclick=function(){cfg.on=!cfg.on;save();syncUI();
+      if(cfg.on&&ac()&&ac().state==='suspended')ac().resume();play('step');};
+    $('sndCfgBtn').onclick=function(){$('sndCfg').classList.toggle('on');};
+    $('sndOn').onchange=function(){cfg.on=this.checked;save();syncUI();};
+    $('sndLevel').onchange=function(){cfg.level=this.value;save();};
+    $('sndTts').onchange=function(){cfg.tts=this.value;save();};
+    $('sndQuiet').onchange=function(){cfg.quiet=this.checked;save();};
+    $('sndFrom').onchange=function(){cfg.from=this.value;save();};
+    $('sndTo').onchange=function(){cfg.to=this.value;save();};
+    document.querySelectorAll('.evTabs [data-ev]').forEach(function(t){
+      t.onclick=function(){setView(t.getAttribute('data-ev'));};
+    });
+    initVoice();
+  }
+  /* ---- 语音填提示词：SpeechRecognition，不支持则隐藏按钮 ---- */
+  function initVoice(){
+    var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+    var btn=$('promptMic');
+    if(!SR){if(btn)btn.style.display='none';return;}
+    if(!btn)return;
+    var rec=null,active=false,target=null;
+    btn.onclick=function(){
+      if(active){try{rec.stop();}catch(e){}return;}
+      target=$('promptIn');
+      try{
+        rec=new SR();rec.lang='zh-CN';rec.continuous=false;rec.interimResults=true;rec.maxAlternatives=1;
+        var base=target.value,got='';
+        rec.onresult=function(ev){
+          var txt='';for(var i=0;i<ev.results.length;i++)txt+=ev.results[i][0].transcript;
+          got=txt;target.value=base?(base+' '+txt):txt;
+          target.title=target.value?('双击展开完整编辑\n\n'+target.value):'双击展开完整编辑';
+        };
+        rec.onerror=function(){active=false;btn.classList.remove('on');btn.textContent='语音';};
+        rec.onend=function(){active=false;btn.classList.remove('on');btn.textContent='语音';
+          if(got){try{localStorage.setItem(PROMPT_DRAFT_KEY,target.value);}catch(e){}}};
+        rec.start();active=true;btn.classList.add('on');btn.textContent='聆听中';
+      }catch(e){active=false;btn.classList.remove('on');btn.textContent='语音';}
+    };
+  }
+  return {init:init,onEvent:onEvent,progressOf:progressOf};
+})();
+window.UX=UX;
 
 function pushLog(ev,msg,cls){
   var box=$('logs');
@@ -1494,6 +1839,7 @@ function applySnapshot(s){
 }
 
 function onEvent(e){
+  UX.onEvent(e);
   var rid=e.run_id,s=seats[rid];
   if(e.event==='run.queued'){
     seats[rid]={run_id:rid,pack_id:e.pack_id,pack_name:e.pack_name||packName(e.pack_id),
@@ -1531,6 +1877,16 @@ function onEvent(e){
     if(s){s.status='failed';s.step='失败';}
     pushLog('FAIL',e.error||'执行失败','bad');
     setTimeout(function(){delete seats[rid];renderFlow();},9000);
+  }else if(e.event==='agent.task_start'){
+    pushLog('AGENT','角色接管 · '+(e.role||e.actor||'')+' · '+(e.step||''),'warn');
+  }else if(e.event==='agent.task_done'){
+    pushLog('AGENT','角色产出 · '+(e.role||e.actor||'')+' · '+(e.chars||0)+' 字','ok');
+  }else if(e.event==='edit.timeline'){
+    pushLog('EDIT','剪辑时间线 · '+(e.clips||0)+' 镜 / '+(e.seconds||0)+' 秒','ok');
+  }else if(e.event==='guard.breaker'){
+    pushLog('GUARD','连续失败 '+(e.failures||0)+' 次 · 建议检查算力端点','bad');
+  }else if(e.event==='guard.budget'){
+    pushLog('GUARD','事件预算触顶 · 详细日志已限流','warn');
   }else if(e.event==='inbox_update'){
     // 编导台 / 画布回写了产物：工位面板正在看这一单就立刻重读，双向同步
     pushLog('SYNC','工作台回写 '+String(e.field||'产物')+' · rev '+(e.rev||0),'ok');
@@ -1838,29 +2194,10 @@ function restorePromptDraft(){
   }catch(e){}
 }
 
-/* ================= 下单 / 计划 / 晨报 ================= */
-var currentPlan=null;
-$('planBtn').onclick=function(){
-  var prompt=$('promptIn').value.trim();
-  if(!prompt){$('promptIn').focus();return;}
-  var box=$('planBox');box.style.display='block';box.textContent='正在生成计划…';
-  fetch('/plan',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({prompt:prompt,tenant_id:'demo'})})
-    .then(function(r){return r.json();})
-    .then(function(d){
-      currentPlan=d;
-      var steps=(d.steps||[]).map(function(s){return '  · '+s.name+(s.review?' [待审]':'');}).join('\n');
-      box.textContent='包：'+(d.pack_name||d.pack_id)+'\n目标：'+(d.goal||'')+'\n工位：\n'+steps+'\n依据：'+(d.rationale||'');
-      pushLog('PLAN','已生成计划：'+(d.pack_id||'')+' · '+(d.steps||[]).length+' 步','ok');
-    })
-    .catch(function(err){box.textContent='生成失败：'+err;});
-};
-$('reportBtn').onclick=function(){
-  var box=$('reportBox');box.style.display='block';box.textContent='正在生成晨报…';
-  fetch('/report').then(function(r){return r.json();}).then(function(d){
-    box.textContent=d.markdown||'暂无数据';
-  }).catch(function(err){box.textContent='生成失败：'+err;});
-};
+/* ================= 下单 =================
+   「生成计划 / 晨报」已移除：前者会用 LLM 选包定镜头数，覆盖面板手选参数，
+   在网页五阶段真实生成架构下是遗留功能；后者是运维日报，单用户跑一集用不上。 */
+
 /* ---------- 提交按钮四态：提交任务 / 停止任务 / 从断点续跑 ----------
    只跟踪「本面板最近提交的一单」(watchRun)，并发的其它单不受影响。
    状态从 allRuns 派生，刷新页面也能恢复。                            */
@@ -1873,6 +2210,9 @@ function setWatch(id){watchRun=id||'';try{localStorage.setItem(WATCH_KEY,watchRu
 function watched(){return watchRun?allRuns.filter(function(r){return r.run_id===watchRun;})[0]:null;}
 function syncSendBtn(){
   var btn=$('sendBtn'),info=$('runCtlInfo'),r=watched();
+  var fs=$('forceStopBtn');
+  /* 有在跟踪的任务就亮出「强制完全停止」：一键停网页演出 + 停后端单 + 清跟踪 */
+  if(fs)fs.style.display=(r&&r.status!=='done')?'block':'none';
   btn.classList.remove('danger','resume');
   if(!r){
     btn.textContent='提 交 任 务';btn.disabled=false;info.style.display='none';return;
@@ -1898,6 +2238,37 @@ function syncSendBtn(){
     btn.textContent='提 交 任 务';btn.disabled=false;info.style.display='none';
   }
 }
+/* 强制完全停止：解决「网页演出」与「后端引擎单」两套状态互不相通的问题。
+   ① 停 StageConductor 五阶段演出并向所有阶段网页广播 stop（网页端生成立即停）
+   ② cancel 后端 /runs 引擎单（让它不再运行/排队）
+   ③ 清掉本地跟踪 watchRun，让提交按钮回到「提交任务」 */
+function forceStopAll(){
+  var r=watched();
+  if(!r && !(typeof StageConductor!=='undefined'&&StageConductor.state().active)){
+    toast('没有正在运行的任务');return;
+  }
+  if(!window.confirm('强制完全停止？\n\n将同时停掉：网页五阶段演出 + 后端引擎任务，并清除本页跟踪。\n已跑完的产物和快照保留，可重新提交任务。'))return;
+  var fs=$('forceStopBtn');if(fs)fs.disabled=true;
+  /* ① 停网页演出。强刷后演出态是内存态已丢失，所以额外无条件广播一次 stop，
+     确保仍开着、仍在生成的阶段标签页一定收到停止指令。 */
+  try{StageConductor.stop(true);}catch(e){}
+  try{StageConductor.forceBroadcastStop();}catch(e){}
+  /* ② 停后端单：先发 cancel，再清跟踪（无论后端返回如何都清空本地状态） */
+  var chain=Promise.resolve();
+  if(r){
+    chain=fetch('/runs/'+r.run_id+'/cancel',{method:'POST'})
+      .then(function(x){return x.json().then(function(d){if(!x.ok)throw new Error(d.detail||x.status);return d;});})
+      .then(function(){pushLog('STOP','已强制停止后端单 '+(r.run_id||'').slice(-7),'bad');})
+      .catch(function(e){pushLog('STOP','停止后端单失败：'+e.message,'bad');});
+  }
+  chain.then(function(){
+    setWatch('');
+    pushLog('STOP','强制完全停止完成 · 网页演出与后端单均已停','bad');
+    toast('已强制完全停止');
+    refreshRuns(true);
+  }).then(function(){if(fs)fs.disabled=false;syncSendBtn();});
+}
+$('forceStopBtn').onclick=forceStopAll;
 function stopWatch(){
   var r=watched();if(!r)return;
   if(!window.confirm('确认停止这单任务？\n\n已跑完工位的产物和快照会保留，可以随时点「从断点续跑」接着跑。'))return;
@@ -1937,20 +2308,23 @@ $('sendBtn').onclick=function(){
   if(!pack_id||!prompt){$('promptIn').focus();return;}
   var shots=parseInt($('shotsIn').value||'4',10);
   var btn=$('sendBtn');btn.disabled=true;
-  var plan=(currentPlan&&currentPlan.pack_id===pack_id)?currentPlan:null;
   var opts={max_shots:shots,video:!!($('videoChk')&&$('videoChk').checked)};
   if($('reviewChk')&&$('reviewChk').checked)opts.human_review=true;
+  var stopAfter=($('stopAfterSel')&&$('stopAfterSel').value)||'publish';
+  if(stopAfter)opts.stop_after=stopAfter;
+  var stopName={script:'剧本',asset_image:'生图',video:'生视频',publish:'全程'}[stopAfter]||stopAfter;
   var echo=$('planBox');echo.style.display='block';
-  echo.textContent='本单指令（已提交）：\n'+prompt+'\n\n镜头数：'+shots+' · 生视频：'+(opts.video?'开':'关')+' · 审核：'+(opts.human_review?'开':'关');
+  echo.textContent='本单指令（已提交）：\n'+prompt+'\n\n镜头数：'+shots+' · 生视频：'+(opts.video?'开':'关')+' · 审核：'+(opts.human_review?'开':'关')+' · 做到：'+stopName;
   fetch('/runs',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({pack_id:pack_id,prompt:prompt,tenant_id:'demo',options:opts,plan:plan})})
+    body:JSON.stringify({pack_id:pack_id,prompt:prompt,tenant_id:'demo',options:opts})})
     .then(function(x){return x.json().then(function(d){if(!x.ok)throw new Error(d.detail||x.status);return d;});
     })
     .then(function(d){
-      pushLog('SUBMIT',pack_id+' → '+(d.run_id||d.detail||'已提交')+(plan?'（按计划）':''),'ok');
+      pushLog('SUBMIT',pack_id+' → '+(d.run_id||d.detail||'已提交'),'ok');
       setWatch(d.run_id);
       loadConfig(true);
-      currentPlan=null;
+      /* 只有从总控台提交任务，才启动五阶段全自动演出；手动打开网页不触发 */
+      try{StageConductor.begin(d.run_id,prompt,pack_id);}catch(e){pushLog('AUTO','演出编排启动失败：'+e.message,'bad');}
     })
     .catch(function(err){pushLog('SUBMIT','提交失败 '+err,'bad');toast('提交失败：'+err.message);})
     .then(function(){syncSendBtn();btn.disabled=false;});
@@ -2141,12 +2515,12 @@ function fillConnectors(conn){
   conn=conn||{};
   var llm=conn.llm||{},img=conn.comfy||{},tts=conn.tts||{};
   $('llmUrl').value=llm.base_url||'';$('llmModel').value=llm.model||'';
-  $('llmKey').value='';$('llmKey').placeholder=llm.api_key_set?'已设置，留空=不改':'未设置';
+  markSecret($('llmKey'),!!llm.api_key_set);
   $('imgProvider').value=(img.provider||'comfyui');
   $('imgUrl').value=img.base_url||'';$('imgModel').value=img.model||'';
   $('imgWorkflow').value=img.workflow||'';
   $('imgVideoWorkflow').value=img.video_workflow||'';
-  $('imgKey').value='';$('imgKey').placeholder=img.api_key_set?'已设置，留空=不改':'未设置';
+  markSecret($('imgKey'),!!img.api_key_set);
   $('ttsUrl').value=tts.base_url||'';$('ttsVoice').value=tts.voice||'';
 }
 function fillConfig(c){
@@ -2168,6 +2542,15 @@ function fillConfig(c){
   if($('dwNote2'))$('dwNote2').innerHTML='config/base.yaml（出厂默认）｜ '+esc(c.overlay_file||'config/runtime.yaml')
     +'（面板与预设保存到这里，重启不丢）<br>当前：'+esc(srcLabel(srcSel))
     +(srcState.preset?(' · '+esc(srcPresetName(srcSel,srcState.preset))):'（默认地址）');
+  // 普通用户只能改自己的算力连接器；运行模式/并发/稳定性是全局设置，仅管理员可改。
+  // 有 saved_to 标记说明返回的是租户私有视角 → 禁用全局参数，避免"填了以为生效"的误导。
+  var ro = !!c.saved_to;
+  ['cMock','pGpu','pCpu','pNet','cRetry','cTimeout','cReview'].forEach(function(id){
+    var el=$(id); if(el)el.disabled=ro;
+  });
+  $('dwNote').textContent += ro
+    ? ' ｜ 运行模式 / 并发 / 稳定性为全局设置，仅管理员可改；你可改「连接器」与「网页算力配置」'
+    : '';
 }
 function renderSrcPick(sources){
   var keys=Object.keys(sources);
@@ -2200,13 +2583,14 @@ function saveConfig(){
   };
   var lk=$('llmKey').value.trim();if(lk)conn.llm.api_key=lk;
   var ik=$('imgKey').value.trim();if(ik)conn.comfy.api_key=ik;
-  var body={
-    app:{mock:$('cMock').value==='1',max_retries:+$('cRetry').value||1,
+  var ro=!!(cfgCache&&cfgCache.saved_to); // 普通用户视角：只提交自己的连接器
+  var body={connectors:conn};
+  if(!ro){
+    body.app={mock:$('cMock').value==='1',max_retries:+$('cRetry').value||1,
       node_timeout:+$('cTimeout').value||600,human_review:$('cReview').value==='1',
-      compute_source:srcSel},
-    pools:{gpu:+$('pGpu').value||1,cpu:+$('pCpu').value||1,net:+$('pNet').value||1},
-    connectors:conn
-  };
+      compute_source:srcSel};
+    body.pools={gpu:+$('pGpu').value||1,cpu:+$('pCpu').value||1,net:+$('pNet').value||1};
+  }
   fetch('/config',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
     .then(function(r){return r.json().then(function(d){if(!r.ok)throw new Error(d.detail||r.status);return d;});})
     .then(function(d){
@@ -2377,10 +2761,12 @@ function wcRenderProfiles(){
   box.innerHTML='';
   (webCfg.api_profiles||[]).forEach(function(p,i){
     var d=document.createElement('div');d.className='fld';
+    var hasKey=!!(p.apiKey||p.key);
     d.innerHTML='<label>API '+(i+1)+'<em>'+esc(p.name||'未命名')+'</em></label>'
       +'<input data-wcp="'+i+'" data-k="name" placeholder="名称" value="'+esc(p.name||'')+'">'
-      +'<input data-wcp="'+i+'" data-k="endpoint" placeholder="https://api.example.com/v1">'
-      +'<input data-wcp="'+i+'" data-k="apiKey" type="password" placeholder="API Key（留空保留原值）">'
+      +'<input data-wcp="'+i+'" data-k="endpoint" placeholder="https://api.example.com/v1" value="'+esc(p.endpoint||'')+'">'
+      +'<input data-wcp="'+i+'" data-k="apiKey" type="password" placeholder="'+(hasKey?'✓ 已设置（留空＝保留）':'API Key 未设置')+'"'
+        +' style="'+(hasKey?'border-color:#2f9e6f':'')+'" title="'+(hasKey?'密钥已保存，前端不回显原文；留空即保留原值':'')+'">'
       +'<input data-wcp="'+i+'" data-k="model" placeholder="模型名" value="'+esc(p.model||'')+'">'
       +'<button type="button" data-wc-del="'+i+'">删除</button>';
     box.appendChild(d);
@@ -2404,10 +2790,10 @@ function wcRenderProfiles(){
 function wcFill(){
   var c=webCfg,L=c.local||{},S=c.search||{};
   $('wcLocalBase').value=L.base||'';$('wcLocalModel').value=L.model||'';
-  $('wcLocalKey').value='';$('wcPrivateBase').value=L.private_base||'';
-  $('wcPrivateKey').value='';$('wcComfyBase').value=L.comfy_base||'';
+  markSecret($('wcLocalKey'),!!L.api_key);$('wcPrivateBase').value=L.private_base||'';
+  markSecret($('wcPrivateKey'),!!L.private_key);$('wcComfyBase').value=L.comfy_base||'';
   $('wcSearchProvider').value=S.provider||'doubao';
-  $('wcDoubaoKey').value='';$('wcBochaKey').value='';
+  markSecret($('wcDoubaoKey'),!!S.doubao_key);markSecret($('wcBochaKey'),!!S.bocha_key);
   $('wcSearchSvc').value=S.service||'';
   $('wcSearchEnabled').value=S.enabled===false?'0':'1';
   $('wcState').textContent=(c.updated_at?new Date(c.updated_at*1000).toLocaleString()+' 已保存 · ':'尚未保存 · ')
@@ -2506,16 +2892,10 @@ $('appsBar').addEventListener('click',function(e){
   var b=e.target.closest('button[data-app]');if(!b)return;
   openStudio(b.getAttribute('data-app'));
 });
-$('frameClose').onclick=closeStudio;
-$('frameNew').onclick=function(){
-  var u=$('frameMask').getAttribute('data-url')||'';
-  if(u)window.open(u,'_blank');
-};
 document.addEventListener('keydown',function(e){
   if(e.key!=='Escape')return;
   if($('promptEdit').classList.contains('on')){closePromptEdit(false);return;}
   if($('srcModal').classList.contains('on')){closeSrcModal();return;}
-  if($('frameMask').classList.contains('on')){closeStudio();return;}
   if($('stnDw').classList.contains('on')){closeStation();return;}
 });
 
@@ -2546,7 +2926,17 @@ function swzShow(n){
   for(var j=0;j<bars.length;j++)bars[j].classList.toggle('on',j<n);
   if(n===3)swzRenderFinal();
 }
-function openSetupWizard(){ $('swz').classList.add('on'); swzShow(1); }
+function openSetupWizard(){
+  $('swz').classList.add('on');
+  /* 回填已保存配置：地址/模型明文显示，密钥只标「已设置」不回显原文 */
+  fetch('/api/compute/share').then(function(r){return r.json();}).then(function(c){
+    var L=(c&&c.local)||{};
+    if(L.base&&!$('swzUrl').value) $('swzUrl').value=L.base;
+    if(L.model&&!$('swzModel').value) $('swzModel').value=L.model;
+    markSecret($('swzKey'),!!L.api_key);
+  }).catch(function(){});
+  swzShow(1);
+}
 function closeSetupWizard(){ $('swz').classList.remove('on'); }
 function swzRenderFinal(){
   var box=$('swzFinal');if(!box)return;
@@ -2631,6 +3021,7 @@ $('swzSkip').onclick=function(){closeSetupWizard();};
 
 /* ================= 启动 ================= */
 function boot(){
+  UX.init();
   buildSphere();resizeGlobe();resizeTrend();drawTrend();
   requestAnimationFrame(drawGlobe);
   $('clock').textContent=hhmmss(new Date());
@@ -2639,6 +3030,8 @@ function boot(){
   connect();
   loadConfig(true);
   refreshRuns(true);
+  // 工位进度条：有任务在跑时每 5 秒重绘，让「进行中 %」随时间平滑推进
+  setInterval(function(){if(activeSeats().length)renderFlow();},5000);
   // 首次进入：未完成算力接入的普通用户自动弹出向导（深链到网页算力时不打扰）
   if(_qs.get('mfTab')!=='webcfg'){
     fetch('/setup/status').then(function(r){return r.json();}).then(function(d){
@@ -2646,6 +3039,359 @@ function boot(){
     }).catch(function(){});
   }
 }
+/* ============================================================
+   总控台 · 五阶段全自动舞台编排器（StageConductor）
+   ------------------------------------------------------------
+   权责：总控台只做「收发指令 + 展示 + 持有唯一权威状态」；真实工作在三网页里。
+   触发：仅 sendBtn 从总控台提交任务时 begin()；手动打开网页绝不触发。
+   协议：父(总控台) ⇄ 子(iframe 网页) 用 postMessage，标识 __mfStage:1。
+   ============================================================ */
+var StageConductor=(function(){
+  'use strict';
+  var STEPS=[
+    {n:1,app:'creative',title:'① 漫流编导创作台 · 剧本正文',sub:'总纲→大纲→设定→分集→正文',skill:'script',skillKey:'a'},
+    {n:2,app:'creative',title:'② 漫流编导创作台 · 美术资产提示词',sub:'人物 / 场景 / 道具逐项',skill:'art_prompt',skillKey:'c',
+     cmd:'提取全剧的人物、场景、道具的文生图提示词'},
+    {n:3,app:'creative',title:'③ 漫流编导创作台 · 生视频提示词',sub:'按集 / 场 / 分镜拆分',skill:'video_prompt',skillKey:'b',
+     cmd:'把全剧剧本转为分镜生视频提示词'},
+    {n:4,app:'canvas',title:'④ 漫流导演画布 · 生图与生视频',sub:'资产→出图→结果图喂参考→出片',skill:'',skillKey:''},
+    {n:5,app:'editor',title:'⑤ 漫流AI剪辑台 · 视频上轨道',sub:'镜头逐段进入时间线',skill:'',skillKey:''}
+  ];
+  var S={active:false,runId:'',prompt:'',step:0,paused:false,stopped:false,
+         startTs:0,pollTimer:null,dataCache:null,ready:false,childStage:0,
+         stageDone:false,advanceTimer:null,artifacts:{},started:{},compute:''};
+  /* 本次任务统一的算力档位：默认取总控台当前算力来源推断，绝不用不可运行的 manflow；
+     任一网页手动切换后以子网页上报为准，后续阶段网页统一继承。 */
+  function inferCompute(){
+    var k=(typeof srcSel!=='undefined'&&srcSel)?srcSel:'local';
+    return k==='api'?'api':'local';
+  }
+  var CMP_LABEL={manflow:'漫流算力（占位·不可运行）',local:'本机算力',api:'第三方API'};
+  function renderCompute(){
+    var el=$('stageCompute');if(!el)return;
+    var m=S.compute||inferCompute();
+    el.textContent='算力：'+(CMP_LABEL[m]||m);
+    el.className='run'+(m==='manflow'?' warn':'');
+  }
+
+  function $(id){return document.getElementById(id);}
+  function API(u){return (API_BASE||'')+u;}
+
+  function css(){
+    if($('stageCss'))return;
+    var s=document.createElement('style');s.id='stageCss';
+    s.textContent=[
+      '.stageTop{position:fixed;left:0;right:0;top:0;z-index:260;display:none;',
+      ' background:#05111b;border-bottom:1px solid #14506a;color:#d6fff8;',
+      ' font:12px/1.5 -apple-system,"PingFang SC",system-ui,sans-serif;box-shadow:0 2px 16px rgba(0,0,0,.5)}',
+      '.stageTop.on{display:block}.stageTop .row{display:flex;align-items:center;gap:8px;padding:7px 14px}',
+      '.stageTop .row2{display:flex;gap:5px;padding:0 14px 8px;overflow-x:auto}',
+      '.stageTop b{font-size:12px;color:#7fe3d1;letter-spacing:.5px;white-space:nowrap}',
+      '.stageTop .run{font:10px ui-monospace,monospace;color:#4f7c96}',
+      '.stageTop .run.warn{color:#ffcf7a}',
+      '.stageTop .sp{flex:1}.stageTop .ctl{background:#0b2231;border:1px solid #1c5a72;color:#a9e6dd;',
+      ' border-radius:6px;padding:4px 11px;font-size:11px;cursor:pointer;white-space:nowrap}',
+      '.stageTop .ctl:hover{border-color:#2fd6b0}.stageTop .ctl.pri{background:#136b6b;border-color:#2fd6b0;color:#eafffb}',
+      '.stageCap{display:flex;align-items:center;gap:6px;padding:5px 9px;border:1px solid #17384a;',
+      ' border-radius:14px;color:#547c92;white-space:nowrap;font-size:10.5px;cursor:pointer}',
+      '.stageCap .i{width:15px;height:15px;border-radius:50%;background:#123043;color:#6fa2bb;',
+      ' text-align:center;line-height:15px;font-size:9px}',
+      '.stageCap.cur{border-color:#2fd6b0;color:#d6fff8;background:#0d2f39}',
+      '.stageCap.cur .i{background:#2fd6b0;color:#05202a}',
+      '.stageCap.done{border-color:#1f6b5e;color:#7fc9bb}.stageCap.done .i{background:#1f6b5e;color:#dffaf4}'
+    ].join('\n');document.head.appendChild(s);
+  }
+
+  function buildUI(){
+    if($('stageTop'))return;
+    css();
+    var top=document.createElement('div');top.id='stageTop';top.className='stageTop';
+    top.innerHTML='<div class="row"><b>⚙ 全自动演出 · 总控台总线</b>'
+      +'<span class="run" id="stageRun"></span><span class="sp"></span>'
+      +'<span class="run" id="stageClock"></span>'
+      +'<span class="run" id="stageCompute">算力：读取中…</span>'
+      +'<span class="run" id="stageHint"></span>'
+      +'<button class="ctl pri" id="stagePause">⏸ 暂停</button>'
+      +'<button class="ctl" id="stageResume" style="display:none">▶ 继续</button>'
+      +'<button class="ctl" id="stageNext" style="display:none">完成本阶段 →</button>'
+      +'<button class="ctl" id="stageReload" title="重开本阶段网页（脚本更新后用它加载新版）">⟳ 重开网页</button>'
+      +'<button class="ctl" id="stageStop">⏹ 停止</button>'
+      +'<button class="ctl" id="stageExit">✕ 退出</button></div>'
+      +'<div class="row2" id="stageCaps"></div>';
+    document.body.appendChild(top);
+    /* 新标签页模式：不再有 iframe 舞台遮罩，网页在独立标签页里真实运行 */
+    $('stagePause').onclick=function(){pause(true);};
+    $('stageResume').onclick=function(){resume(true);};
+    $('stageNext').onclick=function(){onStageDone(S.step);};
+    $('stageReload').onclick=function(){reloadStep(S.step);};
+    $('stageStop').onclick=function(){stop(true);};
+    $('stageExit').onclick=function(){exit();};
+    initBus();
+  }
+
+  /* ===== 跨标签页总线（BroadcastChannel + localStorage 兜底）===== */
+  var bus=null;
+  function initBus(){
+    if(bus)return;
+    try{if(window.BroadcastChannel)bus=new BroadcastChannel('mf_auto_bus');}catch(e){}
+    function onCmd(d){
+      if(!d||d.__mfStage!==1||d.from!=='child')return;
+      if(!S.active)return;
+      if(d.runId&&S.runId&&d.runId!==S.runId)return;
+      if(d.type==='ready'){
+        S.ready=true;S.childStage=d.stage||0;
+        /* 网页加载完 → 总控台代点「加载技能 + 生成」；只发一次 */
+        var sn=d.stage||S.step, ss=STEPS[sn-1];
+        if(sn===S.step&&ss&&ss.skillKey&&!S.started[sn]){
+          S.started[sn]=true;
+          var material=String(S.artifacts[1]||''); /* 阶段②③以阶段①产物为素材，由网页载入 TXT */
+          /* ①用总控台提示词；②③用各阶段固定指令，网页会写进创作台指令框 */
+          var cmd=(sn===1)?String(S.prompt||''):String(ss.cmd||'');
+          broadcast({type:'start',stage:sn,skillKey:ss.skillKey,cmd:cmd,material:material});
+          pushLog('AUTO','阶段'+sn+' 已代点生成（技能 '+ss.skillKey+' · 指令：'+(cmd.length>24?cmd.slice(0,24)+'…':cmd)+'）','ok');
+        }
+      }
+      else if(d.type==='compute'){
+        /* 子网页算力档位（用户手动切换 / 打开时套用）主动回报 → 记为本次任务的权威档位，
+           同步到总线条显示；后续新开的阶段网页继承同一档位，避免退回不可运行的默认档。 */
+        var m=d.mode;
+        if(m==='manflow'||m==='local'||m==='api'){
+          var changed=(S.compute!==m);
+          S.compute=m;renderCompute();
+          if(changed){
+            pushLog('CFG','网页算力已同步：'+(CMP_LABEL[m]||m)+(m==='manflow'?'（占位档，点生成会报错）':''),m==='manflow'?'warn':'ok');
+            /* 广播给其它已开阶段网页一起对齐（不带 stage = 所有网页都应用） */
+            broadcast({type:'compute',mode:m});
+          }
+        }
+      }
+      else if(d.type==='pause'){pause(false);}
+      else if(d.type==='resume'){resume(false);}
+      else if(d.type==='stop'){stop(false);}
+      else if(d.type==='back'){/* 标签页返回总控台，不改流程 */}
+      else if(d.type==='ctl_query'){
+        /* 网页顶部「全局自动化」按钮挂载后问一次状态：把当前暂停态单独回给它，
+           避免广播 pause/resume 误伤其它网页（它们各自已同步，重复切换无害但会刷日志） */
+        broadcast({type:'ctl_state',stage:d.stage||0,paused:!!S.paused});
+      }
+      else if(d.type==='stage_progress'){
+        if(d.pct!=null){var cap=$('stageCaps')&&$('stageCaps').querySelector('.stageCap.cur');
+          if(cap)cap.title=(STEPS[(d.stage||S.step)-1]||{}).sub+' · '+d.pct+'%';}
+      }
+      else if(d.type==='stage_done'){
+        /* 收网页真实生成的正文，作为下游阶段的参考素材 */
+        if(d.text&&d.stage){S.artifacts[d.stage]=String(d.text);}
+        onStageDone(d.stage);
+      }
+    }
+    if(bus)bus.onmessage=function(e){onCmd(e.data);};
+    window.addEventListener('storage',function(e){
+      if(e.key!=='mf_auto_bus_msg'||!e.newValue)return;
+      try{onCmd(JSON.parse(e.newValue));}catch(err){}
+    });
+    /* 兼容旧 iframe 模式的 message */
+    window.addEventListener('message',function(e){onCmd(e.data);});
+  }
+  /* 总线 → 所有标签页发指令 */
+  function broadcast(msg){
+    var m=Object.assign({__mfStage:1,from:'bus',runId:S.runId},msg);
+    if(bus){try{bus.postMessage(m);}catch(e){}}
+    try{localStorage.setItem('mf_auto_bus_cmd',JSON.stringify(m));}catch(e){}
+  }
+
+  function renderCaps(){
+    var box=$('stageCaps');if(!box)return;
+    box.innerHTML=STEPS.map(function(s){
+      var cls='stageCap'+(s.n===S.step?' cur':'')+(s.n<S.step?' done':'');
+      return '<div class="'+cls+'" data-n="'+s.n+'" title="'+esc(s.sub)+'">'
+        +'<span class="i">'+(s.n<S.step?'✓':s.n)+'</span>'+esc(s.title.split(' · ')[1]||s.title)+'</div>';
+    }).join('');
+    Array.prototype.forEach.call(box.querySelectorAll('.stageCap'),function(el){
+      el.onclick=function(){
+        var n=parseInt(el.getAttribute('data-n'),10);
+        if(n>S.step)return;
+        /* 已打开的标签页：聚焦；被关掉的：重新打开 */
+        var w=S.wins&&S.wins[n];
+        if(w&&!w.closed){try{w.focus();}catch(e){}}
+        else{var url=frameSrc(n);S.wins=S.wins||{};try{S.wins[n]=window.open(url,'_blank');}catch(e){}}
+      };
+    });
+  }
+
+  function clock(){
+    if($('stageClock'))$('stageClock').textContent=S.paused?'⏸ 已暂停':('⏱ '+Math.round((Date.now()-S.startTs)/1000)+'s');
+  }
+  function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+
+  /* 发指令给所有阶段标签页（取代旧 iframe postMessage） */
+  function post(msg){ broadcast(msg); }
+
+  function setPausedUI(on){
+    S.paused=on;
+    if($('stagePause'))$('stagePause').style.display=on?'none':'';
+    if($('stageResume'))$('stageResume').style.display=on?'':'none';
+    clock();
+  }
+  function pause(fromConsole){
+    if(!S.active||S.stopped)return;
+    setPausedUI(true);
+    /* 挂起推进倒计时：暂停期间不进入下一阶段 */
+    if(S.advanceTimer){clearTimeout(S.advanceTimer);S.advanceTimer=null;}
+    clearTimeout(S.autoGate);S.autoGate=null;
+    post({type:'pause'});
+    pushLog('AUTO','全自动流程已暂停（阶段'+S.step+'）','warn');
+    if(fromConsole)toast('已暂停，可在网页里修改后点继续');
+  }
+  function resume(fromConsole){
+    if(!S.active||S.stopped)return;
+    setPausedUI(false);
+    post({type:'resume'});
+    /* 若本阶段已完成但暂停时还没推进，恢复后接着推进 */
+    if(S.stageDone)scheduleAdvance(S.step>=4?1200:1600);
+    /* 画布/剪辑台：恢复后重建兜底放行定时器 */
+    if(!S.stageDone&&S.step>=4)armAutoGate(S.step);
+    pushLog('AUTO','全自动流程继续（阶段'+S.step+'）','ok');
+  }
+  function stop(fromConsole){
+    if(!S.active)return;
+    S.stopped=true;setPausedUI(false);
+    clearTimeout(S.pollTimer);
+    clearTimeout(S.autoGate);S.autoGate=null;
+    if(S.advanceTimer){clearTimeout(S.advanceTimer);S.advanceTimer=null;}
+    post({type:'stop'});
+    pushLog('AUTO','全自动流程已停止','bad');
+    if(fromConsole)toast('已停止');
+    setTimeout(exit,600);
+  }
+  function exit(){
+    S.active=false;S.stopped=false;clearTimeout(S.pollTimer);
+    clearTimeout(S.autoGate);S.autoGate=null;
+    if(S.advanceTimer){clearTimeout(S.advanceTimer);S.advanceTimer=null;}
+    if($('stageTop'))$('stageTop').classList.remove('on');
+    /* 标签页保留不关，用户可继续人工查看/编辑 */
+  }
+
+  /* 阶段推进：子网页报 stage_done 或 pct=100 后，短暂停留再登台下一阶段 */
+  function onStageDone(stage){
+    if(!S.active||S.stopped)return;
+    /* 只接受当前阶段的完成信号，防止旧 iframe 残留消息串台 */
+    if(stage&&stage!==S.step)return;
+    if(S.stageDone)return;
+    S.stageDone=true;
+    var cap=$('stageCaps')&&$('stageCaps').querySelector('.stageCap.cur');
+    if(cap)cap.title=(STEPS[S.step-1]||{}).sub+' · 完成';
+    pushLog('AUTO','阶段'+S.step+' 完成','ok');
+    if(!S.paused)scheduleAdvance(S.step>=4?1800:1400);
+  }
+  function scheduleAdvance(delay){
+    if(S.advanceTimer){clearTimeout(S.advanceTimer);S.advanceTimer=null;}
+    S.advanceTimer=setTimeout(function(){
+      S.advanceTimer=null;
+      if(!S.active||S.stopped||S.paused)return;
+      gotoNext();
+    },delay||1500);
+  }
+  function gotoNext(){
+    if(!S.active||S.stopped)return;
+    if(S.step<STEPS.length){openStep(S.step+1);}
+    else{
+      /* 全流程收尾：停在剪辑台，五个标签页都保留 */
+      pushLog('AUTO','五阶段全流程演出完成','ok');
+      broadcast({type:'final'});
+      var h=$('stageHint');if(h)h.textContent='✓ 五阶段全流程已完成 · 五个网页都保留可继续人工编辑';
+    }
+  }
+
+  function waitReady(){
+    S.ready=false;
+    var t=setInterval(function(){
+      if(!S.active)return clearInterval(t);
+      if(S.ready)clearInterval(t);
+    },300);
+    setTimeout(function(){clearInterval(t);},20000);
+  }
+  /* 生成阶段网页 URL（新标签页打开，带演出参数 + 身份） */
+  function frameSrc(step){
+    var s=STEPS[step-1];
+    var base=studioUrl(s.app)||'/studio/creative/'+(s.app==='creative'?'index':s.app)+'.html';
+    /* 演出模式必须走本地同源副本（带 mfStage 参数），公网原版不含演出脚本
+       路径要带子挂载前缀（/control），否则公网解析成 manflows.com/studio/... → 404 */
+    var local=(API_BASE||'')+'/studio/creative/'+(s.app==='creative'?'index':s.app)+'.html';
+    var apiRoot=(location.origin+(API_BASE||'')).replace(/\/+$/,'');
+    return local+'?mfStage='+s.n+'&mfRun='+encodeURIComponent(S.runId)
+      +'&mfFrom=xinghe&mfApi='+encodeURIComponent(location.origin)
+      +'&mfBase='+encodeURIComponent(apiRoot)+'&mfCid='+encodeURIComponent(clientToken)
+      +'&mfCompute='+encodeURIComponent(S.compute||inferCompute());
+  }
+  function openStep(step){
+    S.step=step;S.ready=false;S.stageDone=false;
+    if(S.advanceTimer){clearTimeout(S.advanceTimer);S.advanceTimer=null;}
+    renderCaps();renderCompute();
+    /* 弹出独立新标签页：每个阶段一个网页，已开的保留可回看 */
+    var url=frameSrc(step);
+    var w=null;
+    try{w=window.open(url,'_blank');}catch(e){}
+    if(!w){
+      pushLog('AUTO','阶段'+step+' 标签页被浏览器拦截，请允许本站弹窗','bad');
+      toast('弹窗被拦截：请允许本站弹出窗口后重试');
+    }else{
+      S.wins=S.wins||{};S.wins[step]=w;
+      pushLog('AUTO','阶段'+step+' 网页已打开','ok');
+    }
+    /* 阶段④⑤：画布/剪辑台无完成回传，给「完成本阶段」按钮由用户/兜底放行 */
+    var nx=$('stageNext');if(nx)nx.style.display=(step>=4)?'':'none';
+    clearTimeout(S.autoGate);S.autoGate=null;
+    if(step>=4)armAutoGate(step);
+  }
+  function reloadStep(step){
+    if(!S.active||!step)return;
+    /* 关掉旧标签页，清掉已启动标记，重新开一个加载新版脚本的网页 */
+    var w=S.wins&&S.wins[step];
+    if(w&&!w.closed){try{w.close();}catch(e){}}
+    if(S.started)delete S.started[step];
+    S.stageDone=false;
+    pushLog('AUTO','阶段'+step+' 网页已重开','warn');
+    openStep(step);
+  }
+  function armAutoGate(step){
+    clearTimeout(S.autoGate);S.autoGate=null;
+    S.autoGate=setTimeout(function(){
+      S.autoGate=null;
+      if(S.active&&!S.stopped&&!S.paused&&S.step===step&&!S.stageDone)onStageDone(step);
+    },step===4?120000:90000); /* 画布最多2分钟、剪辑台1.5分钟后自动放行 */
+  }
+  function goto(step){
+    if(!S.active||S.stopped)return;
+    openStep(step);
+  }
+
+  /* 文本正文由原网页真实流式生成（见 mf-stage.js 遥控器 autoGenerate），
+     总控台只代点按钮并把阶段①正文接力给阶段②③，不模拟吐字 */
+
+  function begin(runId,prompt,packId){
+    if(!runId)return;
+    if(S.active){stop(true);}
+    S.active=true;S.runId=runId;S.prompt=prompt||'';S.step=0;
+    S.paused=false;S.stopped=false;S.startTs=Date.now();S.wins={};
+    S.artifacts={};S.started={};S.compute=inferCompute();
+    buildUI();
+    $('stageTop').classList.add('on');
+    $('stageRun').textContent='任务 '+(runId||'').slice(-12)+' · '+String(prompt||'').slice(0,22);
+    clock();
+    clearInterval(S.tickTimer);
+    S.tickTimer=setInterval(function(){if(!S.active)return clearInterval(S.tickTimer);clock();},1000);
+    pushLog('AUTO','全自动演出启动 · 五阶段依次登台','ok');
+    openStep(1);
+  }
+
+  /* 无条件向所有阶段网页广播 stop：专供「强制完全停止」使用。
+     强刷后演出态（内存）已丢失，但阶段标签页仍开着并在生成，必须能独立叫停。 */
+  function forceBroadcastStop(){ broadcast({type:'stop'}); }
+  return {begin:begin,pause:pause,resume:resume,stop:stop,exit:exit,forceBroadcastStop:forceBroadcastStop,
+          state:function(){return {active:S.active,step:S.step,paused:S.paused,stopped:S.stopped,runId:S.runId};}};
+})();
+
 window.addEventListener('resize',function(){resizeGlobe();resizeTrend();drawTrend();});
 boot();
 /* 从三网页点「去总控台配置」进入时，直接打开「网页算力」页签 */
