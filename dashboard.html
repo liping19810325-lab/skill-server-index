@@ -2223,9 +2223,9 @@ function restorePromptDraft(){
    状态从 allRuns 派生，刷新页面也能恢复。                            */
 var WATCH_KEY='xinghe_watch_run';
 var watchRun=localStorage.getItem(WATCH_KEY)||'';
-var RUN_CN={queued:'排队中',running:'运行中',waiting_human:'待审核',
+var RUN_CN={queued:'排队中',running:'运行中',waiting_human:'待审核',web_perform:'半自动·待逐步确认',
             done:'已完成',failed:'失败',cancelled:'已停止'};
-var RUN_ACTIVE={queued:1,running:1,waiting_human:1};
+var RUN_ACTIVE={queued:1,running:1,waiting_human:1,web_perform:1};
 function setWatch(id){watchRun=id||'';try{localStorage.setItem(WATCH_KEY,watchRun);}catch(e){}syncSendBtn();}
 function watched(){return watchRun?allRuns.filter(function(r){return r.run_id===watchRun;})[0]:null;}
 function syncSendBtn(){
@@ -2308,6 +2308,13 @@ function stopWatch(){
   var r=watched();if(!r)return;
   if(!window.confirm('确认停止这单任务？\n\n已跑完工位的产物和快照会保留，可以随时点「从断点续跑」接着跑。'))return;
   var btn=$('sendBtn');btn.disabled=true;
+  /* 半自动单：主按钮停止时必须同时停掉网页五阶段演出并广播 stop，
+     否则只 cancel 后端登记单，浏览器里正在生成的标签页会继续跑。 */
+  if(r.status==='web_perform'){
+    try{StageConductor.stop(true);}catch(e){}
+    try{StageConductor.forceBroadcastStop();}catch(e){}
+    pushLog('AUTO','已停止网页五阶段演出','bad');
+  }
   fetch('/runs/'+r.run_id+'/cancel',{method:'POST'})
     .then(function(x){return x.json().then(function(d){if(!x.ok)throw new Error(d.detail||x.status);return d;});})
     .then(function(){
@@ -2350,8 +2357,11 @@ $('sendBtn').onclick=function(){
   var stopName={script:'剧本',asset_image:'生图',video:'生视频',publish:'全程'}[stopAfter]||stopAfter;
   var echo=$('planBox');echo.style.display='block';
   echo.textContent='本单指令（已提交）：\n'+prompt+'\n\n镜头数：'+shots+' · 生视频：'+(opts.video?'开':'关')+' · 审核：'+(opts.human_review?'开':'关')+' · 做到：'+stopName;
+  /* 半自动：后端只登记不生成（web_perform），生成完全由网页五阶段演出在用户点
+     「确认无误，立即开始」后驱动。杜绝后端引擎/三产物后台任务抢跑 Strata。 */
   fetch('/runs',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({pack_id:pack_id,prompt:prompt,tenant_id:'demo',options:opts})})
+    body:JSON.stringify({pack_id:pack_id,prompt:prompt,tenant_id:'demo',options:opts,
+      web_perform:true,with_studio_skills:false})})
     .then(function(x){return x.json().then(function(d){if(!x.ok)throw new Error(d.detail||x.status);return d;});
     })
     .then(function(d){
