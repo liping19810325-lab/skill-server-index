@@ -20,11 +20,9 @@
   var station = q.get("mfStation") || "";
   var from = q.get("mfFrom") || "";
   if (!runId || from !== "xinghe") return;
-  /* 自动化五阶段网页（带 mfStage）由 mf-stage.js 全程遥控：指令框内容由确认闸门
-     写入、产物由 S.artifacts 传递。本脚本的「接着这一单往下改」是给手动接续入口
-     用的，若在此激活会把后端 inbox 产物（常无剧名/画风）反复覆盖指令框，
-     与自动化提示词冲突并导致 Failed to fetch。故 automation 场景直接短路。 */
-  if (q.get("mfStage")) return;
+  /* v9：自动化场景（带 mfStage）不在这里全局短路——画布阶段④仍要靠 intoCanvas
+     把后端产物投进画布。真正要防的是「创作台指令框被续跑文本覆盖」，放到下面
+     fetchInbox().then 里精准判断：只有创作台 + 自动化才跳过 intoCreative。 */
 
   /* v0.8.1：mfBase = 总控台 API 根（含 /control 前缀），由总控台拼好带过来；
      老链接只有 mfApi（站点根）时回退兼容。同源部署留空即走相对路径。 */
@@ -283,8 +281,12 @@
 
   fetchInbox()
     .then(function (d) {
-      if (isCanvas) intoCanvas(d);
-      else intoCreative(d);
+      if (isCanvas) { intoCanvas(d); return; }        /* 画布（含自动化阶段④）：照常投递产物 */
+      /* 创作台：自动化五阶段（带 mfStage）的指令框由 mf-stage.js 确认闸门写入，
+         绝不能被这里的「接着这一单往下改」续跑文本覆盖（剧名/画风常为空 →
+         Failed to fetch + 误判断点续写）。仅手动接续入口（无 mfStage）才填。 */
+      if (q.get("mfStage")) return;   /* 自动化：seedBase 已在上方无条件调用 */
+      intoCreative(d);
     })
     .catch(function (e) { banner("接续失败：" + e.message, "err"); });
 })();
