@@ -6181,6 +6181,10 @@ function setVisionLoadState(status, detail){
    判据：返回正文里出现 蓝/红/绿/天空/太阳/草/绿/flag/旗 等词之一即视为识图成功。 */
 let visionTestRunning = false;
 async function mfTestVision(){
+    /* ★ 自动化弹窗（URL 带 mfStage）禁用视觉实测检测（双保险，见按钮绑定处注释）。
+       该函数会向当前算力真实发一条带测试图的推理请求，自动化流程里任何
+       「非用户点确认」的 Strata 请求都会造成抢跑/困惑；手动网页不受影响。 */
+    try{ if(new URLSearchParams(location.search).get("mfStage")) return; }catch(e){}
     if(visionTestRunning) return;
     const btn = mfEl("visionTestBtn");
     const txt = mfEl("visionLoadText");
@@ -8561,6 +8565,16 @@ function initUI(){
     });
     if(autoDetectBtn) autoDetectBtn.addEventListener("click", ()=> mfDetectLocal());
     const visionTestBtn = document.getElementById("visionTestBtn");
+    /* ★ 自动化弹窗（URL 带 mfStage）：隐藏「视觉实测检测」按钮。
+       该检测会向当前算力真实发一条带测试图的推理请求，用户切算力时误点会让
+       Strata 空跑一发、破坏「没点确认就不该生成」的半自动约定，别的终端用户也会困惑。
+       手动网页不带 mfStage → 按钮和检测功能完全保留。 */
+    try{
+      if(new URLSearchParams(location.search).get("mfStage") && visionTestBtn){
+        visionTestBtn.style.display="none";
+        var _vl=document.getElementById("visionLoadState"); if(_vl) _vl.style.display="none";
+      }
+    }catch(e){}
     if(visionTestBtn) visionTestBtn.addEventListener("click", ()=> mfTestVision());
     /* 页面加载即渲染已保存的清单下拉（不触发扫描），刷新后用户仍能选/删历史地址 */
     mfRenderBaseList(savedBase || mfCurrentBase());
