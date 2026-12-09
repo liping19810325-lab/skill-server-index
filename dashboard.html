@@ -2388,7 +2388,43 @@ $('sendBtn').onclick=function(){
      不受拦截限制，且新页面 opener 仍是总控台（满足 v20 链式信号中继）。
      提交失败则关掉占位窗，避免留下空白标签页。 */
   var seedWin=null;
-  try{seedWin=window.open('about:blank','_blank');}catch(e){seedWin=null;}
+  try{
+    seedWin=window.open('about:blank','_blank');
+    if(seedWin){
+      /* v20.2：手势内给占位窗画一个加载动画，避免纯白屏看起来像卡死。
+         此时文档仍与总控台同源可写；异步导航到创作台后被自然替换。 */
+      try{
+        seedWin.document.write(
+          '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'+
+          '<meta name="viewport" content="width=device-width,initial-scale=1">'+
+          '<title>漫流 · 正在启动编导创作台</title><style>'+
+          'html,body{margin:0;height:100%;}'+
+          'body{display:flex;align-items:center;justify-content:center;'+
+          'background:radial-gradient(1200px 600px at 50% 28%,#1b2440 0%,#0d1220 60%,#080b14 100%);'+
+          'color:#e8edf7;font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;}'+
+          '.wrap{text-align:center;transform:translateY(-8px);}'+
+          '.ring{width:54px;height:54px;margin:0 auto 22px;border-radius:50%;'+
+          'border:3px solid rgba(120,150,255,.18);border-top-color:#6f9bff;'+
+          'animation:spin .9s linear infinite;}'+
+          '@keyframes spin{to{transform:rotate(360deg)}}'+
+          '.t{font-size:17px;font-weight:600;letter-spacing:.5px;}'+
+          '.s{margin-top:10px;font-size:13px;color:#9fb0d0;}'+
+          '.p{margin-top:26px;width:220px;height:3px;border-radius:3px;'+
+          'background:rgba(120,150,255,.18);overflow:hidden;margin-left:auto;margin-right:auto;}'+
+          '.p i{display:block;height:100%;width:40%;border-radius:3px;background:#6f9bff;'+
+          'animation:slide 1.2s ease-in-out infinite;}'+
+          '@keyframes slide{0%{transform:translateX(-100%)}100%{transform:translateX(350%)}}'+
+          '</style></head><body><div class="wrap">'+
+          '<div class="ring"></div>'+
+          '<div class="t">正在启动漫流 · 编导创作台</div>'+
+          '<div class="s">正在连接算力并准备第 ① 阶段…</div>'+
+          '<div class="p"><i></i></div>'+
+          '</div></body></html>'
+        );
+        seedWin.document.close();
+      }catch(e2){}
+    }
+  }catch(e){seedWin=null;}
   /* 半自动：后端只登记不生成（web_perform），生成完全由网页五阶段演出在用户点
      「确认无误，立即开始」后驱动。杜绝后端引擎/三产物后台任务抢跑 Strata。 */
   fetch('/runs',{method:'POST',headers:{'Content-Type':'application/json'},
