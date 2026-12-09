@@ -2381,6 +2381,14 @@ $('sendBtn').onclick=function(){
   var stopName={script:'剧本',asset_image:'生图',video:'生视频',publish:'全程'}[stopAfter]||stopAfter;
   var echo=$('planBox');echo.style.display='block';
   echo.textContent='本单指令（已提交）：\n'+prompt+'\n\n镜头数：'+shots+' · 生视频：'+(opts.video?'开':'关')+' · 审核：'+(opts.human_review?'开':'关')+' · 做到：'+stopName;
+  /* ★ v20.1：在用户点击的【同步手势栈】里先开一个空白占位窗。
+     阶段①原是先 fetch('/runs') 再 loadWebCfg() 两次异步后才 window.open，
+     早已脱离手势→浏览器弹窗拦截器直接拦掉，第一个创作台网页都出不来。
+     手势内 window.open 一定成功；等异步拿到 runId 后，改这个已存在句柄的 location
+     不受拦截限制，且新页面 opener 仍是总控台（满足 v20 链式信号中继）。
+     提交失败则关掉占位窗，避免留下空白标签页。 */
+  var seedWin=null;
+  try{seedWin=window.open('about:blank','_blank');}catch(e){seedWin=null;}
   /* 半自动：后端只登记不生成（web_perform），生成完全由网页五阶段演出在用户点
      「确认无误，立即开始」后驱动。杜绝后端引擎/三产物后台任务抢跑 Strata。 */
   fetch('/runs',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -2396,14 +2404,22 @@ $('sendBtn').onclick=function(){
          导致 frameSrc 不下发 mfRelay → 创作台直连 127.0.0.1 → 离开局域网就调不动家里机器。
          这里在开演前强制拉一次算力配置（含口令），带上公网中转地址再弹窗。 */
       var _startFlow=function(){
-        /* 只有从总控台提交任务，才启动五阶段全自动演出；手动打开网页不触发 */
-        try{StageConductor.begin(d.run_id,prompt,pack_id);}catch(e){pushLog('AUTO','演出编排启动失败：'+e.message,'bad');}
+        /* 只有从总控台提交任务，才启动五阶段全自动演出；手动打开网页不触发
+           ★ v20.1：把同步手势栈里开的占位窗交给编排器，阶段①用它导航，绕开拦截 */
+        try{StageConductor.begin(d.run_id,prompt,pack_id,seedWin);seedWin=null;}
+        catch(e){
+          try{if(seedWin&&!seedWin.closed)seedWin.close();}catch(e2){}
+          pushLog('AUTO','演出编排启动失败：'+e.message,'bad');
+        }
       };
       try{
         Promise.resolve(loadWebCfg()).then(_startFlow,_startFlow);
       }catch(e){_startFlow();}
     })
-    .catch(function(err){pushLog('SUBMIT','提交失败 '+err,'bad');toast('提交失败：'+err.message);})
+    .catch(function(err){
+      try{if(seedWin&&!seedWin.closed)seedWin.close();}catch(e2){}
+      pushLog('SUBMIT','提交失败 '+err,'bad');toast('提交失败：'+err.message);
+    })
     .then(function(){syncSendBtn();btn.disabled=false;});
 };
 
@@ -3541,7 +3557,14 @@ var StageConductor=(function(){
     }else{
       var url=frameSrc(step);
       var w=null;
-      try{w=window.open(url,'_blank');}catch(e){}
+      /* ★ v20.1：阶段①用同步手势栈里开的占位窗导航（改 location 不受弹窗拦截），
+         其余阶段或被拦截兜底时才 window.open。占位窗用完即清，避免复用串台。 */
+      if(S.seedWin&&!S.seedWin.closed&&step===1){
+        w=S.seedWin;S.seedWin=null;
+        try{w.location.href=url;}catch(e){}
+      }else{
+        try{w=window.open(url,'_blank');}catch(e){}
+      }
       if(!w){
         pushLog('AUTO','阶段'+step+' 标签页被浏览器拦截，请允许本站弹窗','bad');
         toast('弹窗被拦截：请允许本站弹出窗口后重试');
@@ -3580,10 +3603,12 @@ var StageConductor=(function(){
   /* 文本正文由原网页真实流式生成（见 mf-stage.js 遥控器 autoGenerate），
      总控台只代点按钮并把阶段①正文接力给阶段②③，不模拟吐字 */
 
-  function begin(runId,prompt,packId){
-    if(!runId)return;
+  function begin(runId,prompt,packId,seedWin){
+    if(!runId){try{if(seedWin&&!seedWin.closed)seedWin.close();}catch(e){}return;}
+    S.seedWin=seedWin||null;
     /* ★ 开新任务前无条件全局清场：历史残留的演出标签页（旧 runId，用户没在 Windows 上动过）
-       必须先全部叫停，否则它们继续占着 Strata 生成、和新任务抢算力 → Failed to fetch。 */
+       必须先全部叫停，否则它们继续占着 Strata 生成、和新任务抢算力 → Failed to fetch。
+       注意：seedWin 不在 S.wins 里，forceBroadcastStop 关旧窗时不会误伤它。 */
     try{forceBroadcastStop();}catch(e){}
     if(S.active){stop(true);}
     S.active=true;S.runId=runId;S.prompt=prompt||'';S.step=0;
