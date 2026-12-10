@@ -199,7 +199,11 @@
       " box-shadow:0 10px 40px rgba(0,0,0,.6);color:#d6fff8;",
       " font:12px/1.6 -apple-system,'PingFang SC',system-ui,sans-serif}",
       ".mfDoneCard.on{display:block}",
-      ".mfDoneCard.mini{width:auto;padding:8px 12px;cursor:pointer}",
+      /* ★ v25：mini 常驻「下一步」小浮标。原先 .mini 没有 display:block，
+         "留在本页"缩小后会 remove('on') 导致整卡 display:none、浮标消失——这里补上，让它真正可见可点。 */
+      ".mfDoneCard.mini{display:block;width:auto;max-width:260px;padding:9px 13px;cursor:pointer;",
+      " background:#0c2733;border-color:#1f7f86}",
+      ".mfDoneCard.mini:hover{background:#124050;border-color:#2fd6b0}",
       ".mfDoneCard.mini .dd,.mfDoneCard.mini button{display:none}",
       ".mfDoneCard.mini .dt{color:#7fe3d1;margin:0;font-size:12px}",
       ".mfDoneCard .dt{font-weight:600;color:#7fe3d1;margin-bottom:5px}",
@@ -265,12 +269,32 @@
     document.getElementById("mfDoneNext").onclick = function () { confirmStageDone(); };
     document.getElementById("mfDoneStay").onclick = function () {
       /* 缩成右下角小浮标，不遮挡正文；用户改好后点它重新展开确认卡 */
-      done.classList.remove("on"); done.classList.add("mini");
-      var t = document.getElementById("mfDoneTitle");
-      if (t) t.textContent = "✓ 阶段" + stage + "完成 · 点此进入下一步";
-      done.onclick = function () { done.classList.remove("mini"); done.classList.add("on"); done.onclick = null; };
+      miniDoneCard();
       hint("已留在本页 · 查看/修改好后，点右下角「阶段完成」小浮标继续");
     };
+    /* ★ v25：文本阶段（1-3）从一开始就常驻右下角「下一步」小浮标。
+       目的：自动续写连续跑、完成卡因轮询撞不上空闲窗口而没弹时，用户可直接点小浮标
+       手动进入下一阶段，不必等弹窗。生成真正结束仍会自动展开成完整确认卡（见 watchGeneration）。
+       画布/剪辑台（4-5）本来就有「完成本阶段」按钮，不需要这个浮标。 */
+    if (isText) miniDoneCard("➡ 阶段" + stage + " · 下一步");
+  }
+
+  /* v25：把完成卡收成小浮标（可点击重新展开）。title 可自定义，默认显示"完成·点此进入下一步"。 */
+  function miniDoneCard(title) {
+    var card = document.getElementById("mfDoneCard");
+    if (!card) return;
+    card.classList.remove("on"); card.classList.add("mini");
+    var t = document.getElementById("mfDoneTitle");
+    if (t) t.textContent = title || ("✓ 阶段" + stage + "完成 · 点此进入下一步");
+    card.onclick = function () { expandDoneCard(); };
+  }
+  /* v25：展开完整确认卡（生成完成自动调用 / 小浮标点击调用）。 */
+  function expandDoneCard() {
+    var card = document.getElementById("mfDoneCard");
+    if (!card) return;
+    card.classList.remove("mini"); card.onclick = null; card.classList.add("on");
+    var t = document.getElementById("mfDoneTitle");
+    if (t) t.textContent = "✓ 阶段" + stage + " 生成完成";
   }
 
   /* ★ v20：在用户「进入下一阶段」的点击手势同步栈内打开下一阶段网页。
@@ -289,8 +313,12 @@
   /* v19 半自动：阶段完成确认——读取最新的（可能已被用户编辑保存的）正文再回报总控台
      ★ v20：同一手势内先开下一阶段网页，再回报 stage_done（带 openedNext 标记） */
   function confirmStageDone() {
+    /* ★ v25：手动提前推进（只写了几批就点下一步）时生成可能还在跑，
+       这里置 doneSent 并停表，防止 watchGeneration 下一轮又把已隐藏的卡片弹回来。 */
+    doneSent = true; finished = true;
+    if (watchTimer) { clearInterval(watchTimer); watchTimer = null; }
     var card = document.getElementById("mfDoneCard");
-    if (card) card.classList.remove("on");
+    if (card) { card.classList.remove("on"); card.classList.remove("mini"); card.onclick = null; }
     var text = "";
     try { text = String(callPage('typeof fullAiText==="string" ? fullAiText : ""') || ""); } catch (e) {}
     if (!text.trim()) {
@@ -566,7 +594,7 @@
           finished = true;
           hint("阶段" + stage + " 生成完毕 · 请在侧边确认卡决定是否进入下一阶段");
           var card = document.getElementById("mfDoneCard");
-          if (card) { card.classList.remove("mini"); card.onclick = null; card.classList.add("on"); }
+          if (card) { expandDoneCard(); }
           else { /* 兜底：卡片不存在则退回自动回报，避免流程卡死 */
             signal("stage_done", { stage: stage, text: text, chars: text.length });
           }
