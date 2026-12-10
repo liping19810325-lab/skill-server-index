@@ -2791,9 +2791,14 @@ function srcApplyPreset(){
     }).catch(function(e){toast('切换失败：'+e.message);});
 }
 
-function openDrawer(){
+function openDrawer(skipReload){
   $('mask').classList.add('on');$('drawer').classList.add('on');
-  cfgTab('webcfg');loadConfig().then(function(){loadWebCfg();});loadPackMgr();
+  cfgTab('webcfg');
+  /* skipReload：从顶栏档位 chip 定位过来时用，避免重新 loadWebCfg 覆盖用户
+     尚未点「保存预设库」的改动（内存里的新预设会被后端旧数据冲掉）。 */
+  if(skipReload){renderLibBoard();}
+  else{loadConfig().then(function(){loadWebCfg();});}
+  loadPackMgr();
 }
 function closeDrawer(){
   $('mask').classList.remove('on');$('drawer').classList.remove('on');
@@ -3415,8 +3420,7 @@ $('libReset').onclick=function(){
 $('libChips').addEventListener('click',function(e){
   var chip=e.target.closest('.libChip');if(!chip)return;
   var use=chip.getAttribute('data-use');
-  openDrawer();
-  renderLibBoard();
+  openDrawer(true);   // 只定位，不重新拉取，保住未保存的预设改动
   var board=$('libBoard');
   if(board){
     var groups=board.querySelectorAll('.libGroup');
