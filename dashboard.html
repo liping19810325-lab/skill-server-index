@@ -3209,7 +3209,12 @@ function libSaveForm(){
     L.items.push(item);L.active[item.use]=item.id;
   }
   webCfg.library=libNormalize(L);libDraft=null;renderLibBoard();
-  toast('已加入预设库：'+name+'（点「保存预设库」后生效）');
+  /* v29.7：保存这套即真正落库，不再要求用户再点一次「保存预设库」。
+     两段式保存让用户以为填完就存好了，实际只在内存里，刷新即丢。 */
+  var btn=$('libFormSave');if(btn)btn.disabled=true;
+  postComputeShare()
+    .then(function(){if(btn)btn.disabled=false;toast('已保存「'+name+'」并同步生效');pushLog('CFG','算力预设已保存：'+name,'ok');})
+    .catch(function(e){if(btn)btn.disabled=false;toast('保存失败：'+e.message);});
 }
 function libDelItem(id){
   var L=libCurrent();
@@ -3649,6 +3654,7 @@ function boot(){
   renderCounts();
   connect();
   loadConfig(true);
+  loadWebCfg();   /* v29.7：启动即从后端恢复预设库并刷新顶栏档位，避免刷新后误显「未设置」、以及空 webCfg 覆盖已存预设 */
   refreshRuns(true);
   // 工位进度条：有任务在跑时每 5 秒重绘，让「进行中 %」随时间平滑推进
   setInterval(function(){if(activeSeats().length)renderFlow();},5000);
