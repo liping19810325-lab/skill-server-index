@@ -210,7 +210,12 @@
       ".mfDoneCard .dd{color:#bfe3ee;font-size:11px;margin-bottom:8px}",
       ".mfDoneCard button{width:100%;margin-top:5px;background:#136b6b;border:1px solid #2fd6b0;",
       " color:#eafffb;border-radius:7px;padding:8px;font-size:12px;cursor:pointer}",
-      ".mfDoneCard button.ghost{background:transparent;border-color:#3a7a90;color:#9fc6d6}"
+      ".mfDoneCard button.ghost{background:transparent;border-color:#3a7a90;color:#9fc6d6}",
+      /* ★ v26：完整卡右上角「−」缩小按钮——弹早了可一键缩到右下角小浮标（mini 态 button 隐藏，无需特判） */
+      ".mfDoneCard button.mfDoneMin{position:absolute;right:7px;top:6px;width:24px;height:24px;",
+      " margin:0;padding:0;line-height:20px;text-align:center;font-size:16px;color:#8fd9cf;",
+      " background:transparent;border:none;border-radius:6px}",
+      ".mfDoneCard button.mfDoneMin:hover{color:#eafffb;background:#136b6b}"
     ].join("\n");
     document.head.appendChild(s);
   }
@@ -261,11 +266,19 @@
     var done = document.createElement("div");
     done.className = "mfDoneCard"; done.id = "mfDoneCard";
     done.innerHTML =
+      '<button class="mfDoneMin" id="mfDoneMin" title="缩小到右下角">−</button>' +
       '<div class="dt" id="mfDoneTitle">✓ 阶段' + stage + ' 生成完成</div>' +
       '<div class="dd" id="mfDoneDesc">可先在本页查看/修改正文；改好后点下方按钮进入下一阶段。正文会自动带上你的修改。</div>' +
       '<button id="mfDoneNext">➡ 进入下一阶段</button>' +
       '<button class="ghost" id="mfDoneStay">留在本页查看/修改</button>';
     document.body.appendChild(done);
+    /* ★ v26：右上角「−」缩小——弹早了也能一键收到右下角小浮标，需要时点浮标展开。
+       stopPropagation 防止冒泡触发卡片的展开 onclick。 */
+    document.getElementById("mfDoneMin").onclick = function (e) {
+      if (e && e.stopPropagation) e.stopPropagation();
+      miniDoneCard();
+      hint("已缩小到右下角 · 需要时点小浮标展开");
+    };
     document.getElementById("mfDoneNext").onclick = function () { confirmStageDone(); };
     document.getElementById("mfDoneStay").onclick = function () {
       /* 缩成右下角小浮标，不遮挡正文；用户改好后点它重新展开确认卡 */
