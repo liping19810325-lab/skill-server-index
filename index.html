@@ -3049,11 +3049,17 @@ function parseScriptGoalFromCommand(cmd){
 }
 /* 计算下一批续写区间：从 goal.from 起找第一个"未写出"的集号（缺口优先），
    再连续取 batch 个未写集号，且不越过下一个已写集号、不超过 total。 */
-function nextContinuationRange(goal, writtenSet){
+function nextContinuationRange(goal, writtenSet, minStart){
     if(!goal || !writtenSet) return null;
     const maxTotal = Math.min(goal.total, 500);
+    /* ★ minStart（可选「起点下限」）：仅自动续写通道传入=已写最大集+1，实现"只往后写、不回补中间缺口"。
+       老 bug：某集标题漏扫（如第1集）→ writtenSet 缺它 → nextContinuationRange 从 goal.from=1 找缺口，
+       写满17集后倒回去补"第1集"、覆盖原稿且人物设定全变。传了 minStart 后起点不得早于该下限，
+       中间缺口一律不自动回补（要补哪一集，用户明确发指令即可——那条路径不经过本函数的这个实参）。
+       ★ 不传此参数时行为与改动前完全一致：中断确认稿 / 查重确认稿 / 上下文超限降级三个调用点照旧。 */
+    const scanFrom = (typeof minStart === "number" && minStart > goal.from) ? minStart : goal.from;
     let start = 0;
-    for(let n=goal.from; n<=maxTotal; n++){ if(!writtenSet.has(n)){ start=n; break; } }
+    for(let n=scanFrom; n<=maxTotal; n++){ if(!writtenSet.has(n)){ start=n; break; } }
     if(!start) return null;   // 目标集已全部写出
     /* 本批最多 batch 集：start 已占 1 集，再往后补 batch-1 个未写集号，遇到已写集就停。 */
     let end = start, taken = 1;
@@ -3745,9 +3751,16 @@ function maybeAutoContinue(completedNormally, extraNote){
         mfScriptGoal = goal;
     }
     const written = collectWrittenEpisodeSet();
-    const range = nextContinuationRange(goal, written);
+    /* ★ 只往后写：起点下限=已写最大集+1，杜绝回补中间缺口（倒回第1集覆盖原稿的元凶）。
+       这个下限【只在本函数（唯一自动续写发起处）启用】，不影响下列明确指令路径：
+         · 用户明确"从第N集重写"——由 parseScriptGoalFromCommand 在 sendMessage 首轮直达生成，
+           且本函数开头 currentSkillKey!=="a"/isAutoContinue 等守卫、下方 typedNow 检测都会让它让位；
+         · 查重/死循环后的换线重写——走 mfRewindPlan 独立路径，holdAfterRewind 时本函数根本不被调用（见8397）。
+       另外三个 nextContinuationRange 调用点（中断确认稿/查重确认稿/超限降级）都不传下限，行为不变。 */
+    const floorMax = written.size ? Math.max.apply(null, Array.from(written)) : 0;
+    const range = nextContinuationRange(goal, written, floorMax + 1);
     if(!range){
-        /* 目标已全部写出：正常收尾 */
+        /* 目标已全部写出：正常收尾（或已写到最大集、中间缺口不再回补） */
         mfAutoContinue = null; mfScriptGoal = null;
         append("🎉 全剧 " + goal.total + " 集已按正文核对写满，自动续写完成。", "tip");
         return false;
@@ -9291,6 +9304,6 @@ if(document.readyState === "loading"){
 <script src="./mf-compute-bridge.js"></script>
 <script src="./xh-console-btn.js"></script>
 <script src="./xh-voice.js"></script>
-<script src="./mf-stage.js?v=23"></script>
+<script src="./mf-stage.js?v=24"></script>
 </body>
 </html>
