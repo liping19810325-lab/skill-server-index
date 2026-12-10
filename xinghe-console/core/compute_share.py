@@ -148,17 +148,18 @@ def library_to_local(cfg: dict) -> None:
     text = library_pick(cfg, "text")
     image = library_pick(cfg, "image")
     video = library_pick(cfg, "video")
+    # 有该用途的预设时整组覆盖（含空值）：切到空模型/空 key 的预设，不能残留上一套的
+    # model/api_key，否则三网页会拿新地址配旧模型名、旧密钥。库里没有该用途预设时保留
+    # 老字段不动，护住旧版手填值。
     if text:
-        if text.get("url"):
-            L["base"] = text["url"]
-        if text.get("model"):
-            L["model"] = text["model"]
-        if text.get("api_key"):
-            L["api_key"] = text["api_key"]
-    if image and image.get("url"):
-        L["comfy_base"] = image["url"]
-    elif video and video.get("url"):
-        L["comfy_base"] = video["url"]
+        L["base"] = text.get("url") or ""
+        L["model"] = text.get("model") or ""
+        L["api_key"] = text.get("api_key") or ""
+    if image:
+        L["comfy_base"] = image.get("url") or ""
+    elif video:
+        L["comfy_base"] = video.get("url") or ""
+
     text_items = [x for x in (cfg["library"].get("items") or [])
                   if isinstance(x, dict) and x.get("use") == "text"]
     cfg["api_profiles"] = [{

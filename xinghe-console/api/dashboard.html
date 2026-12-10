@@ -3213,8 +3213,10 @@ function libDeriveLegacy(c){
     for(var i=0;i<list.length;i++)if(list[i].id===L.active[use])return list[i];return list[0];}
   var t=pick('text'),im=pick('image');
   c.local=c.local||{};
-  if(t){if(t.url)c.local.base=t.url;if(t.model)c.local.model=t.model;if(t.api_key)c.local.api_key=t.api_key;}
-  if(im&&im.url)c.local.comfy_base=im.url;
+  /* 有该用途的预设时整组覆盖（含空值）：切到空模型/空key的预设，不能残留上一套的值，
+     否则三网页拿新地址配旧模型名/旧密钥。库里根本没有该用途预设时保留老字段，护住旧版手填值。 */
+  if(t){c.local.base=t.url||'';c.local.model=t.model||'';c.local.api_key=t.api_key||'';}
+  if(im)c.local.comfy_base=im.url||'';
   c.api_profiles=L.items.filter(function(x){return x.use==='text';}).map(function(x){
     return {id:x.id,name:x.name,endpoint:x.url,apiKey:x.api_key,model:x.model};});
   c.current_profile_id=L.active.text||'';
@@ -3292,14 +3294,23 @@ function loadWebCfg(){
     webCfg=Object.assign(emptyWebCfg(),c||{});
     libCurrent();           // 老数据迁移 / 规整到统一预设库
     renderLibBoard();       // 新看板
+    var _L=webCfg.library||{items:[]},_n=_L.items.length;
+    var _st=$('libState');if(_st)_st.textContent='✓ 已读取 '+_n+' 套预设'
+      +(_n?'（文字 '+_L.items.filter(function(x){return x.use==='text';}).length
+        +' / 生图 '+_L.items.filter(function(x){return x.use==='image';}).length
+        +' / 视频 '+_L.items.filter(function(x){return x.use==='video';}).length+'）':'；点下方按钮新增');
     wcFill();loadPassStatus();return webCfg;
   }).catch(function(e){
     if(e.message==='NEED_PASS'){
       loadPassStatus();
       $('wcState').textContent='⚠ 算力配置已加密：请在上方输入本浏览器的访问口令后再读取';
+      var _st2=$('libState');if(_st2)_st2.textContent='⚠ 算力配置已加密：请先在下方「访问口令」处输入本浏览器的口令';
       var pv=prompt('这台浏览器设置了算力访问口令，请输入以查看/修改配置：','');
       if(pv){try{localStorage.setItem(PASS_KEY,pv);}catch(_){ } return loadWebCfg();}
-    }else $('wcState').textContent='读取失败：'+e.message;
+    }else{
+      $('wcState').textContent='读取失败：'+e.message;
+      var _st3=$('libState');if(_st3)_st3.textContent='⚠ 读取失败：'+e.message;
+    }
   });
 }
 /* 访问口令：状态 / 设置 / 更换 / 取消（口令只存本浏览器 localStorage） */
