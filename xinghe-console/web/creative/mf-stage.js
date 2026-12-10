@@ -686,7 +686,11 @@
      boot() 里清正好覆盖它；放在 boot 最开头、闸门弹出前完成。 */
   function clearInheritedChat() {
     if (stage <= 1 || !isText) return;
+    /* ★ 显式规则(v23)：自动化新建网页一律「不参考」上一阶段的吐字残留与续写锚点。
+       置位是逻辑层的明确声明——即便物理清空因现场恢复时序漏掉某项，生成时也不读取它们。
+       阶段①不置位(靠吐字窗口分批续写)、手动网页不加载本脚本，二者零影响。 */
     var expr = 'try{'
+      + 'if(typeof mfStageIgnoreResidue!=="undefined")mfStageIgnoreResidue=true;'
       + 'if(typeof chatBox!=="undefined"&&chatBox){'
       +   'var _ai=chatBox.querySelectorAll(".msg.ai");'
       +   'for(var _i=0;_i<_ai.length;_i++){try{_ai[_i].remove();}catch(e){}}'

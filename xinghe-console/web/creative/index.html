@@ -1186,6 +1186,11 @@ let mfInterruptReason = "";
    供 mf-stage.js 的 watchGeneration 读取——暂停 abort 后 isGenerating() 会变 false，
    若不加此标记会被误判成「生成完成」而提前弹出阶段完成卡。断点续写真正发起时清零。 */
 let mfStagePausedByUser = false;
+/* ★ 自动化「新建下一步网页」显式规则：为 true 时，本次生成明确不参考
+   从上一阶段继承来的①吐字窗口残留正文 ②续写锚点(mfAutoContinue)，
+   只用明确载入的 fileStore 素材 + 本轮指令。由 mf-stage.js 在 stage>1 的新建网页 boot 时置位。
+   阶段①(分批续写靠吐字窗口)与手动网页绝不置位——v21 全局清理误伤阶段①的教训。 */
+let mfStageIgnoreResidue = false;
 /* 中断续写确认时，用户在指令框里写的修正文字（改剧名/集数/画幅等），带进续写请求 */
 let mfResumeUserNote = "";
 /* 刷新中断·断点续写（防止误刷新打断吐字）：
@@ -1767,6 +1772,9 @@ function extractScriptMemory(text){
     return { outline, lastEpisode };
 }
 function buildBaseContextBlock(){
+    /* ★ 显式规则：自动化新建网页(stage>1)不参考吐字窗口里的上一阶段残留正文。
+       这些残留是现场快照恢复来的，不是本阶段产物；当作"已有剧本基准"回灌会把分镜/资产词带偏。 */
+    if (mfStageIgnoreResidue) return "";
     if(currentSkillKey !== "a") return "";   /* 只给剧本技能注入；其它技能保持原样 */
     const rawText = getBaseText();
     /* 提纯：只留大纲/设定/正文，排除模型解释、报错、状态提示等非创作文字 */
@@ -7722,7 +7730,10 @@ async function sendMessage(autoSourceText) {
         append("🔄 检测到全新委托，已停止旧剧的自动续写，按你的新指令处理。", "tip");
         mfAutoContinue = null;
     }
-    const isAutoContinue = !!mfAutoContinue;
+    /* ★ 显式规则：自动化新建网页(stage>1)不参考上一阶段继承的续写锚点。
+       即使 mfAutoContinue 被现场快照恢复了，也强制不当作续写，避免"从第143集续写分镜"死循环。
+       阶段①/手动网页 mfStageIgnoreResidue=false，行为完全不变。 */
+    const isAutoContinue = mfStageIgnoreResidue ? false : !!mfAutoContinue;
     /* ★ 断点续传的正确粒度 = 「吐字窗口这一轮」：把本轮原指令原文带回，不再硬编码空话。
        旧代码写死"从中断处继续完成本次任务"，模型拿不到用户最初输入（剧名/集数/阶段/女主设定全丢），
        只能反过来问"剧名叫啥、写几集、每集多长"——正是用户踩的坑。现在优先读轮次快照原文。
@@ -8038,6 +8049,10 @@ async function sendMessage(autoSourceText) {
     const baseCtx = isDailyChat ? "" : ((WANT_FRESH || isAutoContinue) ? "" : buildBaseContextBlock());
     if(baseCtx) messagesArr.push({ role: "assistant", content: baseCtx });
     messagesArr.push({ role: "user", content: userContent });
+    /* ★ 显式规则收尾：本轮首次生成的上下文已按「不参考继承残留」组装完毕，
+       立即清除标志——此后若本阶段自己产生续写锚点/正文，属于本阶段正当产物，应正常参考，
+       绝不能被这条针对「继承残留」的规则误伤。 */
+    if (mfStageIgnoreResidue) mfStageIgnoreResidue = false;
     let onlyReasoning = false;   /* 函数级：finally 里判断是否把新稿设为修改基准时需要 */
     if(computeMode === "local"){
         /* 私有模式 BaseURL 校验已提前到函数开头（副作用之前），此处不再早退，避免绕过 finally 留下幽灵 abortController。 */
@@ -9276,6 +9291,6 @@ if(document.readyState === "loading"){
 <script src="./mf-compute-bridge.js"></script>
 <script src="./xh-console-btn.js"></script>
 <script src="./xh-voice.js"></script>
-<script src="./mf-stage.js?v=22"></script>
+<script src="./mf-stage.js?v=23"></script>
 </body>
 </html>
