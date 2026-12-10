@@ -301,6 +301,35 @@ a.gear.nav{color:#9fc6dc}
 .srcBtn b{font-weight:600;color:#d6fff8;overflow:hidden;text-overflow:ellipsis}
 .srcBtn em{font-style:normal;color:#3f5a74;font-size:9px}
 .srcBtn .pk{color:#5fd6bd;font-size:9px}
+/* 顶栏三档快捷切换：文字 / 生图 / 视频 */
+.libChips{display:flex;align-items:center;gap:4px;flex:none}
+.libChip{display:flex;align-items:center;gap:5px;background:rgba(8,14,23,.75);border:1px solid var(--line2);
+  border-radius:7px;color:#a8d6f0;font-family:inherit;font-size:10.5px;padding:5px 8px;cursor:pointer;
+  transition:.18s;white-space:nowrap;max-width:130px}
+.libChip:hover{border-color:rgba(40,230,205,.55)}
+.libChip i{font-style:normal;font-size:8.5px;color:#3f5a74}
+.libChip b{font-weight:600;color:#d6fff8;overflow:hidden;text-overflow:ellipsis;max-width:82px}
+.libChip.on{border-color:rgba(40,230,205,.5);background:rgba(40,230,205,.08)}
+/* 统一预设库看板 */
+.libGroup{margin:14px 0 0}
+.libGroup>h5{margin:0 0 8px;font-size:12px;font-weight:600;color:#c9e8f4;display:flex;align-items:center;gap:8px}
+.libGroup>h5 .cnt{font-size:9px;color:#3f5a74;font-weight:400}
+.libCards{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px}
+.libCard{border:1px solid var(--line2);border-radius:8px;padding:10px 11px;background:rgba(8,14,23,.5);cursor:pointer;transition:.18s;position:relative}
+.libCard:hover{border-color:rgba(40,230,205,.45)}
+.libCard.on{border-color:rgba(40,230,205,.6);background:rgba(40,230,205,.09);box-shadow:inset 0 0 0 1px rgba(40,230,205,.18)}
+.libCard .nm{font-size:12px;font-weight:600;color:#d6fff8;display:flex;align-items:center;gap:6px}
+.libCard .nm .cur{font-size:8.5px;font-style:normal;color:#28e6cd;border:1px solid rgba(40,230,205,.4);border-radius:3px;padding:0 4px}
+.libCard .meta{font-size:10px;color:#7a97b3;margin-top:5px;line-height:1.6;word-break:break-all}
+.libCard .meta b{color:#a8d6f0;font-weight:500}
+.libCard .ops{position:absolute;right:8px;top:8px;display:flex;gap:4px}
+.libCard .ops button{font-size:9px;padding:2px 6px;border:1px solid var(--line2);border-radius:4px;background:none;color:#7a97b3;cursor:pointer;font-family:inherit}
+.libCard .ops button:hover{color:#d6fff8;border-color:rgba(40,230,205,.5)}
+.libAdd{border:1px dashed var(--line2);border-radius:8px;padding:10px;color:#5fd6bd;font-size:11px;cursor:pointer;text-align:center;background:none;font-family:inherit;width:100%}
+.libAdd:hover{border-color:rgba(40,230,205,.5)}
+.libForm{border:1px solid rgba(40,230,205,.4);border-radius:8px;padding:12px;margin-top:10px;background:rgba(24,70,92,.2)}
+.libForm .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.libForm .act{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
 
 /* 工作台按钮组：跟着所选行业包走 */
 .apps{display:flex;gap:5px;flex:none}
@@ -596,7 +625,7 @@ a.gear.nav{color:#9fc6dc}
   <div class="card">
     <button class="swzX" id="swzClose" title="关闭向导">×</button>
     <h2>接入你的算力</h2>
-    <div class="sub">花一分钟接通你自己的大语言模型（本地或第三方 API），之后即可开始创作。<br>其它算力（生图 / 配音 / 多套 API）可在主界面「基座后台 → 网页算力」随时添加。</div>
+    <div class="sub">花一分钟接通你自己的大语言模型（本地或第三方 API），之后即可开始创作。<br>文字 / 生图 / 视频各类的多套地址，可在主界面「基座后台 · 算力参数 → 算力预设库」随时增删切换。</div>
     <div class="steps"><i class="on"></i><i></i><i></i></div>
 
     <!-- 步骤1：选择方式 -->
@@ -627,7 +656,7 @@ a.gear.nav{color:#9fc6dc}
         <button class="btn" id="swzGoFinish" style="display:none">下一步 →</button>
       </div>
       <div id="swzProbeRes"></div>
-      <div class="swzTip">更多算力（ComfyUI 生图、配音、多套第三方 API、私有算力）可在主界面「基座后台 → 网页算力」随时添加，三网页共用。</div>
+      <div class="swzTip">更多算力（生图、视频、多套第三方 API、私有算力）可在主界面「基座后台 · 算力参数 → 算力预设库」随时增删，三网页与产线共用。</div>
       <button class="btn ghost" id="swzBack2">上一步</button>
     </div>
 
@@ -643,11 +672,16 @@ a.gear.nav{color:#9fc6dc}
   <div class="head">
     <div class="brand"><b>漫流AI自动化总控台</b><span>MANLIU AI · AI AUTOMATION CONTROL CENTER</span></div>
     <div class="link"><span class="dot" id="netDot"></span><span id="netText">连接中</span></div>
-    <button class="srcBtn" id="srcBtn" title="点开：三档算力来源，每档都能存多套地址">
-      <i>算力</i><b id="srcBtnLabel">本机 / 局域网</b><em id="srcBtnPreset"></em><em>▾</em>
+    <div class="libChips" id="libChips" title="点任意一档：查看并切换该用途的预设">
+      <button class="libChip" data-use="text"><i>文字</i><b id="libChipText">未设置</b></button>
+      <button class="libChip" data-use="image"><i>生图</i><b id="libChipImage">未设置</b></button>
+      <button class="libChip" data-use="video"><i>视频</i><b id="libChipVideo">未设置</b></button>
+    </div>
+    <button class="srcBtn" id="srcBtn" title="管理算力预设库">
+      <i>预设库</i><b>管理 ▾</b>
     </button>
     <div class="apps" id="appsBar"></div>
-    <button class="gear" id="gearBtn" title="基座后台：调并发、连接器、运行模式">⚙ 基座后台</button>
+    <button class="gear" id="gearBtn" title="基座后台 · 算力参数">⚙ 基座后台 · 算力参数</button>
     <div class="stats">
       <div class="stat"><i>行业包<em>PACKS</em></i><b id="sPack">-</b></div>
       <div class="stat ok"><i>运行中<em>RUNNING</em></i><b id="sRun">0</b></div>
@@ -797,12 +831,12 @@ a.gear.nav{color:#9fc6dc}
     <button class="x" id="dwClose">✕</button>
   </div>
   <div class="mTabs" id="cfgTabs">
+    <button class="mTab on" data-tab="webcfg">算力预设库<small>COMPUTE LIBRARY</small></button>
     <button class="mTab" data-tab="run">运行与并发<small>RUN / POOL</small></button>
-    <button class="mTab on" data-tab="webcfg">算力中心<small>COMPUTE HUB</small></button>
-    <button class="mTab" data-tab="conn">连接器·高级<small>BACKEND</small></button>
-    <button class="mTab" data-tab="source">算力来源·高级<small>SOURCES</small></button>
     <button class="mTab" data-tab="packs">行业包<small>PLUG-IN PACKS</small></button>
     <button class="mTab" data-tab="help">说明<small>WHERE</small></button>
+    <button class="mTab" data-tab="conn" style="display:none">连接器·高级<small>BACKEND</small></button>
+    <button class="mTab" data-tab="source" style="display:none">算力来源·高级<small>SOURCES</small></button>
   </div>
   <div class="dwBody" id="dwBody">
     <section class="sec" data-tab="source" data-wide="1">
@@ -858,9 +892,19 @@ a.gear.nav{color:#9fc6dc}
     </section>
 
     <section class="sec" data-tab="webcfg" data-wide="1">
-      <h4>算力中心 <em>ONE PLACE FOR ALL COMPUTE</em></h4>
-      <p>这是<b>唯一需要填算力的地方</b>。在这里选档位、填地址 / Key / 模型名，保存一次即同时生效于：① 三个创作网页（编导创作台 / 导演画布 / AI剪辑台，打开或点「立即同步」自动获取）；② 后端产线执行器。不必再去「算力来源与预设」或网页里重复填写。密钥加密保存，前端不回显原文。</p>
-      <div class="pNote" id="wcState">读取中…</div>
+      <h4>算力预设库 <em>ONE LIBRARY FOR ALL COMPUTE</em></h4>
+      <p>这里是<b>唯一需要填算力的地方</b>。预设按用途分三类：<b>文字</b>（写剧本 / 出分镜）、<b>生图</b>（资产图）、<b>视频</b>（分镜视频）。每类可存多套地址，自由增删，点一下即切换当前生效。保存一次即同时作用于三个创作网页和后端产线执行器，不必再去别处重复填。密钥加密保存，前端不回显原文。</p>
+      <div class="pNote" id="libState">读取中…</div>
+      <div id="libBoard"></div>
+      <div class="fld" style="margin-top:12px"><label>保存预设库<em>ACTION</em></label>
+        <button type="button" class="main" id="libSave">保存预设库</button>
+        <button type="button" id="libReset">清空全部</button>
+        <span class="pNote" style="display:inline;margin-left:10px">改动后点保存；三网页打开或点「立即同步」即生效。</span>
+      </div>
+      <details style="margin-top:14px">
+        <summary style="cursor:pointer;color:#7a97b3;font-size:11px">兼容旧版字段（一般无需展开，供排障用）</summary>
+        <div id="wcLegacyNote" style="margin-top:8px">
+          <div class="pNote" id="wcState">读取中…</div>
       <div class="fld" id="wcPassBox" style="border:1px solid #2f6f8f;border-radius:8px;padding:10px 12px;background:rgba(24,70,92,.18)">
         <label>访问口令<em>ACCESS PASSPHRASE</em></label>
         <div class="pNote" id="wcPassHint" style="margin:0 0 8px"></div>
@@ -899,6 +943,8 @@ a.gear.nav{color:#9fc6dc}
         <button type="button" class="main" id="wcSave">保存网页算力配置</button>
         <button type="button" id="wcReset">清空全部</button>
       </div>
+        </div>
+      </details>
     </section>
 
     <section class="sec" data-tab="run">
@@ -2602,11 +2648,11 @@ function renderSrcBox(sources,cur){
   if(cur)srcState.key=cur;
   srcSel=srcState.key;
   var btn=$('srcBtn');if(!btn)return;
-  $('srcBtnLabel').textContent=srcLabel(srcState.key);
+  var lb=$('srcBtnLabel'),pk=$('srcBtnPreset');
   var pn=srcState.preset?srcPresetName(srcState.key,srcState.preset):'';
-  $('srcBtnPreset').textContent=pn?('· '+pn):'';
-  $('srcBtnPreset').className='pk';
-  btn.title='当前：'+srcLabel(srcState.key)+(pn?' · '+pn:'（默认地址）')+'\n点开可切档、切预设、存新地址';
+  if(lb)lb.textContent=srcLabel(srcState.key);
+  if(pk){pk.textContent=pn?('· '+pn):'';pk.className='pk';}
+  btn.title='算力预设库：文字 / 生图 / 视频，各存多套地址，点一下即切换';
 }
 function syncSrcBox(){renderSrcBox(srcState.sources,srcState.key);}
 
@@ -3004,6 +3050,176 @@ function emptyWebCfg(){return {version:1,updated_at:0,
   api_profiles:[],current_profile_id:'',
   search:{provider:'doubao',doubao_key:'',bocha_key:'',service:'',enabled:true}};}
 function wcVal(id){var e=$(id);return e?String(e.value||'').trim():'';}
+
+/* ============ 统一算力预设库（唯一数据源 library）============ */
+var LIB_USES=[{k:'text',n:'文字',d:'写剧本 / 出分镜用'},
+              {k:'image',n:'生图',d:'资产图 / ComfyUI'},
+              {k:'video',n:'视频',d:'分镜视频 / 工作流'}];
+var libDraft=null;   // 正在编辑的预设副本
+function libEmpty(){return {version:2,items:[],active:{text:'',image:'',video:''}};}
+function libNormalize(L){
+  L=L||{};var out=libEmpty();var seen={};
+  (L.items||[]).forEach(function(it){
+    if(!it||typeof it!=='object')return;
+    var use=LIB_USES.some(function(u){return u.k===it.use;})?it.use:'text';
+    var id=String(it.id||'').trim()||('p'+Date.now().toString(36)+Math.random().toString(36).slice(2,5));
+    if(seen[id])id=id+Math.random().toString(36).slice(2,5);
+    seen[id]=1;
+    out.items.push({id:id,use:use,name:String(it.name||'').trim(),url:String(it.url||'').trim(),
+      model:String(it.model||'').trim(),api_key:String(it.api_key||'').trim(),
+      note:String(it.note||'').trim(),workflow:String(it.workflow||'').trim()});
+  });
+  var act=L.active||{};
+  LIB_USES.forEach(function(u){
+    var ids=out.items.filter(function(x){return x.use===u.k;}).map(function(x){return x.id;});
+    var pick=String(act[u.k]||'');
+    out.active[u.k]=(ids.indexOf(pick)>=0)?pick:(ids[0]||'');
+  });
+  return out;
+}
+function libCurrent(){
+  if(!webCfg.library||!webCfg.library.items||!webCfg.library.items.length)webCfg.library=libMigrateFromLegacy();
+  webCfg.library=libNormalize(webCfg.library);
+  return webCfg.library;
+}
+/* 老数据迁移：把 local / api_profiles 折算成文字/生图预设 */
+function libMigrateFromLegacy(){
+  var L=webCfg.local||{},out=libEmpty();
+  if(L.base||L.model||L.api_key)out.items.push({id:'p_local',use:'text',name:'本机模型',
+    url:L.base||'',model:L.model||'',api_key:L.api_key||'',note:'从旧版配置迁移',workflow:''});
+  (webCfg.api_profiles||[]).forEach(function(p,i){
+    out.items.push({id:p.id||('p_old'+i),use:'text',name:p.name||('第三方 API '+(i+1)),
+      url:p.endpoint||'',model:p.model||'',api_key:p.apiKey||p.key||'',note:'从旧版预设迁移',workflow:''});
+  });
+  if(L.comfy_base)out.items.push({id:'p_comfy',use:'image',name:'ComfyUI 生图',
+    url:L.comfy_base,model:'',api_key:'',note:'从旧版配置迁移',workflow:''});
+  if(out.items.length)out.active.text=(out.items.filter(function(x){return x.use==='text';})[0]||{}).id||'';
+  if(out.items.length)out.active.image=(out.items.filter(function(x){return x.use==='image';})[0]||{}).id||'';
+  return out;
+}
+function libPick(use){
+  var L=libCurrent();var list=L.items.filter(function(x){return x.use===use;});
+  if(!list.length)return null;
+  var id=L.active[use];
+  for(var i=0;i<list.length;i++)if(list[i].id===id)return list[i];
+  return list[0];
+}
+function renderLibBoard(){
+  var board=$('libBoard');if(!board)return;
+  var L=libCurrent();var html='';
+  LIB_USES.forEach(function(u){
+    var list=L.items.filter(function(x){return x.use===u.k;});
+    var cur=L.active[u.k];
+    html+='<div class="libGroup"><h5>'+u.n+' <span class="cnt">'+u.d+' · '+list.length+' 套</span></h5><div class="libCards">';
+    list.forEach(function(p){
+      var meta=[];
+      if(p.url)meta.push('<b>URL</b> '+esc(p.url));
+      if(p.model&&u.k==='text')meta.push('<b>模型</b> '+esc(p.model));
+      if(p.workflow&&u.k!=='text')meta.push('<b>工作流</b> '+esc(p.workflow));
+      if(p.note)meta.push(esc(p.note));
+      html+='<div class="libCard'+(p.id===cur?' on':'')+'" data-pid="'+esc(p.id)+'" data-libpick="'+esc(p.id)+'" data-use="'+u.k+'">'
+        +'<div class="ops"><button data-libedit="'+esc(p.id)+'">编辑</button>'
+        +'<button data-libdel="'+esc(p.id)+'">删除</button></div>'
+        +'<div class="nm">'+esc(p.name||'未命名')+(p.id===cur?'<i class="cur">当前</i>':'')+'</div>'
+        +'<div class="meta">'+(meta.join('<br>')||'（未填地址）')+'</div></div>';
+    });
+    html+='<button class="libAdd" data-libadd="'+u.k+'">＋ 新增'+u.n+'预设</button>';
+    html+='</div></div>';
+  });
+  if(libDraft)html+=libForm(libDraft);
+  board.innerHTML=html;
+  renderLibChips();
+}
+function libForm(d){
+  var u=LIB_USES.filter(function(x){return x.k===d.use;})[0]||LIB_USES[0];
+  var isText=d.use==='text';
+  return '<div class="libForm"><div style="font-size:12px;color:#c9e8f4;margin-bottom:8px">'
+    +(d.id?'编辑':'新增')+u.n+'预设</div>'
+    +'<div class="row2">'
+    +'<div class="fld"><label>预设名<em>NAME</em></label><input id="lfName" placeholder="家里 3080Ti / 公司机房 A" value="'+esc(d.name||'')+'"></div>'
+    +'<div class="fld"><label>备注<em>NOTE</em></label><input id="lfNote" placeholder="什么时候用这套" value="'+esc(d.note||'')+'"></div>'
+    +'</div>'
+    +'<div class="fld"><label>接口地址<em>URL</em></label><input id="lfUrl" placeholder="'+(isText?'http://192.168.1.20:8080/v1':'http://192.168.1.20:8188')+'" value="'+esc(d.url||'')+'"></div>'
+    +(isText
+      ?'<div class="row2"><div class="fld"><label>模型名（选填）<em>MODEL</em></label><input id="lfModel" placeholder="留空用服务默认；如 qwen2.5-14b" value="'+esc(d.model||'')+'"></div>'
+       +'<div class="fld"><label>APIKEY（选填）<em>KEY</em></label><input id="lfKey" type="password" placeholder="留空=保留原值"></div></div>'
+      :'<div class="fld"><label>工作流（选填）<em>WORKFLOW</em></label><input id="lfWorkflow" placeholder="'+(d.use==='video'?'生视频 API JSON 路径':'生图 API JSON 路径')+'" value="'+esc(d.workflow||'')+'"></div>'
+       +'<div class="fld"><label>APIKEY（选填）<em>KEY</em></label><input id="lfKey" type="password" placeholder="一般留空；第三方生图/生视频网关才需要"></div>')
+    +'<div class="act"><button id="libFormCancel" style="background:none;border:1px solid var(--line2);color:#7a97b3;border-radius:5px;padding:6px 12px;font-family:inherit;font-size:10.5px;cursor:pointer">取消</button>'
+    +'<button id="libFormSave" class="main">保存这套</button></div></div>';
+}
+function renderLibChips(){
+  var map={text:'libChipText',image:'libChipImage',video:'libChipVideo'};
+  LIB_USES.forEach(function(u){
+    var el=$(map[u.k]);if(!el)return;
+    var p=libPick(u.k);
+    el.textContent=p?(p.name||'未命名'):'未设置';
+  });
+}
+function libNewForm(use){
+  libDraft={id:'',use:use,name:'',url:'',model:'',api_key:'',note:'',workflow:''};
+  renderLibBoard();
+}
+function libEditForm(id){
+  var L=libCurrent();
+  for(var i=0;i<L.items.length;i++)if(L.items[i].id===id){libDraft=JSON.parse(JSON.stringify(L.items[i]));break;}
+  renderLibBoard();
+}
+function libSaveForm(){
+  var d=libDraft;if(!d)return;
+  var name=$('lfName')?$('lfName').value.trim():'';
+  if(!name){toast('先给这套地址起个名字');return;}
+  var url=$('lfUrl')?$('lfUrl').value.trim():'';
+  var item={id:d.id,use:d.use,name:name,url:url,note:$('lfNote')?$('lfNote').value.trim():'',
+    model:d.use==='text'&&$('lfModel')?$('lfModel').value.trim():'',
+    workflow:d.use!=='text'&&$('lfWorkflow')?$('lfWorkflow').value.trim():'',
+    api_key:d.api_key||''};
+  var keyIn=$('lfKey')?$('lfKey').value.trim():'';
+  if(keyIn)item.api_key=keyIn;  // 留空保留原 key
+  var L=libCurrent();
+  if(item.id){
+    for(var i=0;i<L.items.length;i++)if(L.items[i].id===item.id){L.items[i]=item;break;}
+  }else{
+    item.id='p'+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
+    L.items.push(item);L.active[item.use]=item.id;
+  }
+  webCfg.library=libNormalize(L);libDraft=null;renderLibBoard();
+  toast('已加入预设库：'+name+'（点「保存预设库」后生效）');
+}
+function libDelItem(id){
+  var L=libCurrent();
+  L.items=L.items.filter(function(x){return x.id!==id;});
+  L=libNormalize(L);
+  webCfg.library=L;
+  if(libDraft&&libDraft.id===id)libDraft=null;
+  renderLibBoard();toast('已从预设库移除');
+}
+function libPickActive(id){
+  var L=libCurrent();
+  for(var i=0;i<L.items.length;i++)if(L.items[i].id===id){L.active[L.items[i].use]=id;break;}
+  webCfg.library=libNormalize(L);renderLibBoard();
+  toast('已切换当前预设（点「保存预设库」后生效）');
+}
+function libCollectPayload(){
+  var c=webCfg;
+  c.library=libCurrent();
+  /* 同步派生老字段：兼容三网页旧版同步逻辑 */
+  libDeriveLegacy(c);
+  return c;
+}
+function libDeriveLegacy(c){
+  var L=c.library||libEmpty();
+  function pick(use){var list=L.items.filter(function(x){return x.use===use;});if(!list.length)return null;
+    for(var i=0;i<list.length;i++)if(list[i].id===L.active[use])return list[i];return list[0];}
+  var t=pick('text'),im=pick('image');
+  c.local=c.local||{};
+  if(t){if(t.url)c.local.base=t.url;if(t.model)c.local.model=t.model;if(t.api_key)c.local.api_key=t.api_key;}
+  if(im&&im.url)c.local.comfy_base=im.url;
+  c.api_profiles=L.items.filter(function(x){return x.use==='text';}).map(function(x){
+    return {id:x.id,name:x.name,endpoint:x.url,apiKey:x.api_key,model:x.model};});
+  c.current_profile_id=L.active.text||'';
+}
+
 function wcRenderProfiles(){
   var box=$('wcProfiles');if(!box)return;
   box.innerHTML='';
@@ -3073,7 +3289,10 @@ function loadWebCfg(){
     if(r.status===403)throw new Error('NEED_PASS');
     return r.json();
   }).then(function(c){
-    webCfg=Object.assign(emptyWebCfg(),c||{});wcFill();loadPassStatus();return webCfg;
+    webCfg=Object.assign(emptyWebCfg(),c||{});
+    libCurrent();           // 老数据迁移 / 规整到统一预设库
+    renderLibBoard();       // 新看板
+    wcFill();loadPassStatus();return webCfg;
   }).catch(function(e){
     if(e.message==='NEED_PASS'){
       loadPassStatus();
@@ -3148,6 +3367,52 @@ $('wcReset').onclick=function(){
   fetch('/api/compute/share',{method:'DELETE'}).then(function(){webCfg=emptyWebCfg();wcFill();toast('已清空');})
     .catch(function(e){toast('清空失败：'+e.message);});
 };
+
+/* ---------- 统一预设库：看板事件 + 保存 ---------- */
+$('libBoard').addEventListener('click',function(e){
+  var add=e.target.closest('.libAdd');
+  if(add){libNewForm(add.getAttribute('data-use'));return;}
+  var ed=e.target.closest('[data-libedit]');
+  if(ed){libEditForm(ed.getAttribute('data-libedit'));return;}
+  var dl=e.target.closest('[data-libdel]');
+  if(dl){libDelItem(dl.getAttribute('data-libdel'));return;}
+  if(e.target.id==='libFormSave'){libSaveForm();return;}
+  if(e.target.id==='libFormCancel'){libDraft=null;renderLibBoard();return;}
+  var card=e.target.closest('[data-libpick]');
+  if(card&&!e.target.closest('.ops')){libPickActive(card.getAttribute('data-libpick'));return;}
+});
+$('libSave').onclick=function(){
+  var btn=this;btn.disabled=true;
+  var payload=libCollectPayload();
+  /* 保留三网页仍在用的档位标记；新看板不改它，避免影响网页内的档位切换 */
+  payload.compute_hint=webCfg.compute_hint||'local';
+  fetch('/api/compute/share',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({payload:payload})})
+    .then(function(r){return r.json().then(function(x){if(!r.ok)throw new Error(x.detail||r.status);return x;});})
+    .then(function(){return loadWebCfg();})
+    .then(function(){btn.disabled=false;toast('预设库已保存：三网页与产线执行器同步生效');pushLog('CFG','算力预设库已保存','ok');})
+    .catch(function(e){btn.disabled=false;toast('保存失败：'+e.message);});
+};
+$('libReset').onclick=function(){
+  if(!confirm('确定清空整个算力预设库？三网页与产线会一并失去地址。'))return;
+  fetch('/api/compute/share',{method:'DELETE'}).then(function(){
+    webCfg=emptyWebCfg();webCfg.library=libEmpty();libDraft=null;
+    libCurrent();renderLibBoard();wcFill();toast('已清空预设库');
+  }).catch(function(e){toast('清空失败：'+e.message);});
+};
+/* 顶栏三档快捷切换：点 chip 打开抽屉并定位到预设库，滚动到对应用途 */
+$('libChips').addEventListener('click',function(e){
+  var chip=e.target.closest('.libChip');if(!chip)return;
+  var use=chip.getAttribute('data-use');
+  openDrawer();
+  renderLibBoard();
+  var board=$('libBoard');
+  if(board){
+    var groups=board.querySelectorAll('.libGroup');
+    var idx={text:0,image:1,video:2}[use]||0;
+    if(groups[idx])groups[idx].scrollIntoView({behavior:'smooth',block:'center'});
+  }
+});
 
 /* 点左栏包卡 = 切当前产线（工位矩阵和顶栏工作台按钮跟着换） */
 $('packs').addEventListener('click',function(e){
@@ -3226,8 +3491,8 @@ function refreshFlowPackSel(){
 /* ================= 初始化向导 =================
    定位：最小启动引导——接通一个大语言模型（本地 / 第三方）即可开始创作。
    平台算力只做这一步的引导（解析描述 / 探测 / 修复提示），不参与正文。
-   保存同时写两处：/api/compute/share（三网页共用）与 /config（后端执行器）。
-   更多算力（ComfyUI / 配音 / 多套 API）交给「网页算力」页签，不在向导里堆。 */
+   保存写入统一预设库 /api/compute/share（三网页与产线共用同一份）。
+   更多算力（生图 / 视频 / 多套 API）交给「算力预设库」页，不在向导里堆。 */
 var swzStep=1, swzProbeOk=false, swzProbeData=null;
 function swzShow(n){
   swzStep=n;
@@ -3254,7 +3519,7 @@ function swzRenderFinal(){
   var url=($('swzUrl').value||'').trim(), model=($('swzModel').value||'').trim();
   box.innerHTML='<div class="res ok"><b>即将保存</b><br>大语言模型：'+esc(url)
     +(model?' · 模型 '+esc(model):'')+(swzProbeOk?' · 已测试连通':' · 未测试（可保存后再调试）')+'</div>'
-    +'<div class="swzTip">保存后即可开始创作。要加装 ComfyUI 生图、配音或多套第三方 API，去「基座后台 → 网页算力」。</div>';
+    +'<div class="swzTip">保存后即可开始创作。要加装生图、视频或多套第三方 API，去「基座后台 · 算力参数 → 算力预设库」。</div>';
 }
 $('swzNext1').onclick=function(){
   var desc=($('swzDesc').value||'').trim();
@@ -3309,17 +3574,25 @@ $('swzDone').onclick=function(){
   var url=($('swzUrl').value||'').trim(), key=($('swzKey').value||'').trim(), model=($('swzModel').value||'').trim();
   if(!url){toast('请先填写服务地址');return;}
   var btn=this;btn.disabled=true;btn.innerHTML='<span class="spin"></span>保存中…';
-  // ① 写三网页共用配置（本机算力档位；模型名一并带上）
-  var sharePayload={local:{base:url,model:model}};
-  if(key)sharePayload.local.api_key=key;
-  fetch('/api/compute/share',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({payload:sharePayload})})
-  .then(function(r){return r.json();})
-  // ② 写后端执行器连接器（正文生产用）
-  .then(function(){
-    var conn={llm:{base_url:url}};if(key)conn.llm.api_key=key;if(model)conn.llm.model=model;
-    return fetch('/config',{method:'PATCH',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({connectors:conn})}).then(function(r){return r.json();});
+  // ① 读现有配置，把向导填的文字模型并入统一预设库（唯一数据源）
+  fetch('/api/compute/share').then(function(r){return r.json();}).catch(function(){return {};})
+  .then(function(cur){
+    var L=libNormalize(cur&&cur.library);
+    var exist=null;
+    for(var i=0;i<L.items.length;i++)if(L.items[i].use==='text'&&L.items[i].url===url){exist=L.items[i];break;}
+    if(exist){exist.model=model;if(key)exist.api_key=key;}
+    else{
+      var id='p_wiz_'+Date.now().toString(36);
+      L.items.push({id:id,use:'text',name:'我的文字模型',url:url,model:model,
+        api_key:key||'',note:'由接通向导创建',workflow:''});
+      L.active.text=id;
+    }
+    var payload=cur||{};
+    payload.library=L;
+    payload.local=payload.local||{};payload.local.base=url;payload.local.model=model;
+    if(key)payload.local.api_key=key;
+    return fetch('/api/compute/share',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({payload:payload})}).then(function(r){return r.json();});
   })
   .then(function(){
     if(swzProbeOk)fetch('/setup/connected',{method:'POST'}).catch(function(){});

@@ -75,6 +75,7 @@ class ConnectorCfg(BaseModel):
     timeout: float = 120.0
     workflow: str = ""
     video_workflow: str = ""
+    video_base_url: str = ""  # 视频预设可自带独立 ComfyUI 地址；空则回退 base_url
     voice: str = ""
     provider: str = ""
 

@@ -61,19 +61,152 @@ def _open(token: str) -> bytes:
     return bytes(a ^ b for a, b in zip(cipher, _derive(salt, nonce, len(cipher))))
 
 
+def empty_library() -> dict:
+    """统一算力预设库：唯一的算力数据源，产线执行器与三网页都从这里投影。
+
+    items 每项字段：id / use(text|image|video) / name / url / model /
+    api_key / note / workflow（生图与视频的工作流路径）。
+    active 为每个用途当前选中的预设 id。
+    """
+    return {"version": 2, "items": [], "active": {"text": "", "image": "", "video": ""}}
+
+
+def normalize_library(lib) -> dict:
+    """规整预设库：修字段、去空 id、每个用途的 active 必须指向本用途存在的预设。"""
+    base = empty_library()
+    if not isinstance(lib, dict):
+        return base
+    items = []
+    seen = set()
+    for it in (lib.get("items") or []):
+        if not isinstance(it, dict):
+            continue
+        use = str(it.get("use") or "text").strip()
+        if use not in ("text", "image", "video"):
+            use = "text"
+        pid = str(it.get("id") or "").strip() or ("p" + secrets.token_hex(3))
+        if pid in seen:
+            pid = "p" + secrets.token_hex(4)
+        seen.add(pid)
+        items.append({
+            "id": pid,
+            "use": use,
+            "name": str(it.get("name") or "").strip(),
+            "url": str(it.get("url") or "").strip(),
+            "model": str(it.get("model") or "").strip(),
+            "api_key": str(it.get("api_key") or "").strip(),
+            "note": str(it.get("note") or "").strip(),
+            "workflow": str(it.get("workflow") or "").strip(),
+        })
+    base["items"] = items
+    act_in = lib.get("active") or {}
+    act = {}
+    for use in ("text", "image", "video"):
+        pid = str(act_in.get(use) or "").strip() if isinstance(act_in, dict) else ""
+        ids = [x["id"] for x in items if x["use"] == use]
+        act[use] = pid if pid in ids else (ids[0] if ids else "")
+    base["active"] = act
+    return base
+
+
 def empty_config() -> dict:
     return {
-        "version": 1,
+        "version": 2,
         "updated_at": 0,
+        "library": empty_library(),
         "local": {"base": "", "model": "", "api_key": "",
                   "private_base": "", "private_key": "", "comfy_base": "",
                   "max_tokens": "", "thinking": "", "vision": {}},
         "api_profiles": [],
         "current_profile_id": "",
-        "compute_hint": "",  # 算力中心选中的默认档位（local/private/api），随三网页配置一起同步
+        "compute_hint": "",  # 兼容旧版档位字段；新界面已按用途分组，不再依赖它切档
         "search": {"provider": "doubao", "doubao_key": "", "bocha_key": "",
                    "service": "", "enabled": True},
     }
+
+
+def library_pick(cfg: dict, use: str):
+    """取某用途当前生效的预设；未选中时回退到该用途第一套。"""
+    lib = cfg.get("library") or {}
+    items = [x for x in (lib.get("items") or []) if isinstance(x, dict) and x.get("use") == use]
+    if not items:
+        return None
+    pid = str((lib.get("active") or {}).get(use) or "")
+    for it in items:
+        if it.get("id") == pid:
+            return it
+    return items[0]
+
+
+def library_to_local(cfg: dict) -> None:
+    """把统一预设库投影到三网页仍在读的老字段（local / api_profiles）。
+
+    这样三网页与 bridge 无需改动即可从同一份预设库取到地址；
+    老字段是派生值，前端保存时以 library 为准。
+    """
+    L = cfg.setdefault("local", {})
+    text = library_pick(cfg, "text")
+    image = library_pick(cfg, "image")
+    video = library_pick(cfg, "video")
+    if text:
+        if text.get("url"):
+            L["base"] = text["url"]
+        if text.get("model"):
+            L["model"] = text["model"]
+        if text.get("api_key"):
+            L["api_key"] = text["api_key"]
+    if image and image.get("url"):
+        L["comfy_base"] = image["url"]
+    elif video and video.get("url"):
+        L["comfy_base"] = video["url"]
+    text_items = [x for x in (cfg["library"].get("items") or [])
+                  if isinstance(x, dict) and x.get("use") == "text"]
+    cfg["api_profiles"] = [{
+        "id": x["id"], "name": x["name"], "endpoint": x["url"],
+        "apiKey": x["api_key"], "model": x["model"],
+    } for x in text_items]
+    cfg["current_profile_id"] = (cfg["library"].get("active") or {}).get("text", "")
+
+
+def library_to_connectors(cfg: dict) -> dict:
+    """把统一预设库投影为产线执行器的租户连接器覆盖。
+
+    text → llm；image → comfy(base_url/workflow)；video → comfy 的 video_workflow，
+    并支持视频预设自带独立地址（video_base_url）。返回 dict 供写入
+    tenant_config["connectors"]，与全局默认 deep_merge 后生效。
+    """
+    text = library_pick(cfg, "text")
+    image = library_pick(cfg, "image")
+    video = library_pick(cfg, "video")
+    out = {}
+    if text:
+        llm = {}
+        if text.get("url"):
+            llm["base_url"] = text["url"]
+        if text.get("model"):
+            llm["model"] = text["model"]
+        if text.get("api_key"):
+            llm["api_key"] = text["api_key"]
+        if llm:
+            out["llm"] = llm
+    comfy = {}
+    if image:
+        if image.get("url"):
+            comfy["base_url"] = image["url"]
+        if image.get("workflow"):
+            comfy["workflow"] = image["workflow"]
+        if image.get("api_key"):
+            comfy["api_key"] = image["api_key"]
+    if video:
+        if video.get("workflow"):
+            comfy["video_workflow"] = video["workflow"]
+        if video.get("url"):
+            comfy["video_base_url"] = video["url"]
+        if video.get("api_key") and not comfy.get("api_key"):
+            comfy["api_key"] = video["api_key"]
+    if comfy:
+        out["comfy"] = comfy
+    return out
 
 
 PASS_KEY = "compute_pass"
@@ -130,12 +263,54 @@ class ComputeShare:
             base[k] = merged
         if not isinstance(base.get("api_profiles"), list):
             base["api_profiles"] = []
+        lib = base.get("library")
+        if isinstance(lib, dict) and (lib.get("items") or lib.get("active")):
+            base["library"] = normalize_library(lib)
+        else:
+            base["library"] = self._migrate_old(base)
         return base
+
+    @staticmethod
+    def _migrate_old(cfg: dict) -> dict:
+        """老用户数据 → 统一预设库：不丢地址，一次性迁移，之后以 library 为准。"""
+        items = []
+        L = cfg.get("local") or {}
+        if L.get("base") or L.get("model") or L.get("api_key"):
+            items.append({"id": "p_local", "use": "text",
+                          "name": "本机模型", "url": L.get("base", ""),
+                          "model": L.get("model", ""), "api_key": L.get("api_key", ""),
+                          "note": "从旧版本机配置迁移", "workflow": ""})
+        for i, p in enumerate(cfg.get("api_profiles") or []):
+            if not isinstance(p, dict):
+                continue
+            items.append({"id": p.get("id") or ("p_old" + str(i)), "use": "text",
+                          "name": p.get("name") or ("第三方 API " + str(i + 1)),
+                          "url": p.get("endpoint", ""), "model": p.get("model", ""),
+                          "api_key": p.get("apiKey") or p.get("key", ""),
+                          "note": "从旧版 API 预设迁移", "workflow": ""})
+        if L.get("comfy_base"):
+            items.append({"id": "p_comfy", "use": "image",
+                          "name": "ComfyUI 生图", "url": L.get("comfy_base", ""),
+                          "model": "", "api_key": "", "note": "从旧版 ComfyUI 配置迁移",
+                          "workflow": ""})
+        lib = empty_library()
+        lib["items"] = items
+        if items:
+            lib["active"]["text"] = items[0]["id"]
+            for it in items:
+                if it["use"] == "image":
+                    lib["active"]["image"] = it["id"]
+                    break
+        return lib
 
     def save(self, tenant_id: str, payload: dict) -> dict:
         import json
         cfg = self.get(tenant_id)
         incoming = payload if isinstance(payload, dict) else {}
+        # 统一预设库是唯一数据源：前端传来 library 时以它为准
+        if "library" in incoming and isinstance(incoming["library"], dict):
+            cfg["library"] = normalize_library(incoming["library"])
+            library_to_local(cfg)  # 派生老字段，三网页零改动即可读到
         for section in ("local", "search"):
             if isinstance(incoming.get(section), dict):
                 cfg.setdefault(section, {}).update(incoming[section])

@@ -48,6 +48,10 @@ class ComfyClient(BaseConnector):
         self._client = httpx.AsyncClient(timeout=float(cfg.timeout or 600))
         self._template: dict | None = None
 
+    def _video_base(self) -> str:
+        """生视频地址：视频预设可自带独立 ComfyUI 地址，未填则回退生图地址。"""
+        return str(getattr(self.cfg, "video_base_url", "") or self.cfg.base_url or "").rstrip("/")
+
     async def close(self) -> None:
         await self._client.aclose()
 
@@ -175,7 +179,7 @@ class ComfyClient(BaseConnector):
                 "seed": random.randint(1, 2**31 - 1),
             },
         )
-        base = self.cfg.base_url.rstrip("/")
+        base = self._video_base()
         client_id = uuid.uuid4().hex
         out_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -241,15 +245,16 @@ class ComfyClient(BaseConnector):
         if spec["kind"] != "video":
             raise VideoNotConfigured(f"这份工作流没有 SaveVideo 输出节点：{spec['classes']}")
 
+        video_base = self._video_base()
         names: list[str] = []
         for p in (images or []):
             p = Path(p)
             if p.exists():
-                names.append(await upload_image(self._client, self.cfg.base_url, p))
+                names.append(await upload_image(self._client, video_base, p))
 
         built = inject(wf, prompt=prompt, images=names, duration=duration,
                        seed=random.randint(1, 2**31 - 1), prefix=prefix)
-        return await submit(self._client, self.cfg.base_url, built, out_path=out_path, kind="video",
+        return await submit(self._client, video_base, built, out_path=out_path, kind="video",
                             timeout=float(getattr(self.cfg, "timeout", 0) or 1800), pool=self.pool, log=log)
 
     # ---- 第三方生图接口（OpenAI 兼容 /images/generations） ----
