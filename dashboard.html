@@ -896,10 +896,9 @@ a.gear.nav{color:#9fc6dc}
       <p>这里是<b>唯一需要填算力的地方</b>。预设按用途分三类：<b>文字</b>（写剧本 / 出分镜）、<b>生图</b>（资产图）、<b>视频</b>（分镜视频）。每类可存多套地址，自由增删，点一下即切换当前生效。保存一次即同时作用于三个创作网页和后端产线执行器，不必再去别处重复填。密钥加密保存，前端不回显原文。</p>
       <div class="pNote" id="libState">读取中…</div>
       <div id="libBoard"></div>
-      <div class="fld" style="margin-top:12px"><label>保存预设库<em>ACTION</em></label>
-        <button type="button" class="main" id="libSave">保存预设库</button>
-        <button type="button" id="libReset">清空全部</button>
-        <span class="pNote" style="display:inline;margin-left:10px">改动后点保存；三网页打开或点「立即同步」即生效。</span>
+      <div class="fld" style="margin-top:12px"><label>预设库状态<em>STATUS</em></label>
+        <span class="pNote">每套填好点上方「保存这套」即自动存入并生效；三网页打开或点「立即同步」即可读取，无需重复保存。</span>
+        <button type="button" id="libReset" style="background:none;border:1px solid #5a4040;color:#c88;border-radius:5px;padding:5px 10px;font-size:10.5px;cursor:pointer;margin-left:8px">清空全部</button>
       </div>
       <details style="margin-top:14px">
         <summary style="cursor:pointer;color:#7a97b3;font-size:11px">兼容旧版字段（一般无需展开，供排障用）</summary>
@@ -989,7 +988,7 @@ a.gear.nav{color:#9fc6dc}
   <div class="dwFoot">
     <button id="dwReload">重新读取</button>
     <button id="dwTest">测试连接</button>
-    <button class="main" id="dwSave">保存并生效</button>
+    <button class="main" id="dwSave">保存运行参数</button>
   </div>
 </aside>
 <!-- ================= 算力来源 / 预设浮窗 ================= -->
@@ -3209,12 +3208,14 @@ function libSaveForm(){
     L.items.push(item);L.active[item.use]=item.id;
   }
   webCfg.library=libNormalize(L);libDraft=null;renderLibBoard();
-  /* v29.7：保存这套即真正落库，不再要求用户再点一次「保存预设库」。
-     两段式保存让用户以为填完就存好了，实际只在内存里，刷新即丢。 */
-  var btn=$('libFormSave');if(btn)btn.disabled=true;
+  /* v29.8：保存这套即落库，复用统一提交逻辑 */
+  libCommit('已保存「'+name+'」');
+}
+/* v29.8：预设库的增/删/切换全部即时落库——改了即生效，用户不再需要记「点哪个保存」。 */
+function libCommit(msg){
   postComputeShare()
-    .then(function(){if(btn)btn.disabled=false;toast('已保存「'+name+'」并同步生效');pushLog('CFG','算力预设已保存：'+name,'ok');})
-    .catch(function(e){if(btn)btn.disabled=false;toast('保存失败：'+e.message);});
+    .then(function(){toast(msg+'（已同步生效）');pushLog('CFG',msg,'ok');})
+    .catch(function(e){toast('保存失败：'+e.message);});
 }
 function libDelItem(id){
   var L=libCurrent();
@@ -3222,13 +3223,13 @@ function libDelItem(id){
   L=libNormalize(L);
   webCfg.library=L;
   if(libDraft&&libDraft.id===id)libDraft=null;
-  renderLibBoard();toast('已从预设库移除');
+  renderLibBoard();libCommit('已移除该预设');
 }
 function libPickActive(id){
   var L=libCurrent();
   for(var i=0;i<L.items.length;i++)if(L.items[i].id===id){L.active[L.items[i].use]=id;break;}
   webCfg.library=libNormalize(L);renderLibBoard();
-  toast('已切换当前预设（点「保存预设库」后生效）');
+  libCommit('已切换当前预设');
 }
 function libCollectPayload(){
   var c=webCfg;
@@ -3427,12 +3428,6 @@ $('libBoard').addEventListener('click',function(e){
   var card=e.target.closest('[data-libpick]');
   if(card&&!e.target.closest('.ops')){libPickActive(card.getAttribute('data-libpick'));return;}
 });
-$('libSave').onclick=function(){
-  var btn=this;btn.disabled=true;
-  postComputeShare()
-    .then(function(){btn.disabled=false;toast('预设库已保存：三网页与产线执行器同步生效');pushLog('CFG','算力预设库已保存','ok');})
-    .catch(function(e){btn.disabled=false;toast('保存失败：'+e.message);});
-};
 $('libReset').onclick=function(){
   if(!confirm('确定清空整个算力预设库？三网页与产线会一并失去地址。'))return;
   fetch('/api/compute/share',{method:'DELETE'}).then(function(){
