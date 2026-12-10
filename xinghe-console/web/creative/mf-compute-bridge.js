@@ -33,7 +33,8 @@
     profiles: "manflows_api_profiles", curProfile: "manflows_current_profile_id",
     doubao: "manflows_doubao_key", bocha: "manflows_bocha_key",
     searchSvc: "manflows_search_service", searchProv: "manflows_search_provider",
-    searchOn: "manflows_search_enabled", comfy: "manflows_comfy_base"
+    searchOn: "manflows_search_enabled", comfy: "manflows_comfy_base",
+    computeHint: "mf_console_compute_hint"
   };
   function ls(k, v) {
     try {
@@ -153,6 +154,9 @@
     if (c.current_profile_id && ls(K.curProfile) !== c.current_profile_id) {
       ls(K.curProfile, c.current_profile_id); changed = true;
     }
+    /* 算力中心选中的默认档位：写进本地标记，三网页据此把自己切到对应档位 */
+    var hint = String(c.compute_hint || "");
+    if (hint && ls(K.computeHint) !== hint) { ls(K.computeHint, hint); changed = true; }
     window.__MF_COMFY_BASE__ = L.comfy_base || "";
     return changed;
   }
@@ -202,16 +206,21 @@
       var last = sessionStorage.getItem(appliedKey) || "";
       var changed = applyCfg(c);
       injectUI();
-      if (changed && last !== String(c.updated_at)) {
+      /* 通知本页：总控台配置已落到 localStorage，让页面把内存变量与输入框刷新到最新值，
+         不必等整页刷新（自动化弹窗不能刷新）。三个创作网页都监听这个事件。 */
+      try { window.dispatchEvent(new CustomEvent("mfComputeSynced", { detail: { force: !!force, changed: changed } })); } catch (e) {}
+      var versionChanged = changed && last !== String(c.updated_at);
+      if (versionChanged) {
         try { sessionStorage.setItem(appliedKey, String(c.updated_at)); } catch (e) {}
-        /* ★ 自动化弹窗（URL 带 mfStage）绝不整页刷新：总控台对每阶段只下发一次 start，
-           reload 会清掉 mf-stage 的确认闸门 DOM，且不会再重发 start → 弹窗开着但闸门消失、
-           剧本助手不加载、Strata 不跑。自动化页的算力档位/中转地址由 URL 参数下发
-           （mfCompute / mfRelay），applyCfg 写入 localStorage 已即时生效，无需整页刷新。
-           手动打开的网页不带 mfStage → 保留原刷新行为，零影响。 */
-        if (q.get("mfStage")) return;
-        setTimeout(function () { location.reload(); }, 260);
       }
+      /* ★ 自动化弹窗（URL 带 mfStage）绝不整页刷新：总控台对每阶段只下发一次 start，
+         reload 会清掉 mf-stage 的确认闸门 DOM，且不会再重发 start → 弹窗开着但闸门消失、
+         剧本助手不加载、Strata 不跑。自动化页的算力档位/中转地址由 URL 参数下发
+         （mfCompute / mfRelay），applyCfg 写入 localStorage + mfComputeSynced 事件已即时生效。 */
+      if (q.get("mfStage")) return;
+      /* 手动网页：自动同步按版本变化刷新一次；用户主动点「立即同步」(force) 时无条件刷新，
+         确保地址 / Key / 模型名输入框立即显示总控台当下选的值。 */
+      if (versionChanged || force) setTimeout(function () { location.reload(); }, 260);
     }).catch(function (e) { injectUI(); console.warn("算力配置同步失败：", e); });
   }
 

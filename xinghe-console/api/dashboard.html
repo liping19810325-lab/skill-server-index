@@ -797,17 +797,17 @@ a.gear.nav{color:#9fc6dc}
     <button class="x" id="dwClose">✕</button>
   </div>
   <div class="mTabs" id="cfgTabs">
-    <button class="mTab on" data-tab="run">运行与并发<small>RUN / POOL</small></button>
-    <button class="mTab" data-tab="conn">连接器<small>CONNECTORS</small></button>
-    <button class="mTab" data-tab="webcfg">网页算力<small>WEB APPS</small></button>
-    <button class="mTab" data-tab="source">算力来源<small>SOURCES</small></button>
+    <button class="mTab" data-tab="run">运行与并发<small>RUN / POOL</small></button>
+    <button class="mTab on" data-tab="webcfg">算力中心<small>COMPUTE HUB</small></button>
+    <button class="mTab" data-tab="conn">连接器·高级<small>BACKEND</small></button>
+    <button class="mTab" data-tab="source">算力来源·高级<small>SOURCES</small></button>
     <button class="mTab" data-tab="packs">行业包<small>PLUG-IN PACKS</small></button>
     <button class="mTab" data-tab="help">说明<small>WHERE</small></button>
   </div>
   <div class="dwBody" id="dwBody">
     <section class="sec" data-tab="source" data-wide="1">
-      <h4>算力来源 <em>COMPUTE SOURCE</em></h4>
-      <p>三种人三种用法：卡就在手边（本机或同网段）选「本机/局域网」；卡在公司、人在出差或客户现场，就用「私有算力·公网」走内网穿透接回来；不想买卡、按量付费的选「第三方 API」。切换后连接器地址整块换掉，已下单的任务不受影响。</p>
+      <h4>算力来源 · 高级 <em>COMPUTE SOURCE</em></h4>
+      <p><b>普通用户无需这里</b>：档位已在「算力中心」选择并一次保存。本页仅供需要精细切换后端执行器预设的高级用法——三种来源：卡在手边选「本机/局域网」，卡在公司/出差用「私有算力·公网」穿透，按量付费选「第三方 API」。切换后连接器地址整块替换，已下单任务不受影响。</p>
       <div class="srcPick" id="srcPick"></div>
     </section>
 
@@ -828,10 +828,10 @@ a.gear.nav{color:#9fc6dc}
     </section>
 
     <section class="sec" data-tab="conn">
-      <h4>文本模型 <em>LLM CONNECTOR</em></h4>
-      <p>写剧本、出分镜用的模型。本地填 vLLM 地址，第三方填 OpenAI 兼容地址。</p>
+      <h4>文本模型 · 高级 <em>LLM CONNECTOR</em></h4>
+      <p><b>普通用户无需这里</b>：大模型地址已在「算力中心」一次填好并同步。本页仅供后端执行器的精细连接设置。写剧本、出分镜用的模型，本地填 vLLM 地址，第三方填 OpenAI 兼容地址。</p>
       <div class="fld"><label>接口地址<em>BASE URL</em></label><input id="llmUrl" placeholder="http://127.0.0.1:8080/v1"></div>
-      <div class="fld"><label>模型名<em>MODEL</em></label><input id="llmModel" placeholder="darkidol-8b"></div>
+      <div class="fld"><label>模型名（选填）<em>OPTIONAL</em></label><input id="llmModel" placeholder="留空用服务默认；如 darkidol-8b"></div>
       <div class="fld"><label>密钥<em>API KEY</em></label><input id="llmKey" placeholder="留空=不改"></div>
     </section>
 
@@ -842,7 +842,7 @@ a.gear.nav{color:#9fc6dc}
         <select id="imgProvider"><option value="comfyui">comfyui（本地工作流）</option><option value="openai">openai（第三方生图接口）</option></select>
       </div>
       <div class="fld"><label>接口地址<em>BASE URL</em></label><input id="imgUrl" placeholder="http://127.0.0.1:8188"></div>
-      <div class="fld"><label>模型名<em>MODEL</em></label><input id="imgModel" placeholder="仅第三方需要"></div>
+      <div class="fld"><label>模型名（选填）<em>OPTIONAL</em></label><input id="imgModel" placeholder="仅第三方需要；留空用服务默认"></div>
       <div class="fld"><label>生图工作流<em>WORKFLOW</em></label><input id="imgWorkflow" placeholder="./packs/manju/workflows/txt2img.json"></div>
       <div class="fld"><label>生视频工作流<em>VIDEO WORKFLOW</em></label><input id="imgVideoWorkflow" placeholder="留空=不生成视频；填 ComfyUI 导出的 API JSON 路径">
         <div class="pNote">视频工位默认关闭。要逐镜生视频：填好这个模板路径（占位符 <code>{{prompt}} {{image}} {{duration}} {{prefix}} {{seed}}</code>），并在下单区勾选「生视频」。模板节点怎么连，仍在 <b>漫流导演画布</b>里维护。</div>
@@ -858,8 +858,8 @@ a.gear.nav{color:#9fc6dc}
     </section>
 
     <section class="sec" data-tab="webcfg" data-wide="1">
-      <h4>网页算力配置 <em>SHARED BY 3 WEB APPS</em></h4>
-      <p>漫流编导创作台 / 漫流导演画布 / 漫流AI剪辑台 <b>只在这里填网址和密钥</b>；三页保留「漫流算力 / 本机算力 / 第三方API」切换按钮，配置自动同步过去。密钥加密保存在 NAS 的 SQLite，前端不回显原文。</p>
+      <h4>算力中心 <em>ONE PLACE FOR ALL COMPUTE</em></h4>
+      <p>这是<b>唯一需要填算力的地方</b>。在这里选档位、填地址 / Key / 模型名，保存一次即同时生效于：① 三个创作网页（编导创作台 / 导演画布 / AI剪辑台，打开或点「立即同步」自动获取）；② 后端产线执行器。不必再去「算力来源与预设」或网页里重复填写。密钥加密保存，前端不回显原文。</p>
       <div class="pNote" id="wcState">读取中…</div>
       <div class="fld" id="wcPassBox" style="border:1px solid #2f6f8f;border-radius:8px;padding:10px 12px;background:rgba(24,70,92,.18)">
         <label>访问口令<em>ACCESS PASSPHRASE</em></label>
@@ -871,8 +871,12 @@ a.gear.nav{color:#9fc6dc}
         </div>
         <div class="pNote" style="margin:8px 0 0">口令只存在你这台浏览器，不进链接、不回显。设了之后，别人即使拿到你的链接也读不到下面的 Key；其他用户各自设各自的口令、填各自的 Key，互不影响。<b>请务必记住口令</b>：换浏览器或清缓存后需重新设置。</div>
       </div>
+      <div class="fld"><label>当前算力档位<em>COMPUTE SOURCE</em></label>
+        <div id="wcSourcePick" class="srcPick"></div>
+        <div class="pNote">三网页打开时默认跟着这个档位。切换档位只影响默认选择，各档地址可以同时填好。</div>
+      </div>
       <div class="fld"><label>本机模型地址<em>LOCAL LLM BASE</em></label><input id="wcLocalBase" placeholder="http://127.0.0.1:8080"></div>
-      <div class="fld"><label>本机模型名<em>LOCAL MODEL</em></label><input id="wcLocalModel" placeholder="qwen3.8-flash-next-iq3_s"></div>
+      <div class="fld"><label>本机模型名（选填）<em>OPTIONAL</em></label><input id="wcLocalModel" placeholder="留空＝自动探测 / 用服务默认值；如 qwen3.8-flash-next-iq3_s"></div>
       <div class="fld"><label>本机 API Key（选填）<em>OPTIONAL</em></label><input id="wcLocalKey" type="password" placeholder="留空＝保留原值，清空请点下方按钮"></div>
       <div class="fld"><label>私有算力地址<em>PRIVATE HTTPS BASE</em></label><input id="wcPrivateBase" placeholder="https://your-gpu.example.com"></div>
       <div class="fld"><label>私有算力 Key（选填）<em>OPTIONAL</em></label><input id="wcPrivateKey" type="password" placeholder="留空＝保留原值"></div>
@@ -2671,7 +2675,7 @@ function srcForm(d){
     +'</div>'
     +'<div class="fld"><label>LLM 地址<em>LLM BASE URL</em></label><input id="pnLlm" placeholder="http://192.168.1.20:8080/v1" value="'+esc(llm.base_url||'')+'"></div>'
     +'<div class="row2">'
-    +'<div class="fld"><label>模型名<em>MODEL</em></label><input id="pnModel" placeholder="darkidol-8b" value="'+esc(llm.model||'')+'"></div>'
+    +'<div class="fld"><label>模型名（选填）<em>OPTIONAL</em></label><input id="pnModel" placeholder="留空用服务默认；如 darkidol-8b" value="'+esc(llm.model||'')+'"></div>'
     +'<div class="fld"><label>密钥<em>API KEY</em></label><input id="pnKey" placeholder="留空=不改" value=""></div>'
     +'</div>'
     +'<div class="fld"><label>ComfyUI<em>COMFY BASE</em></label><input id="pnComfy" placeholder="http://192.168.1.20:8188 或 https://comfy.你的域名" value="'+esc(img.base_url||'')+'"></div>'
@@ -2743,7 +2747,7 @@ function srcApplyPreset(){
 
 function openDrawer(){
   $('mask').classList.add('on');$('drawer').classList.add('on');
-  cfgTab('run');loadConfig();loadPackMgr();
+  cfgTab('webcfg');loadConfig().then(function(){loadWebCfg();});loadPackMgr();
 }
 function closeDrawer(){
   $('mask').classList.remove('on');$('drawer').classList.remove('on');
@@ -2867,7 +2871,8 @@ $('srcPick').addEventListener('click',function(e){
   pickSource(c.getAttribute('data-src'));
 });
 /* 顶栏算力按钮 → 预设浮窗 */
-$('srcBtn').onclick=openSrcModal;
+/* 顶栏「算力」统一进算力中心：不再打开旧的「算力来源与预设」弹窗（那个只写后端、不写三网页，是重复填写的根源）。 */
+$('srcBtn').onclick=function(){openDrawer();};
 $('srcClose').onclick=closeSrcModal;
 $('srcMask').onclick=closeSrcModal;
 $('srcNew').onclick=function(){srcNewForm('');};
@@ -3010,7 +3015,7 @@ function wcRenderProfiles(){
       +'<input data-wcp="'+i+'" data-k="endpoint" placeholder="https://api.example.com/v1" value="'+esc(p.endpoint||'')+'">'
       +'<input data-wcp="'+i+'" data-k="apiKey" type="password" placeholder="'+(hasKey?'✓ 已设置（留空＝保留）':'API Key 未设置')+'"'
         +' style="'+(hasKey?'border-color:#2f9e6f':'')+'" title="'+(hasKey?'密钥已保存，前端不回显原文；留空即保留原值':'')+'">'
-      +'<input data-wcp="'+i+'" data-k="model" placeholder="模型名" value="'+esc(p.model||'')+'">'
+      +'<input data-wcp="'+i+'" data-k="model" placeholder="模型名（选填，留空用服务默认）" value="'+esc(p.model||'')+'">'
       +'<button type="button" data-wc-del="'+i+'">删除</button>';
     box.appendChild(d);
   });
@@ -3040,9 +3045,29 @@ function wcFill(){
   $('wcSearchSvc').value=S.service||'';
   $('wcSearchEnabled').value=S.enabled===false?'0':'1';
   $('wcState').textContent=(c.updated_at?new Date(c.updated_at*1000).toLocaleString()+' 已保存 · ':'尚未保存 · ')
-    +'三网页从此配置同步（密钥不回显原文）';
+    +'三网页与后端执行器都从此处同步（密钥不回显原文）';
   wcRenderProfiles();
+  /* 算力档位选择：复用后端 sources 定义，点卡片即切换默认档位（保存时一并写入后端执行器） */
+  var sp=$('wcSourcePick');
+  if(sp){
+    var sources=(cfgCache&&cfgCache.sources)||{};
+    var keys=Object.keys(sources);if(!keys.length)keys=['local','api'];
+    var cur=c.compute_hint||(cfgCache&&cfgCache.app&&cfgCache.app.compute_source)||'local';
+    wcSelSource=cur;
+    sp.innerHTML=keys.map(function(k){
+      var s=sources[k]||{};
+      return '<div class="srcCard'+(k===cur?' on':'')+'" data-wcsrc="'+esc(k)+'">'
+        +'<b>'+esc(s.label||k)+'</b><span>'+esc(s.desc||'点选为默认档位')+'</span></div>';
+    }).join('');
+    Array.prototype.forEach.call(sp.querySelectorAll('[data-wcsrc]'),function(card){
+      card.onclick=function(){
+        wcSelSource=card.getAttribute('data-wcsrc');
+        Array.prototype.forEach.call(sp.querySelectorAll('[data-wcsrc]'),function(x){x.classList.toggle('on',x===card);});
+      };
+    });
+  }
 }
+var wcSelSource='';
 function loadWebCfg(){
   return fetch('/api/compute/share').then(function(r){
     if(r.status===403)throw new Error('NEED_PASS');
@@ -3105,12 +3130,18 @@ $('wcAddProfile').onclick=function(){
   wcRenderProfiles();
 };
 $('wcSave').onclick=function(){
+  var btn=this;btn.disabled=true;
+  var payload=wcCollect();
+  /* 档位标记写进共用配置（compute_hint）：三网页打开/立即同步时据此选中默认档位。
+     不调用后端 /config/source——那里会把连接器整块换成出厂地址，覆盖用户在这里填的地址。
+     后端执行器的连接器由「连接器·高级」页单独维护，互不影响。 */
+  payload.compute_hint=wcSelSource||(cfgCache&&cfgCache.app&&cfgCache.app.compute_source)||'local';
   fetch('/api/compute/share',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({payload:wcCollect()})})
+    body:JSON.stringify({payload:payload})})
     .then(function(r){return r.json().then(function(x){if(!r.ok)throw new Error(x.detail||r.status);return x;});})
     .then(function(){return loadWebCfg();})
-    .then(function(){toast('网页算力配置已保存，三网页下次打开自动同步');})
-    .catch(function(e){toast('保存失败：'+e.message);});
+    .then(function(){btn.disabled=false;toast('已保存：三网页打开或点「立即同步」即生效');})
+    .catch(function(e){btn.disabled=false;toast('保存失败：'+e.message);});
 };
 $('wcReset').onclick=function(){
   if(!confirm('确定清空三网页共用的算力配置？本机已保存的地址会保留，但下次同步会覆盖。'))return;
@@ -3788,7 +3819,7 @@ window.addEventListener('resize',function(){resizeGlobe();resizeTrend();drawTren
 boot();
 /* 从三网页点「去总控台配置」进入时，直接打开「网页算力」页签 */
 if(_qs.get('mfTab')==='webcfg'){
-  openDrawer();cfgTab('webcfg');loadWebCfg();
+  openDrawer();   /* openDrawer 已默认打开算力中心并依次 loadConfig→loadWebCfg，保证档位卡片有 sources */
 }
 })();
 </script>

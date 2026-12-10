@@ -5637,7 +5637,7 @@ function pollConfig(n){
 /* ===== 声音参考：本地音频先经 /v1/files/upload 换 24 小时直链 =====
    官方文档：POST /v1/files/upload（multipart/form-data，字段 file）→ {url,file_type,size,expires_in}。
    已有公网直链可直接使用；上传结果在节点里缓存 23 小时，避免重复上传。 */
-/* 模型名优先取生成节点下拉所选（来自创作台 API 配置 + 本机模型清单），也可手动填写；页面不预置默认模型，没填就明确报错。 */
+/* 模型名优先取生成节点下拉所选（来自创作台 API 配置 + 本机模型清单），也可手动填写；模型名为选填，留空按各引擎默认值兜底。 */
 function effectiveModel(n,video){
     return String(n.data.model||"").trim();
 }
@@ -5696,8 +5696,7 @@ async function genSeedance(n,input){
     if(!base) throw new Error("接口地址为空：请先在创作台配置你自己的 API 接口，或在生成节点「▸ 高级 → 接口地址」里填写。");
     const headers=parseHeaders(n.data);
     const video=n.data.kind==="video";
-    const model=effectiveModel(n,video);
-    if(!model) throw new Error("请选择或填写模型名：在生成节点「选择模型」下拉里选一个，或手填服务商提供的模型（生图 / 生视频 / 多模态各不相同）。");
+    const model=effectiveModel(n,video)||"local";   // 模型名选填：留空用 local 兜底，不再硬拦截
     const meta=genMeta(n);
     let submitUrl, body, pollTpl;
     if(video){
@@ -5774,8 +5773,8 @@ async function genDashscope(n,input){
     const q=genParams(n);
     const base=apiBaseFor(n,"https://dashscope.aliyuncs.com/api/v1").replace(/\/+$/,"");
     const url=/\/generation$/i.test(base)?base:base+"/services/aigc/image-generation/generation";
-    if(!q.model) throw new Error("请选择或填写模型名：在生成节点「选择模型」下拉里选（百炼 Qwen Image 系列，以你的模型列表为准）");
-    const json=renderTemplate(QWEN_IMAGE_TEMPLATE,input,{model:q.model,size:q.size});
+    const qwenModel=q.model||"qwen-image-plus";   // 模型名选填：留空用百炼默认系列兜底
+    const json=renderTemplate(QWEN_IMAGE_TEMPLATE,input,{model:qwenModel,size:q.size});
     let body; try{ body=JSON.parse(json); }catch(e){ throw new Error("Qwen 请求体生成失败："+e.message); }
     const headers=Object.assign({"X-DashScope-Async":"enable"},parseHeaders(n.data));
     let d=await postJson(url,q.key,body,120000,headers,n);
@@ -5808,7 +5807,7 @@ async function genLocalLlm(n,input){
             if(hit) model=String(hit.model).trim();
         }catch(e){}
     }
-    if(!model) throw new Error("本机大模型已接通（"+base.replace(/^https?:\/\//i,"")+"），但没识别到模型名：请到左侧【算力总控 → ⚙ 接入工具】再点一次「⚡ 自动接通」刷新，或在创作台「本机算力」里填好模型名；Ollama / OpenAI 兼容接口要求请求带 model 字段。");
+    if(!model) model="local";   // 模型名选填：探测不到就用 local 兜底，不再硬拦截
     const url=llmChatUrl(base);
     const body={model:model,messages:[{role:"user",content:input.prompt}],stream:false};
     body.chat_template_kwargs={enable_thinking:false};
@@ -5856,8 +5855,7 @@ async function genChat(n,input){
         if(!base) throw new Error("接口地址为空：请在创作台「第三方API」里给这个大语言模型配好接口地址，或在生成节点「▸ 高级 → 接口地址」里填写。");
         url=base.replace(/\/+$/,"")+"/v1/chat/completions";
     }
-    const model=String(n.data.model||"").trim();
-    if(!model) throw new Error("请选择或填写大语言模型名：在「选择模型」里选一个创作台已配好的写作 / 大语言模型。");
+    const model=String(n.data.model||"").trim()||"local";   // 模型名选填：留空用 local 兜底
     const key=resolveKey(n), headers=parseHeaders(n.data);
     const body={model:model,messages:[{role:"user",content:input.prompt}],stream:false};
     /* 部分本地 / 第三方推理服务默认开启思考、只回 reasoning_content，显式关闭才能拿到正文 */
@@ -7501,6 +7499,15 @@ async function initUI(){
                 const b=cvNormBase(safeStorage.get(CV_KEY_LOCAL_BASE));
                 if(b) cvSetLlmState("✓ 已同步创作台的接通地址 "+b.replace(/^https?:\/\//i,""),true);
             }
+        });
+        /* 总控台算力中心「立即同步」后刷新界面（自动化弹窗不整页刷新也要生效） */
+        window.addEventListener("mfComputeSynced",function(){
+            try{
+                const b=cvNormBase(safeStorage.get(CV_KEY_LOCAL_BASE));
+                const bin=el("cvLocalBaseInput"); if(b&&bin) bin.value=b;
+                renderApiInfo(); refreshOpenModelSelects(); refreshOpenWfSelects();
+                cvRenderBaseList(b); cvScanLocal(false);
+            }catch(e){}
         });
         resetHistory();   /* 初始化时渲染会补默认模型名，历史基线取最终稳定状态 */
         setStatus("就绪","ok");

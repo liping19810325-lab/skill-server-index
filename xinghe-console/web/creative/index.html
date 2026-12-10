@@ -617,8 +617,8 @@
                         <input id="apiKey" type="password" placeholder="sk‑xxxx">
                     </div>
                     <div class="api-row">
-                        <label>模型名称：</label>
-                        <input id="apiModel" placeholder="model-name">
+                        <label>模型名称（选填）：</label>
+                        <input id="apiModel" placeholder="留空用服务默认；如 model-name">
                     </div>
                     <div class="api-row">
                         <label></label>
@@ -1582,6 +1582,22 @@ function mfApplyExternalComputeMode(mode){
     initComputeModeUI();
 }
 function mfInitComputeSync(){
+    /* 总控台算力中心「立即同步」后刷新内存与输入框：桥接脚本已把最新地址/Key/模型名/API配置
+       写进 localStorage，这里把页面正在用的变量同步过来（自动化弹窗不整页刷新也能生效）。 */
+    window.addEventListener("mfComputeSynced", ()=>{
+        try{
+            const nb = safeStorage.get(STORAGE_KEY_LOCAL_BASE) || "";
+            const baseEl = mfEl("localBaseInput");
+            if(nb && baseEl) baseEl.value = nb;
+            const nm = safeStorage.get("manflows_local_model") || "";
+            if(nm && inpLocalModel){ inpLocalModel.value = nm; localModelName = nm; }
+            if(typeof loadApiProfiles === "function") loadApiProfiles();   /* 内部会重建 apiProfiles / currentProfileId 并回填输入框 */
+            /* 算力中心默认档位：自动化弹窗由 URL mfCompute 决定，不被覆盖；手动页跟随总控台 */
+            const hint = safeStorage.get("mf_console_compute_hint") || "";
+            const isAuto = (()=>{ try{ return !!new URLSearchParams(location.search).get("mfStage"); }catch(e){ return false; } })();
+            if(hint && !isAuto && typeof mfApplyExternalComputeMode === "function") mfApplyExternalComputeMode(hint);
+        }catch(e){}
+    });
     window.addEventListener("storage", ev=>{
         if(ev.key === MF_COMPUTE_KEY && ev.newValue) mfApplyExternalComputeMode(ev.newValue);
     });
@@ -1610,8 +1626,8 @@ testApiBtn.addEventListener("click", async ()=>{
     if(apiProfiles.length === 0 || !currentProfileId){ alert("请先新增并填写API配置！"); return; }
     const ep = inpEndpoint.value.trim();
     const key = inpKey.value.trim();
-    const model = inpModel.value.trim();
-    if(!ep || !key || !model){ alert("请完整填写：接口地址、API-Key、模型名称"); return; }
+    const model = inpModel.value.trim() || "local";   // 模型名选填
+    if(!ep || !key){ alert("请填写接口地址与 API-Key（模型名可留空）"); return; }
     const ctrl = new AbortController();
     const timer = setTimeout(()=> ctrl.abort(), 10000);   // 10 秒无响应自动中断，不再一直转
     try{
@@ -7991,9 +8007,9 @@ async function sendMessage(autoSourceText) {
         }
         const ep = inpEndpoint.value.trim();
         const key = inpKey.value.trim();
-        const model = inpModel.value.trim();
-        if(!ep || !key || !model){
-            alert("API模式：请填写完整接口地址、API-Key、模型名称");
+        const model = inpModel.value.trim() || "local";   // 模型名选填：留空用 local 兜底
+        if(!ep || !key){
+            alert("API模式：请填写接口地址和 API-Key（模型名可留空，用服务默认）");
             return;
         }
     }

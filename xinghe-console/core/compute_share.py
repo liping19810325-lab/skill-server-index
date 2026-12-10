@@ -70,6 +70,7 @@ def empty_config() -> dict:
                   "max_tokens": "", "thinking": "", "vision": {}},
         "api_profiles": [],
         "current_profile_id": "",
+        "compute_hint": "",  # 算力中心选中的默认档位（local/private/api），随三网页配置一起同步
         "search": {"provider": "doubao", "doubao_key": "", "bocha_key": "",
                    "service": "", "enabled": True},
     }
@@ -140,7 +141,7 @@ class ComputeShare:
                 cfg.setdefault(section, {}).update(incoming[section])
         if "api_profiles" in incoming and isinstance(incoming["api_profiles"], list):
             cfg["api_profiles"] = incoming["api_profiles"]
-        for k in ("version", "current_profile_id"):
+        for k in ("version", "current_profile_id", "compute_hint"):
             if k in incoming:
                 cfg[k] = incoming[k]
         cfg["updated_at"] = time.time()

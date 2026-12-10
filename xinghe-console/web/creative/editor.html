@@ -864,8 +864,8 @@ body.resizing,body.resizing *{user-select:none!important;cursor:inherit!importan
                             <button type="button" class="mini-btn gray" id="edClearLocalBtn" title="清空上方服务网址、API Key 与模型名（不影响已保存的本机地址清单）">清空配置</button>
                         </div>
                         <div class="ed-conn-line">
-                            <label for="edLocalModel">模型名</label>
-                            <input type="text" id="edLocalModel" spellcheck="false" placeholder="留空 = 服务默认；部分服务需填真实模型名">
+                            <label for="edLocalModel">模型名（选填）</label>
+                            <input type="text" id="edLocalModel" spellcheck="false" placeholder="留空 = 服务默认 / local；部分服务需填真实模型名">
                             <span class="ed-btn-spacer" aria-hidden="true"></span>
                         </div>
                         <div class="ed-conn-line" id="edPickRow" style="display:none">
@@ -2586,6 +2586,17 @@ function edBindLocalUI(){
         if(e.key===ED_KEY_LLAMA && inpKey) inpKey.value=String(safeStorage.get(ED_KEY_LLAMA)||"");
         if(e.key===ED_KEY_LOCAL_MODEL && inpModel) inpModel.value=String(safeStorage.get(ED_KEY_LOCAL_MODEL)||"");
         if(state.compute==="local") edApplyPrivateUI();
+    });
+    /* 总控台算力中心「立即同步」后刷新输入框（自动化弹窗不整页刷新也要生效） */
+    window.addEventListener("mfComputeSynced",function(){
+        try{
+            const b=edNormBase(safeStorage.get(ED_KEY_LOCAL_BASE));
+            if(inpBase&&b) inpBase.value=b;
+            if(inpKey) inpKey.value=String(safeStorage.get(ED_KEY_LLAMA)||"");
+            if(inpModel) inpModel.value=String(safeStorage.get(ED_KEY_LOCAL_MODEL)||"");
+            edRenderBaseList();
+            if(state.compute==="local") edApplyPrivateUI();
+        }catch(e){}
     });
     edRenderBaseList();
     const saved0=edNormBase(safeStorage.get(ED_KEY_LOCAL_BASE));
@@ -8537,7 +8548,8 @@ async function runAgentChat(text){
     const om=String(($("agentModel")&&$("agentModel").value)||"").trim();
     if(om) cfg.model=om;
     aiAgentCfg=cfg;
-    if(!cfg.endpoint||!cfg.model){ agentSetStatus("未配置接口地址或模型名，请先在左上「算力总控」配置","err"); return; }
+    if(!cfg.model) cfg.model="local";   // 模型名选填
+    if(!cfg.endpoint){ agentSetStatus("未配置接口地址，请先在左上「算力中心」配置","err"); return; }
 
     aiAgentMsgs.push({role:"user",text:String(text||"").trim()});
     renderAgentPanel();
@@ -8789,7 +8801,7 @@ function aiEditFail(e,st){
     toast("AI 剪辑失败，请看左侧状态说明","err");
 }
 function showAiSetup(cfg){
-    const miss=[]; if(!cfg.endpoint) miss.push("接口地址"); if(!cfg.model) miss.push("模型名");
+    const miss=[]; if(!cfg.endpoint) miss.push("接口地址");   // 模型名选填（留空用 local），不计入缺失项
     $("aiSetupBody").innerHTML='<p class="hint warn">「✨ AI剪辑」会把整条时间轴的结构、素材信息与视频抽帧一起交给大模型，让它自主判断节奏、删减、裁切、补字幕并返回可执行的剪辑方案。<b>这需要使用 Claude / GPT-4o / Gemini 等综合能力强的多模态大模型</b>；小参数本地模型通常无法稳定输出可执行的 JSON 方案。</p>'
       +'<h2>当前模型来源</h2><p>'+esc(cfg.label)+'：'+(miss.length?'<b style="color:#fca5a5">还缺 '+esc(miss.join(" / "))+'</b>':'<b style="color:#a7f3d0">已配置</b>')+'</p>'
       +'<h2>怎么配置</h2><ul>'
@@ -8875,7 +8887,8 @@ async function runAiEdit(idea,overrideModel){
         setAiProgress(0,"轨道上还没有素材：请先把素材库的文件拖到下方轨道，再点「✨ AI剪辑」。",true);
         toast("轨道是空的，先拖入素材","err"); return;
     }
-    if(!cfg.endpoint||!cfg.model){ showAiSetup(cfg); setAiProgress(0,"模型还没配置好：请在弹窗里选一个已部署的模型，或到创作台 / 画布填好第三方API接口、接通本机算力。",true); return; }
+    if(!cfg.model) cfg.model="local";   // 模型名选填：留空用 local 兜底
+    if(!cfg.endpoint){ showAiSetup(cfg); setAiProgress(0,"接口地址还没配置好：请到总控台「算力中心」填好地址，或到创作台 / 画布接通本机算力。",true); return; }
     aiStopBegin("edit");   /* 统一停止信号：底部按钮变「⛔ 停止任务」，请求/循环可被掐断 */
     const btn=$("aiIdeaStart"); btn.disabled=true;
     let silBackup=[];   /* 阶段①静音备份：runAsrCore 会清空静音，阶段②后合并回来 */
@@ -9884,7 +9897,8 @@ const AIB=(function(){
         let cfg;
         if(state.compute==="local"){ const L=computeLocal(); cfg={endpoint:llmUrlFromBase(L.base),key:edLocalKey(),model:L.model||"",label:"本机算力"}; }
         else cfg=aiConfig();
-        if(!cfg.endpoint||!cfg.model){ $("abState").className="ai-state err"; $("abState").textContent="模型未配置好：请到创作台/画布填好第三方API，或本机算力接通模型。"; return; }
+        if(!cfg.model) cfg.model="local";   // 模型名选填
+        if(!cfg.endpoint){ $("abState").className="ai-state err"; $("abState").textContent="接口地址未配置：请到总控台「算力中心」填好地址，或本机算力接通服务。"; return; }
         const btn=$("abCutAi"); btn.disabled=true;
         $("abState").className="ai-state"; $("abState").textContent="已调用模型「"+cfg.model+"」分析口播语义，请稍候…";
         try{
