@@ -3083,6 +3083,12 @@ function libNormalize(L){
   return out;
 }
 function libCurrent(){
+  /* 顶层 library 是新版后端的正规字段；旧版后端不存它，只把 local 段整段原样保存。
+     保存时把整包library镜像到 local.library_store，这里优先从镜像恢复，避免刷新回退到初始设置。 */
+  var mirror=webCfg.local&&webCfg.local.library_store;
+  if((!webCfg.library||!webCfg.library.items||!webCfg.library.items.length)&&mirror&&mirror.items&&mirror.items.length){
+    webCfg.library=libNormalize(mirror);
+  }
   if(!webCfg.library||!webCfg.library.items||!webCfg.library.items.length)webCfg.library=libMigrateFromLegacy();
   webCfg.library=libNormalize(webCfg.library);
   return webCfg.library;
@@ -3210,6 +3216,11 @@ function libCollectPayload(){
   c.library=libCurrent();
   /* 同步派生老字段：兼容三网页旧版同步逻辑 */
   libDeriveLegacy(c);
+  /* ★ 双写镜像：线上旧版后端不认识顶层 library，会静默丢弃；但 local 段是整段加密保存、
+     原样读回的。把整包预设库镜像进 local.library_store，旧后端也能完整存下并刷新恢复。
+     新版后端上线后顶层 library 与镜像并存，以顶层为准，镜像只作兜底。 */
+  c.local=c.local||{};
+  c.local.library_store=JSON.parse(JSON.stringify(c.library));
   return c;
 }
 function libDeriveLegacy(c){
@@ -3606,6 +3617,8 @@ $('swzDone').onclick=function(){
     payload.library=L;
     payload.local=payload.local||{};payload.local.base=url;payload.local.model=model;
     if(key)payload.local.api_key=key;
+    /* 镜像进 local：与 libCollectPayload 同源，旧版后端不存顶层 library 时靠它刷新恢复 */
+    payload.local.library_store=JSON.parse(JSON.stringify(L));
     return fetch('/api/compute/share',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({payload:payload})}).then(function(r){return r.json();});
   })
