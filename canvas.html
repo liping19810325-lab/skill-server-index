@@ -456,6 +456,7 @@
                     <div class="cv-private-body">
                         <div class="cv-private-row"><label for="cvStrataBase">Strata BaseURL（必填 · 大模型拆分）</label><input type="text" id="cvStrataBase" spellcheck="false" placeholder="https://your-domain.example/strata"></div>
                         <div class="cv-private-row"><label for="cvStrataKey">Strata API Key（选填）</label><input type="password" id="cvStrataKey" spellcheck="false" placeholder="留空则不发送 Authorization 头"></div>
+                        <div class="cv-private-row"><label for="cvPrivateModel">模型名（选填）</label><input type="text" id="cvPrivateModel" spellcheck="false" placeholder="留空 = 服务默认；填 Strata / llama-server 真实加载的模型名"></div>
                         <div class="cv-private-row"><label for="cvComfyBase">ComfyUI BaseURL（必填）</label><input type="text" id="cvComfyBase" spellcheck="false" placeholder="https://your-domain.example/comfyui"></div>
                         <div class="cv-private-row"><label for="cvComfyToken">ComfyUI Access Token（选填）</label><input type="password" id="cvComfyToken" spellcheck="false" placeholder="留空则不发送 Authorization 头"></div>
                         <div class="cv-private-actions"><button class="mini-btn red" id="cvClearPrivateBtn">清空配置</button></div>
@@ -469,7 +470,7 @@
                         <div class="row" style="margin-top:8px"><label>本机大模型（提示词节点自动拆分遇到识别困难时的兜底用）</label></div>
                         <div class="row"><input type="text" id="cvLocalBaseInput" spellcheck="false" placeholder="手动填写本机地址，如 http://127.0.0.1:8080；填好点「自动接通」即保存"></div>
                         <div class="row"><label for="cvLocalModel">模型名（选填 · 留空自动探测 / 用服务默认）</label><input type="text" id="cvLocalModel" spellcheck="false" placeholder="如 qwen3.8-flash / local；填过或同步来的会记忆在本机浏览器"></div>
-                        <div class="row cv-llama-key-row"><label for="cvLlamaKey">Llama-server API Key（选填）</label><input type="password" id="cvLlamaKey" spellcheck="false" placeholder="留空则不携带 Bearer 鉴权头"><button class="mini-btn gray" id="cvClearLlamaBtn" title="清空地址与密钥（不影响已保存的本机地址清单）">清空配置</button></div>
+                        <div class="row cv-llama-key-row"><label for="cvLlamaKey">API Key（选填）</label><input type="password" id="cvLlamaKey" spellcheck="false" placeholder="留空则不携带 Bearer 鉴权头"><button class="mini-btn gray" id="cvClearLlamaBtn" title="清空地址与密钥（不影响已保存的本机地址清单）">清空配置</button></div>
                         <div class="cv-llama-key-hint" style="display:none">服务地址必填；支持局域网 http://192.168.x.x:8080 与 Cloudflare HTTPS 隧道 https://xxx.manflows.com。填入密钥后，本机大模型接口与自动接通检测自动带 Authorization: Bearer 密钥。</div>
                         <div class="row"><button class="mini-btn green" id="localLlmAutoBtn">⚡ 自动接通</button><span class="kv" id="localLlmState">尚未接通</span></div>
                         <div class="row" id="cvLocalPickRow" style="display:none"><select id="cvLocalBaseSelect" style="flex:1;min-width:0" title="已保存的本机地址，选中即切换使用"></select><button class="mini-btn red" id="cvDelLocalBaseBtn" title="从清单里删除当前选中的地址">🗑 删除</button></div>
@@ -3311,6 +3312,8 @@ function cvApplyPrivateUI(){
     if(box) box.style.display=visible?"block":"none";
     const cfg=cvLoadPrivateCfg();
     document.querySelectorAll('input[name="cvConnectMode"]').forEach(r=>{ r.checked=(r.value===cfg.mode); });
+    const pm=el("cvPrivateModel");
+    if(pm) pm.value=String(safeStorage.get(CV_KEY_LOCAL_MODEL)||"");   /* 与共用模型名镜像 */
     const fields={cvStrataBase:cfg.strataBase,cvStrataKey:cfg.strataKey,cvComfyBase:cfg.comfyBase,cvComfyToken:cfg.comfyToken};
     const unlocked=(cfg.mode==="private");   /* 仅私有模式解锁四个输入框 */
     Object.keys(fields).forEach(id=>{ const n=el(id); if(!n) return; n.disabled=!unlocked; if(n.value!==fields[id]) n.value=fields[id]; });
@@ -3324,6 +3327,12 @@ function cvBindPrivateUI(){
             const box=el("cvPrivateTools"); if(box) box.open=(r.value==="private");
             setStatus("本机接入方式已切换为「"+(r.value==="private"?"私有算力通外网":"本机/局域网")+"」，立即生效","ok");
         });
+    });
+    const pmEl=el("cvPrivateModel");
+    if(pmEl) pmEl.addEventListener("input",()=>{
+        const v=pmEl.value.trim();
+        try{ safeStorage.set(CV_KEY_LOCAL_MODEL,v); }catch(e){}
+        const other=el("cvLocalModel"); if(other && other.value!==pmEl.value) other.value=pmEl.value;
     });
     const fieldMap={cvStrataBase:"strataBase",cvStrataKey:"strataKey",cvComfyBase:"comfyBase",cvComfyToken:"comfyToken"};
     Object.keys(fieldMap).forEach(id=>{
@@ -7512,7 +7521,9 @@ async function initUI(){
             try{
                 const b=cvNormBase(safeStorage.get(CV_KEY_LOCAL_BASE));
                 const bin=el("cvLocalBaseInput"); if(b&&bin) bin.value=b;
-                const min=el("cvLocalModel"); if(min) min.value=String(safeStorage.get(CV_KEY_LOCAL_MODEL)||"");
+                const mdl=String(safeStorage.get(CV_KEY_LOCAL_MODEL)||"");
+                const min=el("cvLocalModel"); if(min) min.value=mdl;
+                const pmin=el("cvPrivateModel"); if(pmin) pmin.value=mdl;
                 renderApiInfo(); refreshOpenModelSelects(); refreshOpenWfSelects();
                 cvRenderBaseList(b); cvScanLocal(false);
             }catch(e){}

@@ -847,6 +847,7 @@ body.resizing,body.resizing *{user-select:none!important;cursor:inherit!importan
                         <div class="ed-private-body">
                             <div class="ed-private-row"><label for="edStrataBase">Strata BaseURL（必填 · 大模型接口）</label><input type="text" id="edStrataBase" spellcheck="false" placeholder="https://your-domain.example/strata"></div>
                             <div class="ed-private-row"><label for="edStrataKey">Strata API Key（选填）</label><input type="password" id="edStrataKey" spellcheck="false" placeholder="留空则不发送 Authorization 头"></div>
+                            <div class="ed-private-row"><label for="edPrivateModel">模型名（选填）</label><input type="text" id="edPrivateModel" spellcheck="false" placeholder="留空 = 服务默认；填 Strata / llama-server 真实加载的模型名"></div>
                             <div class="ed-private-row"><label for="edComfyBase">ComfyUI BaseURL（选填 · 剪辑台不涉及生图）</label><input type="text" id="edComfyBase" spellcheck="false" placeholder="https://your-domain.example/comfyui"></div>
                             <div class="ed-private-row"><label for="edComfyToken">ComfyUI Access Token（选填）</label><input type="password" id="edComfyToken" spellcheck="false" placeholder="留空则不发送 Authorization 头"></div>
                             <div class="ed-private-actions"><button type="button" class="mini-btn red" id="edClearPrivateBtn" title="清空四项配置并回到本机/局域网模式；不影响下方本机地址清单">清空配置</button>
@@ -2520,6 +2521,8 @@ function edApplyPrivateUI(){
     if(box) box.style.display=priv?"block":"none";
     if(conn) conn.style.display=priv?"none":"flex";
     document.querySelectorAll('input[name="edConnectMode"]').forEach(r=>{ r.checked=(r.value===cfg.mode); });
+    const pm=$("edPrivateModel");
+    if(pm) pm.value=String(safeStorage.get(ED_KEY_LOCAL_MODEL)||"");   /* 与共用模型名镜像 */
     const fields={edStrataBase:cfg.strataBase,edStrataKey:cfg.strataKey,edComfyBase:cfg.comfyBase,edComfyToken:cfg.comfyToken};
     Object.keys(fields).forEach(id=>{ const n=$(id); if(!n) return; n.value=fields[id]; n.disabled=!priv; });
     const key=$("edLlamaKey"), base=$("edLocalBaseInput"), model=$("edLocalModel");
@@ -2545,6 +2548,16 @@ function edBindLocalUI(){
         inpModel.value=String(safeStorage.get(ED_KEY_LOCAL_MODEL)||"");
         const save=()=>{ try{ safeStorage.set(ED_KEY_LOCAL_MODEL,inpModel.value.trim()); }catch(e){} };
         inpModel.addEventListener("input",save); inpModel.addEventListener("change",save);
+    }
+    /* 私有算力区模型名框：与普通模型名框共用 ED_KEY_LOCAL_MODEL，双向同步 */
+    const pmInp=$("edPrivateModel");
+    if(pmInp){
+        pmInp.value=String(safeStorage.get(ED_KEY_LOCAL_MODEL)||"");
+        const save=()=>{
+            try{ safeStorage.set(ED_KEY_LOCAL_MODEL,pmInp.value.trim()); }catch(e){}
+            if(inpModel && inpModel.value!==pmInp.value) inpModel.value=pmInp.value;
+        };
+        pmInp.addEventListener("input",save); pmInp.addEventListener("change",save);
     }
     const autoBtn=$("edAutoBtn"); if(autoBtn) autoBtn.addEventListener("click",async()=>{ autoBtn.disabled=true; try{ await edAutoConnectLlm(); }finally{ autoBtn.disabled=false; } });
     const clearBtn=$("edClearLocalBtn"); if(clearBtn) clearBtn.addEventListener("click",()=>{
@@ -2593,7 +2606,9 @@ function edBindLocalUI(){
             const b=edNormBase(safeStorage.get(ED_KEY_LOCAL_BASE));
             if(inpBase&&b) inpBase.value=b;
             if(inpKey) inpKey.value=String(safeStorage.get(ED_KEY_LLAMA)||"");
-            if(inpModel) inpModel.value=String(safeStorage.get(ED_KEY_LOCAL_MODEL)||"");
+            const mdl=String(safeStorage.get(ED_KEY_LOCAL_MODEL)||"");
+            if(inpModel) inpModel.value=mdl;
+            const pmInp=$("edPrivateModel"); if(pmInp) pmInp.value=mdl;
             edRenderBaseList();
             if(state.compute==="local") edApplyPrivateUI();
         }catch(e){}

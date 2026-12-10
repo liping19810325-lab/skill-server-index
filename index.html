@@ -561,6 +561,7 @@
                     <div class="mf-private-body">
                         <div class="mf-private-row"><label for="mfStrataBase">Strata BaseURL（必填）</label><input type="text" id="mfStrataBase" spellcheck="false" placeholder="https://your-domain.example/strata"></div>
                         <div class="mf-private-row"><label for="mfStrataKey">Strata API Key（选填）</label><input type="password" id="mfStrataKey" spellcheck="false" placeholder="留空则不发送 Authorization 头"></div>
+                        <div class="mf-private-row"><label for="mfPrivateModel">模型名称（选填）</label><input type="text" id="mfPrivateModel" spellcheck="false" placeholder="留空 = local；填 Strata / llama-server 真实加载的模型名"></div>
                         <div class="mf-private-row"><label for="mfComfyBase">ComfyUI BaseURL（必填）</label><input type="text" id="mfComfyBase" spellcheck="false" placeholder="https://your-domain.example/comfyui"></div>
                         <div class="mf-private-row"><label for="mfComfyToken">ComfyUI Access Token（选填）</label><input type="password" id="mfComfyToken" spellcheck="false" placeholder="留空则不发送 Authorization 头"></div>
                         <div class="mf-private-actions">
@@ -588,7 +589,7 @@
                         <button type="button" class="local-conn-btn" id="autoDetectBtn" title="保存上方手填地址，并扫描常见端口自动接通本机正在运行的大模型服务">⚡ 自动接通</button>
                     </div>
                     <div class="local-conn-row mf-llama-key-row">
-                        <label for="mfLlamaKey">Llama-server API Key（选填）</label>
+                        <label for="mfLlamaKey">API Key（选填）</label>
                         <input type="password" id="mfLlamaKey" spellcheck="false" placeholder="留空则不携带 Bearer 鉴权头">
                         <button type="button" class="local-conn-btn" id="mfClearLlamaBtn" title="清空上方服务地址与 Llama-server API Key（不影响已保存的本机地址清单）">清空配置</button>
                     </div>
@@ -1340,6 +1341,17 @@ const delApiProfileBtn = document.getElementById("delApiProfileBtn");
 const inpLocalModel = document.getElementById("localModel");
 const localModelRow = document.getElementById("localModelRow");
 let localModelName = safeStorage.get("manflows_local_model") || "";
+/* 模型名统一赋值入口：内存 + localStorage + 上方/私有区两个输入框三处同步。
+   无论来自手动填写、总控台同步、本机探测还是桥接校正，都走这里，杜绝某处漏改导致模型名丢失。 */
+function mfSetLocalModel(v){
+    const s = String(v == null ? "" : v).trim();
+    localModelName = s;
+    try{ safeStorage.set("manflows_local_model", s); }catch(e){}
+    if(inpLocalModel && inpLocalModel.value !== s) inpLocalModel.value = s;
+    const pm = document.getElementById("mfPrivateModel");
+    if(pm && pm.value !== s) pm.value = s;
+    return s;
+}
 
 const HELP_HTML = `
 <h2>漫流AI漫剧创作台 使用帮助</h2>
@@ -1590,7 +1602,7 @@ function mfInitComputeSync(){
             const baseEl = mfEl("localBaseInput");
             if(nb && baseEl) baseEl.value = nb;
             const nm = safeStorage.get("manflows_local_model") || "";
-            if(nm && inpLocalModel){ inpLocalModel.value = nm; localModelName = nm; }
+            if(nm) mfSetLocalModel(nm);
             if(typeof loadApiProfiles === "function") loadApiProfiles();   /* 内部会重建 apiProfiles / currentProfileId 并回填输入框 */
             /* 算力中心默认档位：自动化弹窗由 URL mfCompute 决定，不被覆盖；手动页跟随总控台 */
             const hint = safeStorage.get("mf_console_compute_hint") || "";
@@ -5853,8 +5865,8 @@ function mfBindLlamaKeyUI(){
         const save = ()=>{
             try{ safeStorage.set(STORAGE_KEY_LLAMA_KEY, inp.value.trim()); }catch(e){}
             mfSetLocalState(inp.value.trim()
-                ? "✓ 已填写 Llama-server API Key：本机与视觉接口请求将携带 Bearer 鉴权头"
-                : "✓ 已清空 Llama-server API Key：请求不再携带 Authorization 头", "ok");
+                ? "✓ 已填写 API Key：本机与视觉接口请求将携带 Bearer 鉴权头"
+                : "✓ 已清空 API Key：请求不再携带 Authorization 头", "ok");
         };
         inp.addEventListener("input", save);
         inp.addEventListener("change", save);
@@ -5894,6 +5906,9 @@ function mfApplyPrivateUI(){
     if(box) box.style.display = visible ? "block" : "none";
     const cfg = mfLoadPrivateCfg();
     document.querySelectorAll('input[name="mfComputeSubMode"]').forEach(r=>{ r.checked = (r.value === cfg.mode); });
+    /* 模型名与上方「本地模型名称」共用 manflows_local_model，两处互为镜像 */
+    const pmEl = document.getElementById("mfPrivateModel");
+    if(pmEl) pmEl.value = localModelName || safeStorage.get("manflows_local_model") || "";
     const fields = { mfStrataBase:cfg.strataBase, mfStrataKey:cfg.strataKey, mfComfyBase:cfg.comfyBase, mfComfyToken:cfg.comfyToken };
     const unlocked = (cfg.mode === "private");   /* 仅私有模式解锁四个输入框 */
     Object.keys(fields).forEach(id=>{
@@ -5914,6 +5929,11 @@ function mfBindPrivateUI(){
             append("ℹ️ 本机接入方式已切换为「" + (r.value === "private" ? "私有算力通外网" : "本机/局域网") + "」，立即生效", "tip");
         });
     });
+    /* 私有算力区的模型名框：与上方 inpLocalModel 共用 manflows_local_model，改一处两处同步 */
+    const pmEl = mfEl("mfPrivateModel");
+    if(pmEl){
+        pmEl.addEventListener("input", ()=>{ mfSetLocalModel(pmEl.value); });
+    }
     const fieldMap = { mfStrataBase:"strataBase", mfStrataKey:"strataKey", mfComfyBase:"comfyBase", mfComfyToken:"comfyToken" };
     Object.keys(fieldMap).forEach(id=>{
         const node = mfEl(id); if(!node) return;
@@ -6370,15 +6390,11 @@ function mfApplyLocalChoice(choice){
     const bridgeDefault = String(choice.defaultModel || "").trim();
     if(bridgeDefault && inpLocalModel){
         if(inpLocalModel.value.trim() !== bridgeDefault){
-            inpLocalModel.value = bridgeDefault;
-            localModelName = bridgeDefault;
-            safeStorage.set("manflows_local_model", bridgeDefault);
+            mfSetLocalModel(bridgeDefault);
             mfSetLocalState("✓ 已接通 · 模型已自动校正为 " + bridgeDefault, "ok");
         }
     } else if(choice.model && inpLocalModel && !inpLocalModel.value.trim()){
-        inpLocalModel.value = choice.model;
-        localModelName = choice.model;
-        safeStorage.set("manflows_local_model", choice.model);
+        mfSetLocalModel(choice.model);
     }
 }
 async function mfDetectLocal({ quiet=false } = {}){
@@ -8110,8 +8126,7 @@ async function sendMessage(autoSourceText) {
             const real = await mfResolveActiveModel(mfCurrentBase());
             if(real){
                 if(inpLocalModel && inpLocalModel.value.trim() !== real){
-                    inpLocalModel.value = real; localModelName = real;
-                    safeStorage.set("manflows_local_model", real);
+                    mfSetLocalModel(real);
                 }
             }
             // 视觉能力：桥接 /health 会带 vision 字段；直连上游没有就保持 null（走模型名兜底）
@@ -8242,9 +8257,7 @@ async function sendMessage(autoSourceText) {
             let fixed = "";
             try{ fixed = await mfResolveActiveModel(mfCurrentBase()); }catch(e){}
             if(fixed){
-                if(inpLocalModel) inpLocalModel.value = fixed;
-                localModelName = fixed;
-                safeStorage.set("manflows_local_model", fixed);
+                mfSetLocalModel(fixed);
                 const retry = Object.assign({}, bodyObj, { model: fixed });
                 append("ℹ️ 旧模型名已失效，已自动校正为 " + fixed + " 并重试", "tip");
                 response = await mfPost(fetchUrl, retry);
@@ -9291,10 +9304,7 @@ function initUI(){
     inpEndpoint.onchange = syncProfileToCurrent;
     inpKey.onchange = syncProfileToCurrent;
     inpModel.onchange = syncProfileToCurrent;
-    inpLocalModel.onchange = ()=>{
-        localModelName = inpLocalModel.value.trim();
-        safeStorage.set("manflows_local_model", localModelName);
-    };
+    inpLocalModel.onchange = ()=>{ mfSetLocalModel(inpLocalModel.value); };
     radioManflow.addEventListener("change", saveComputeMode);
     radioLocal.addEventListener("change", saveComputeMode);
     radioApi.addEventListener("change", saveComputeMode);
