@@ -540,6 +540,10 @@
                 <div class="local-hint fold-hint" id="manflowHint" style="display:none">
                     <span>ℹ️ <b>漫流算力（默认）正在接入中</b>：预置模型、扫码充值、积分与扣费系统即将开放，开放后不用配置、扫码充值即可直接使用。当前请切换到「本机算力」或「第三方API」。</span>
                 </div>
+                <div class="param-item" id="mfManflowModelRow" style="display:none">
+                    <label>模型名称（选填 · 漫流算力开放后使用）：</label>
+                    <input type="text" id="mfManflowModel" placeholder="与本机算力共用同一份模型名；填过或同步来的会自动记忆">
+                </div>
                 <div class="param-item" id="localModelRow">
                     <label>本地模型名称（可选）：</label>
                     <input type="text" id="localModel" placeholder="留空 = local；部分服务需填真实模型名">
@@ -1350,6 +1354,9 @@ function mfSetLocalModel(v){
     if(inpLocalModel && inpLocalModel.value !== s) inpLocalModel.value = s;
     const pm = document.getElementById("mfPrivateModel");
     if(pm && pm.value !== s) pm.value = s;
+    /* v29.10：漫流算力占位档的模型名框也镜像同一份值，切模式/同步后一致 */
+    const mm = document.getElementById("mfManflowModel");
+    if(mm && mm.value !== s) mm.value = s;
     return s;
 }
 
@@ -1542,6 +1549,8 @@ function applyComputeModePanels(){
     const isApi     = computeMode === "api";
     const isManflow = computeMode === "manflow";
     if(localModelRow) localModelRow.style.display = isLocal ? "flex" : "none";
+    const mfManflowRow = document.getElementById("mfManflowModelRow");
+    if(mfManflowRow) mfManflowRow.style.display = isManflow ? "flex" : "none";
     const vlState = document.getElementById("visionLoadState");
     if(vlState) vlState.style.display = isLocal ? "flex" : "none";
     const hint = document.getElementById("localComputeHint");
@@ -9311,6 +9320,11 @@ function initUI(){
     inpKey.onchange = syncProfileToCurrent;
     inpModel.onchange = syncProfileToCurrent;
     inpLocalModel.onchange = ()=>{ mfSetLocalModel(inpLocalModel.value); };
+    const mfManflowInp = document.getElementById("mfManflowModel");
+    if(mfManflowInp){
+        mfManflowInp.value = localModelName;
+        mfManflowInp.onchange = ()=>{ mfSetLocalModel(mfManflowInp.value); };
+    }
     radioManflow.addEventListener("change", saveComputeMode);
     radioLocal.addEventListener("change", saveComputeMode);
     radioApi.addEventListener("change", saveComputeMode);

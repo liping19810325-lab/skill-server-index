@@ -878,6 +878,8 @@ body.resizing,body.resizing *{user-select:none!important;cursor:inherit!importan
                     </div>
                 </div>
                 <div class="hint" id="edComputeHint" style="display:none"></div>
+                <div class="ed-conn-line" id="edManflowModelRow" style="display:none"><label for="edManflowModel">模型名（选填 · 漫流算力开放后使用）</label><input type="text" id="edManflowModel" spellcheck="false" placeholder="与本机算力共用同一份模型名；填过或同步来的会自动记忆"><span class="ed-btn-spacer" aria-hidden="true"></span></div>
+                <div class="ed-conn-line" id="edThirdModelRow" style="display:none"><label for="edThirdModel">模型名（选填 · 第三方API）</label><input type="text" id="edThirdModel" spellcheck="false" placeholder="与创作台第三方API共用模型名；填过或同步来的会自动记忆"><span class="ed-btn-spacer" aria-hidden="true"></span></div>
                 <div class="svc-dl-row" id="edComputeDlRow"><span>⬇ 下载本机服务（<b>点链接即直接下载</b>，勿用浏览器「另存为网页」；下载后文件名以 .command / .bat 结尾即正确，双击启动）：</span>
                     <a class="svc-dl" href="https://raw.githubusercontent.com/liping19810325-lab/skill-server-index/main/%E5%90%AF%E5%8A%A8%E6%9C%AC%E6%9C%BA%E6%9C%8D%E5%8A%A1.command" download target="_blank" rel="noopener">Mac 版 (.command)</a>
                     <a class="svc-dl" href="https://raw.githubusercontent.com/liping19810325-lab/skill-server-index/main/%E5%90%AF%E5%8A%A8%E6%9C%AC%E6%9C%BA%E6%9C%8D%E5%8A%A1.bat" download target="_blank" rel="noopener">Windows 版 (.bat)</a>
@@ -2376,6 +2378,15 @@ function edLocalModelName(){
     const n=$("edLocalModel"); if(n&&!n.disabled) return n.value.trim();
     return String(safeStorage.get(ED_KEY_LOCAL_MODEL)||"").trim();
 }
+/* v29.10：模型名统一赋值——本机/私有/漫流/第三方API 四个框共用 manflows_local_model，
+   任一框改动都写回同一份并镜像到其它框，保证切模式与「立即同步」后一致。 */
+function edSetLocalModel(v){
+    const s=String(v==null?"":v).trim();
+    try{ safeStorage.set(ED_KEY_LOCAL_MODEL,s); }catch(e){}
+    ["edLocalModel","edPrivateModel","edManflowModel","edThirdModel"].forEach(function(id){
+        const n=$(id); if(n && n.value!==s) n.value=s;
+    });
+}
 function edSetLocalState(msg,ok){
     const box=$("edLocalState"); if(!box) return;
     box.textContent=msg; box.style.color=ok===true?"#a7f3d0":(ok===false?"#fca5a5":"");
@@ -2546,19 +2557,23 @@ function edBindLocalUI(){
     }
     if(inpModel){
         inpModel.value=String(safeStorage.get(ED_KEY_LOCAL_MODEL)||"");
-        const save=()=>{ try{ safeStorage.set(ED_KEY_LOCAL_MODEL,inpModel.value.trim()); }catch(e){} };
-        inpModel.addEventListener("input",save); inpModel.addEventListener("change",save);
+        inpModel.addEventListener("input",()=>{ edSetLocalModel(inpModel.value); });
+        inpModel.addEventListener("change",()=>{ edSetLocalModel(inpModel.value); });
     }
     /* 私有算力区模型名框：与普通模型名框共用 ED_KEY_LOCAL_MODEL，双向同步 */
     const pmInp=$("edPrivateModel");
     if(pmInp){
         pmInp.value=String(safeStorage.get(ED_KEY_LOCAL_MODEL)||"");
-        const save=()=>{
-            try{ safeStorage.set(ED_KEY_LOCAL_MODEL,pmInp.value.trim()); }catch(e){}
-            if(inpModel && inpModel.value!==pmInp.value) inpModel.value=pmInp.value;
-        };
-        pmInp.addEventListener("input",save); pmInp.addEventListener("change",save);
+        pmInp.addEventListener("input",()=>{ edSetLocalModel(pmInp.value); });
+        pmInp.addEventListener("change",()=>{ edSetLocalModel(pmInp.value); });
     }
+    /* v29.10：漫流 / 第三方API 模型名框，同样共用一份值 */
+    ["edManflowModel","edThirdModel"].forEach(function(id){
+        const n=$(id); if(!n) return;
+        n.value=String(safeStorage.get(ED_KEY_LOCAL_MODEL)||"");
+        n.addEventListener("input",()=>{ edSetLocalModel(n.value); });
+        n.addEventListener("change",()=>{ edSetLocalModel(n.value); });
+    });
     const autoBtn=$("edAutoBtn"); if(autoBtn) autoBtn.addEventListener("click",async()=>{ autoBtn.disabled=true; try{ await edAutoConnectLlm(); }finally{ autoBtn.disabled=false; } });
     const clearBtn=$("edClearLocalBtn"); if(clearBtn) clearBtn.addEventListener("click",()=>{
         try{ safeStorage.remove(ED_KEY_LLAMA); safeStorage.remove(ED_KEY_LOCAL_BASE); safeStorage.remove(ED_KEY_LOCAL_MODEL); }catch(e){}
@@ -2597,7 +2612,7 @@ function edBindLocalUI(){
         if(e.key===ED_KEY_LOCAL_BASES||e.key===ED_KEY_LOCAL_BASES_REMOVED){ edRenderBaseList(); return; }
         if(!/^manflows_(local_base|local_model|llama_api_key|private_compute)$/.test(e.key)) return;
         if(e.key===ED_KEY_LLAMA && inpKey) inpKey.value=String(safeStorage.get(ED_KEY_LLAMA)||"");
-        if(e.key===ED_KEY_LOCAL_MODEL && inpModel) inpModel.value=String(safeStorage.get(ED_KEY_LOCAL_MODEL)||"");
+        if(e.key===ED_KEY_LOCAL_MODEL) edSetLocalModel(safeStorage.get(ED_KEY_LOCAL_MODEL)||"");
         if(state.compute==="local") edApplyPrivateUI();
     });
     /* 总控台算力中心「立即同步」后刷新输入框（自动化弹窗不整页刷新也要生效） */
@@ -2607,8 +2622,7 @@ function edBindLocalUI(){
             if(inpBase&&b) inpBase.value=b;
             if(inpKey) inpKey.value=String(safeStorage.get(ED_KEY_LLAMA)||"");
             const mdl=String(safeStorage.get(ED_KEY_LOCAL_MODEL)||"");
-            if(inpModel) inpModel.value=mdl;
-            const pmInp=$("edPrivateModel"); if(pmInp) pmInp.value=mdl;
+            edSetLocalModel(mdl);   /* v29.10：同步时本机/私有/漫流/第三方API 四个框一起更新 */
             edRenderBaseList();
             if(state.compute==="local") edApplyPrivateUI();
         }catch(e){}
@@ -2725,6 +2739,14 @@ function applyCompute(mode,silent,skipSave){
     $("edComputeHint").textContent=m==="manflow"
         ? "占位档，暂不可运行；请点「本机算力」或「第三方API」。本页档位与另两页独立。"
         : "";
+    /* v29.10：漫流/第三方API 模式各显示自己的模型名框，四个框镜像同一份值 */
+    const mfRow=$("edManflowModelRow"), thRow=$("edThirdModelRow");
+    if(mfRow) mfRow.style.display=(m==="manflow")?"flex":"none";
+    if(thRow) thRow.style.display=(m==="third_party")?"flex":"none";
+    const curMdl=String(safeStorage.get(ED_KEY_LOCAL_MODEL)||"");
+    const mfInp=$("edManflowModel"), thInp=$("edThirdModel");
+    if(mfInp && mfInp.value!==curMdl) mfInp.value=curMdl;
+    if(thInp && thInp.value!==curMdl) thInp.value=curMdl;
     setEdState("当前："+ED_COMPUTE_LABEL[m]+(m==="manflow"?" · 占位暂未开放":" · "+ac.label),m==="manflow"?"err":"");
     const im=$("aiIdeaMode"); if(im) im.textContent=ED_COMPUTE_LABEL[m];
     edApplyPrivateUI();   /* 本机算力档位显示手填网址 + API Key 配置块，其它档位隐藏 */

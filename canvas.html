@@ -445,7 +445,9 @@
                     <label><input type="radio" name="cvComputeMode" value="comfyui"> 本机算力</label>
                     <label><input type="radio" name="cvComputeMode" value="third_party"> 第三方API</label>
                 </div>
-                <div class="hint" id="cvComputeHint">三页算力档位各自独立：本页切档不会改动创作台 / AI 剪辑台，可同时用不同算力并行工作（同一网页的多个标签页仍同步）。本页内部两处联动：本栏 ↔ 生成节点「生成引擎」任意一处切换，另一处立即跟随。切本栏会把当前画布所有生成节点一起改（生成中的不打断）；在生成节点里单独改引擎只改那一个节点，其它节点仍可各自保留，新建生成节点默认跟随本栏。</div>
+                <div class="hint" id="cvComputeHint">三页算力档位各自独立：本页切档不会改动创作台 / AI 剪辑台，可同时用不同算力并行工作（同一网页的多个标签页仍同步）。本页内部两处联动：本栏 ↔ 生成节点「生成引擎」任意一处切换，另一处立即跟随。切本栏会把当前画布所有生成节点一起改（生成中的不打断）；在生成节点里单独改引擎只改这一个节点，其它节点仍可各自保留，新建生成节点默认跟随本栏。</div>
+                <div class="row" id="cvManflowModelRow" style="display:none"><label for="cvManflowModel">模型名（选填 · 漫流算力开放后使用）</label><input type="text" id="cvManflowModel" spellcheck="false" placeholder="与本机算力共用同一份模型名；填过或同步来的会自动记忆"></div>
+                <div class="row" id="cvThirdModelRow" style="display:none"><label for="cvThirdModel">模型名（选填 · 第三方API）</label><input type="text" id="cvThirdModel" spellcheck="false" placeholder="与创作台第三方API共用模型名；填过或同步来的会自动记忆"></div>
                 <div class="row cv-submode-row" id="cvSubModeRow" style="display:none">
                     <label>本机接入方式：</label>
                     <label><input type="radio" name="cvConnectMode" value="local" checked> 本机/局域网</label>
@@ -828,6 +830,14 @@ function cvSyncComputeUI(){
     if(r) r.checked = true;
     const st = el("cvComputeState");
     if(st) st.textContent = "当前全局：" + (CV_ENGINE_LABEL[e] || e);
+    /* v29.10：漫流/第三方API 模式各显示自己的模型名框，四个框镜像同一份值 */
+    const mfRow=el("cvManflowModelRow"), thRow=el("cvThirdModelRow");
+    if(mfRow) mfRow.style.display=(e==="manflow")?"flex":"none";
+    if(thRow) thRow.style.display=(e==="third_party")?"flex":"none";
+    const cur=String(safeStorage.get(CV_KEY_LOCAL_MODEL)||"");
+    const mfInp=el("cvManflowModel"), thInp=el("cvThirdModel");
+    if(mfInp && mfInp.value!==cur) mfInp.value=cur;
+    if(thInp && thInp.value!==cur) thInp.value=cur;
     cvApplyPrivateUI();
 }
 function cvBroadcastMode(mode){
@@ -3305,6 +3315,15 @@ function cvEnsurePrivateReady(kind){
     try{ setStatus(label+"为空，请求已阻止","err"); }catch(e){}
     return false;
 }
+/* v29.10：模型名统一赋值——本机/私有/漫流/第三方API 四个框共用 manflows_local_model，
+   任一框改动都写回同一份并镜像到其它框，保证切模式与「立即同步」后一致。 */
+function cvSetLocalModel(v){
+    const s=String(v==null?"":v).trim();
+    try{ safeStorage.set(CV_KEY_LOCAL_MODEL,s); }catch(e){}
+    ["cvLocalModel","cvPrivateModel","cvManflowModel","cvThirdModel"].forEach(function(id){
+        const n=el(id); if(n && n.value!==s) n.value=s;
+    });
+}
 function cvApplyPrivateUI(){
     const row=el("cvSubModeRow"), box=el("cvPrivateTools");
     const visible=(cvGlobalEngine()==="comfyui");
@@ -3329,11 +3348,7 @@ function cvBindPrivateUI(){
         });
     });
     const pmEl=el("cvPrivateModel");
-    if(pmEl) pmEl.addEventListener("input",()=>{
-        const v=pmEl.value.trim();
-        try{ safeStorage.set(CV_KEY_LOCAL_MODEL,v); }catch(e){}
-        const other=el("cvLocalModel"); if(other && other.value!==pmEl.value) other.value=pmEl.value;
-    });
+    if(pmEl) pmEl.addEventListener("input",()=>{ cvSetLocalModel(pmEl.value); });
     const fieldMap={cvStrataBase:"strataBase",cvStrataKey:"strataKey",cvComfyBase:"comfyBase",cvComfyToken:"comfyToken"};
     Object.keys(fieldMap).forEach(id=>{
         const node=el(id); if(!node) return;
@@ -7463,8 +7478,11 @@ async function initUI(){
         const cvModelInp=el("cvLocalModel");
         if(cvModelInp){
             cvModelInp.value=String(safeStorage.get(CV_KEY_LOCAL_MODEL)||"");
-            cvModelInp.addEventListener("input",()=>{ safeStorage.set(CV_KEY_LOCAL_MODEL,cvModelInp.value.trim()); });
+            cvModelInp.addEventListener("input",()=>{ cvSetLocalModel(cvModelInp.value); });
         }
+        ["cvManflowModel","cvThirdModel"].forEach(function(id){
+            const n=el(id); if(n) n.addEventListener("input",()=>{ cvSetLocalModel(n.value); });
+        });
         if(cvBaseInp){
             if(cvSaved) cvBaseInp.value=cvSaved;
             cvBaseInp.addEventListener("change",()=>{
@@ -7522,8 +7540,7 @@ async function initUI(){
                 const b=cvNormBase(safeStorage.get(CV_KEY_LOCAL_BASE));
                 const bin=el("cvLocalBaseInput"); if(b&&bin) bin.value=b;
                 const mdl=String(safeStorage.get(CV_KEY_LOCAL_MODEL)||"");
-                const min=el("cvLocalModel"); if(min) min.value=mdl;
-                const pmin=el("cvPrivateModel"); if(pmin) pmin.value=mdl;
+                cvSetLocalModel(mdl);   /* v29.10：同步时本机/私有/漫流/第三方API 四个框一起更新 */
                 renderApiInfo(); refreshOpenModelSelects(); refreshOpenWfSelects();
                 cvRenderBaseList(b); cvScanLocal(false);
             }catch(e){}
