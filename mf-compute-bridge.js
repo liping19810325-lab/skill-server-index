@@ -19,8 +19,12 @@
   var PAGE = /canvas(?:\.html)?$/i.test(location.pathname) ? "canvas"
     : /editor(?:\.html)?$/i.test(location.pathname) ? "editor" : "creative";
   var CLS = { creative: ".param-panel", canvas: "#cardCompute", editor: "#computeCard" }[PAGE];
+  /* v29.9：创作台不再用 !important 强制隐藏模型名/私有配置框。
+     这两块本就由创作台自己的逻辑（applyComputeModePanels / mfApplyPrivateUI）按当前档位显隐；
+     bridge 一刀切隐藏会把「本机算力」模式的模型名输入框也藏掉，导致用户没地方填模型名。
+     canvas / editor 隐藏规则保持原样，避免影响其独立的框布局。 */
   var HIDE = {
-    creative: ["#mfPrivateTools", "#mfSearchTools", "#apiConfigBlock", "#localModelRow"],
+    creative: ["#mfSearchTools", "#apiConfigBlock"],
     canvas: ["#cvPrivateTools", "#cvTools"],
     editor: ["#edPrivateTools", "#edConnBox"]
   }[PAGE];
@@ -119,9 +123,12 @@
   /* ---------- 总控台配置 → 三页原有 localStorage ---------- */
   function applyCfg(c) {
     var L = c.local || {}, S = c.search || {}, changed = false;
+    /* v29.9：同步即对齐总控台当下值——空值也要写回（清空旧值），
+       否则总控台把模型名/Key 改成空后，三网页仍残留上一次的旧值，
+       表现为「同步了但没变」。仅对首次从未配置过、且总控台也没给的情况跳过，避免误清空老用户手填。 */
     function put(k, v) {
       v = String(v == null ? "" : v);
-      if (v && ls(k) !== v) { ls(k, v); changed = true; }
+      if (ls(k) !== v) { ls(k, v); changed = true; }
     }
     put(K.base, L.base); put(K.model, L.model); put(K.llama, L.api_key);
     /* 总控台托管的本机地址标记：画布静默扫描据此避免覆盖用户统一配置的地址

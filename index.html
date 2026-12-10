@@ -1600,9 +1600,15 @@ function mfInitComputeSync(){
         try{
             const nb = safeStorage.get(STORAGE_KEY_LOCAL_BASE) || "";
             const baseEl = mfEl("localBaseInput");
-            if(nb && baseEl) baseEl.value = nb;
+            if(baseEl) baseEl.value = nb;   /* v29.9：空值也要回填，清掉总控台已清空的旧地址 */
+            /* v29.9：API Key 同步回填（之前漏了，导致总控台填的 Key 同步不到本机框） */
+            try{
+                const nk = safeStorage.get(STORAGE_KEY_LLAMA_KEY) || "";
+                const keyEl = document.getElementById("mfLlamaKey");
+                if(keyEl) keyEl.value = nk;
+            }catch(e){}
             const nm = safeStorage.get("manflows_local_model") || "";
-            if(nm) mfSetLocalModel(nm);
+            mfSetLocalModel(nm);   /* v29.9：空值也写回，清掉旧模型名 */
             if(typeof loadApiProfiles === "function") loadApiProfiles();   /* 内部会重建 apiProfiles / currentProfileId 并回填输入框 */
             /* 算力中心默认档位：自动化弹窗由 URL mfCompute 决定，不被覆盖；手动页跟随总控台 */
             const hint = safeStorage.get("mf_console_compute_hint") || "";
