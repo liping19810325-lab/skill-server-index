@@ -194,14 +194,37 @@
     }
   }
 
+  /* 总控台是否已配好至少一套可用算力（地址类必填项有值，或已有 API 配置） */
+  function consoleHasCompute(c) {
+    if (!c) return false;
+    var L = c.local || {}, P = (c.api_profiles || []);
+    return !!(L.base || L.private_base || P.length || (c.search && c.search.service));
+  }
+  /* 本网页是否已由用户手动配过算力（老用户：尊重其手动配置，不被同步覆盖、不跳转） */
+  function pageHasLocalCompute() {
+    var p = jread(K.priv) || {}, profiles = jread(K.profiles) || [];
+    return !!(ls(K.base) || p.strataBase || profiles.length);
+  }
+  function goConfigure() {
+    var url = dashboardUrl();
+    try { window.open(url, "_blank", "noopener,noreferrer"); }
+    catch (e) { location.href = url; }
+    try { showSyncTip("总控台还没配算力：已为你打开总控台，请在「算力中心」填好地址并选好档位后保存，再回来点「立即同步」。"); } catch (e) {}
+  }
+
   function syncCfg(force) {
     return getCfg().then(function (c) {
+      /* 总控台没有已保存配置：先看网页有没有老用户手动配置
+         - 网页已手动配好 → 迁移一份到总控台，不动页面（老用户零影响）
+         - 两边都没有 → 仅当用户主动点「立即同步」时才跳转总控台引导填写 */
       if (!c || !c.updated_at) {
         var migrated = localToPayload();
         if (migrated) return postCfg(migrated).then(function () { injectUI(); });
         injectUI();
+        if (force && !q.get("mfStage") && !pageHasLocalCompute()) goConfigure();
         return;
       }
+      /* 总控台有配置：按用户当下选中的档位/地址/Key/模型名同步过来 */
       var appliedKey = "mf_compute_applied";
       var last = sessionStorage.getItem(appliedKey) || "";
       var changed = applyCfg(c);
@@ -213,15 +236,35 @@
       if (versionChanged) {
         try { sessionStorage.setItem(appliedKey, String(c.updated_at)); } catch (e) {}
       }
-      /* ★ 自动化弹窗（URL 带 mfStage）绝不整页刷新：总控台对每阶段只下发一次 start，
+      /* ★ 自动化弹窗（URL 带 mfStage）绝不整页刷新、绝不跳转：总控台对每阶段只下发一次 start，
          reload 会清掉 mf-stage 的确认闸门 DOM，且不会再重发 start → 弹窗开着但闸门消失、
          剧本助手不加载、Strata 不跑。自动化页的算力档位/中转地址由 URL 参数下发
          （mfCompute / mfRelay），applyCfg 写入 localStorage + mfComputeSynced 事件已即时生效。 */
       if (q.get("mfStage")) return;
+      /* 总控台明确没配好算力（只有搜索地址之类）：主动同步且网页也没手动配 → 引导去总控台 */
+      if (force && !consoleHasCompute(c) && !pageHasLocalCompute()) { goConfigure(); return; }
       /* 手动网页：自动同步按版本变化刷新一次；用户主动点「立即同步」(force) 时无条件刷新，
          确保地址 / Key / 模型名输入框立即显示总控台当下选的值。 */
       if (versionChanged || force) setTimeout(function () { location.reload(); }, 260);
     }).catch(function (e) { injectUI(); console.warn("算力配置同步失败：", e); });
+  }
+
+  /* 顶部轻提示（不打断创作，几秒后淡出） */
+  function showSyncTip(msg) {
+    var tip = document.getElementById("mfSyncTip");
+    if (!tip) {
+      tip = document.createElement("div");
+      tip.id = "mfSyncTip";
+      tip.style.cssText = "position:fixed;left:50%;top:18px;transform:translateX(-50%);z-index:99999;" +
+        "max-width:min(560px,90vw);padding:10px 16px;border-radius:8px;background:var(--card,#1d2b3a);" +
+        "color:var(--foreground,#e6f1fb);border:1px solid var(--border,#3b7c9e);font-size:12px;line-height:1.6;" +
+        "box-shadow:0 6px 20px rgba(0,0,0,.25)";
+      document.body.appendChild(tip);
+    }
+    tip.textContent = msg;
+    tip.style.display = "block";
+    clearTimeout(tip._t);
+    tip._t = setTimeout(function () { tip.style.display = "none"; }, 7000);
   }
 
   /* ---------- 总控台 ⇄ 剪辑台：拉取已完成任务的视频（按集/场/镜排序） ---------- */

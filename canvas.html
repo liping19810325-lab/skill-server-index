@@ -468,6 +468,7 @@
                         <div class="api-box" id="apiInfo">读取中…</div>
                         <div class="row" style="margin-top:8px"><label>本机大模型（提示词节点自动拆分遇到识别困难时的兜底用）</label></div>
                         <div class="row"><input type="text" id="cvLocalBaseInput" spellcheck="false" placeholder="手动填写本机地址，如 http://127.0.0.1:8080；填好点「自动接通」即保存"></div>
+                        <div class="row"><label for="cvLocalModel">模型名（选填 · 留空自动探测 / 用服务默认）</label><input type="text" id="cvLocalModel" spellcheck="false" placeholder="如 qwen3.8-flash / local；填过或同步来的会记忆在本机浏览器"></div>
                         <div class="row cv-llama-key-row"><label for="cvLlamaKey">Llama-server API Key（选填）</label><input type="password" id="cvLlamaKey" spellcheck="false" placeholder="留空则不携带 Bearer 鉴权头"><button class="mini-btn gray" id="cvClearLlamaBtn" title="清空地址与密钥（不影响已保存的本机地址清单）">清空配置</button></div>
                         <div class="cv-llama-key-hint" style="display:none">服务地址必填；支持局域网 http://192.168.x.x:8080 与 Cloudflare HTTPS 隧道 https://xxx.manflows.com。填入密钥后，本机大模型接口与自动接通检测自动带 Authorization: Bearer 密钥。</div>
                         <div class="row"><button class="mini-btn green" id="localLlmAutoBtn">⚡ 自动接通</button><span class="kv" id="localLlmState">尚未接通</span></div>
@@ -7449,6 +7450,12 @@ async function initUI(){
         /* 本机地址清单：手填输入框 + 下拉切换 + 删除（与创作台共用同一份） */
         const cvBaseInp=el("cvLocalBaseInput"), cvBaseSel=el("cvLocalBaseSelect"), cvDelBtn=el("cvDelLocalBaseBtn");
         const cvSaved=cvNormBase(safeStorage.get(CV_KEY_LOCAL_BASE));
+        /* 模型名输入框：回填已记忆值，用户输入即写回共用键（同步来的模型名也会显示在这里） */
+        const cvModelInp=el("cvLocalModel");
+        if(cvModelInp){
+            cvModelInp.value=String(safeStorage.get(CV_KEY_LOCAL_MODEL)||"");
+            cvModelInp.addEventListener("input",()=>{ safeStorage.set(CV_KEY_LOCAL_MODEL,cvModelInp.value.trim()); });
+        }
         if(cvBaseInp){
             if(cvSaved) cvBaseInp.value=cvSaved;
             cvBaseInp.addEventListener("change",()=>{
@@ -7505,6 +7512,7 @@ async function initUI(){
             try{
                 const b=cvNormBase(safeStorage.get(CV_KEY_LOCAL_BASE));
                 const bin=el("cvLocalBaseInput"); if(b&&bin) bin.value=b;
+                const min=el("cvLocalModel"); if(min) min.value=String(safeStorage.get(CV_KEY_LOCAL_MODEL)||"");
                 renderApiInfo(); refreshOpenModelSelects(); refreshOpenWfSelects();
                 cvRenderBaseList(b); cvScanLocal(false);
             }catch(e){}
