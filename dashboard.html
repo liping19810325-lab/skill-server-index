@@ -3382,7 +3382,7 @@ $('wcReset').onclick=function(){
 /* ---------- 统一预设库：看板事件 + 保存 ---------- */
 $('libBoard').addEventListener('click',function(e){
   var add=e.target.closest('.libAdd');
-  if(add){libNewForm(add.getAttribute('data-use'));return;}
+  if(add){libNewForm(add.getAttribute('data-libadd')||add.getAttribute('data-use'));return;}
   var ed=e.target.closest('[data-libedit]');
   if(ed){libEditForm(ed.getAttribute('data-libedit'));return;}
   var dl=e.target.closest('[data-libdel]');
