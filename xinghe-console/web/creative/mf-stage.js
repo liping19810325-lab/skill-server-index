@@ -383,16 +383,6 @@
       + 'if(typeof mfTurnSnapshot!=="undefined")mfTurnSnapshot=null;'
       + 'if(typeof mfTurnCmd!=="undefined")mfTurnCmd="";'
       + 'if(typeof mfSkillPendingCmd!=="undefined")mfSkillPendingCmd=null;'
-      /* ★ v21 双保险：mfnew=1 已从源头保证新会话；这里在闸门弹出前再强制清一次
-         吐字窗口/正文/全文锚点，杜绝任何「上一阶段第143集剧本正文」残留被当作续写上下文。
-         只对自动化页生效（本脚本仅 mfStage 页加载），手动网页零影响。 */
-      + 'if(typeof chatBox!=="undefined"&&chatBox){chatBox.innerHTML="";}'
-      + 'if(typeof fullAiText!=="undefined")fullAiText="";'
-      + 'if(typeof mfDailyAiText!=="undefined")mfDailyAiText="";'
-      + 'if(typeof aiMsgDom!=="undefined")aiMsgDom=null;'
-      + 'if(typeof baseMsgDom!=="undefined")baseMsgDom=null;'
-      + 'if(typeof mfWasGenerating!=="undefined")mfWasGenerating=false;'
-      + 'if(typeof mfInterruptReason!=="undefined")mfInterruptReason="";'
       + '}catch(e){console.error("mf clean state:",e);}';
     callPage(expr);
   }
@@ -683,7 +673,38 @@
     return true;
   }
 
+  /* ★ v21.1：只清「新建的下一步网页」吐字窗口里的上一步残留内容。
+     背景：三个创作台同在 www.manflows.com 同源，共享 localStorage(manflows_live_session)。
+     阶段①写剧本/暂停后，其吐字窗口正文（.msg.ai 节点）被 restoreLiveSession() 恢复进
+     阶段②③新网页 → 模型把它当"已写正文/上文"，从上次写到的集号（如第143集）续写并死循环。
+     ★ 只清吐字窗口残留，其它一律不动：
+       - 只清 chatBox 里的 .msg.ai 节点 + fullAiText 引用（让"已写集号"扫描归零、新网页从零开始）；
+       - 不动 fileStore（素材仍由 prepareAndRun→attachTxt 明确载入）；
+       - 不动算力/API/地址/画风/历史产物等任何全局配置；
+       - 阶段①完全跳过（stage>1 才清）——阶段①在同一页面内分批续写150集，绝不能清吐字窗口。
+     时序：index.html 的 initUI()(restoreLiveSession) 在本脚本加载前已执行，残留此时已恢复，
+     boot() 里清正好覆盖它；放在 boot 最开头、闸门弹出前完成。 */
+  function clearInheritedChat() {
+    if (stage <= 1 || !isText) return;
+    var expr = 'try{'
+      + 'if(typeof chatBox!=="undefined"&&chatBox){'
+      +   'var _ai=chatBox.querySelectorAll(".msg.ai");'
+      +   'for(var _i=0;_i<_ai.length;_i++){try{_ai[_i].remove();}catch(e){}}'
+      + '}'
+      + 'if(typeof fullAiText!=="undefined")fullAiText="";'
+      + 'if(typeof aiMsgDom!=="undefined")aiMsgDom=null;'
+      + 'if(typeof baseMsgDom!=="undefined")baseMsgDom=null;'
+      /* 续写锚点与吐字窗口同属上一阶段的现场残留：不清则 isAutoContinue=true，
+         阶段③会被当成"从第143集续写分镜"→ 死循环。只在新网页(stage>1)清。 */
+      + 'if(typeof mfAutoContinue!=="undefined")mfAutoContinue=null;'
+      + 'if(typeof mfScriptGoal!=="undefined")mfScriptGoal=null;'
+      + 'if(typeof mfWasGenerating!=="undefined")mfWasGenerating=false;'
+      + '}catch(e){console.error("mf clear inherited chat:",e);}';
+    callPage(expr);
+  }
+
   function boot() {
+    clearInheritedChat();   /* ★ v21.1：仅阶段②③新建网页清吐字窗口残留，阶段①不动 */
     css(); buildBar(); ensureCanvasAuto();
     var want = normalizeMode(qs.get("mfCompute"));
     if (want) applyMode(want);
