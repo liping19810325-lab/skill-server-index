@@ -3647,7 +3647,15 @@ var StageConductor=(function(){
        留空则不下发 → 网页退回直连（A 方案），手动用户永远零影响。
        前端同源后即使不走中转，Strata 也能因 CORS 命中而正常停止。 */
     var relay='';try{relay=String((webCfg&&webCfg.search&&webCfg.search.service)||'').trim().replace(/\/+$/,'');}catch(e){}
-    var u=base+'?mfStage='+s.n+'&mfRun='+encodeURIComponent(S.runId)
+    /* ★ v21：每个自动化阶段都必须是「全新会话」。三个创作台同在 www.manflows.com 同源，
+       共享同一把 localStorage(manflows_live_session)。阶段①写到第143集暂停/完成后，
+       现场快照(吐字窗口 chatHtml、fullAiText、续写锚点 mfAutoContinue={from:143}、fileStore)
+       被保存；阶段②③打开时 restoreLiveSession() 无差别恢复 → 吐字窗口残留整季剧本，
+       续写锚点指向143集 → 分镜技能从第143集续写并死循环。
+       mfnew=1 是 index.html 已有的「新标签页自清现场」机制：顶层清空 live_session +
+       restoreLiveSession() 直接 return。这里给每一阶段(递归)都带上，确保三网页各自全新。
+       （素材仍由 prepareAndRun→attachTxt 把阶段①正文明确载入「+载入文件TXT」，不靠残留。） */
+    var u=base+'?mfnew=1&mfStage='+s.n+'&mfRun='+encodeURIComponent(S.runId)
       +'&mfFrom=xinghe&mfApi='+encodeURIComponent(SITE_ORIGIN)
       +'&mfBase='+encodeURIComponent(apiRoot)+'&mfCid='+encodeURIComponent(clientToken)
       +'&mfConsole='+encodeURIComponent(SITE_ORIGIN)

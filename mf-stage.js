@@ -383,6 +383,16 @@
       + 'if(typeof mfTurnSnapshot!=="undefined")mfTurnSnapshot=null;'
       + 'if(typeof mfTurnCmd!=="undefined")mfTurnCmd="";'
       + 'if(typeof mfSkillPendingCmd!=="undefined")mfSkillPendingCmd=null;'
+      /* ★ v21 双保险：mfnew=1 已从源头保证新会话；这里在闸门弹出前再强制清一次
+         吐字窗口/正文/全文锚点，杜绝任何「上一阶段第143集剧本正文」残留被当作续写上下文。
+         只对自动化页生效（本脚本仅 mfStage 页加载），手动网页零影响。 */
+      + 'if(typeof chatBox!=="undefined"&&chatBox){chatBox.innerHTML="";}'
+      + 'if(typeof fullAiText!=="undefined")fullAiText="";'
+      + 'if(typeof mfDailyAiText!=="undefined")mfDailyAiText="";'
+      + 'if(typeof aiMsgDom!=="undefined")aiMsgDom=null;'
+      + 'if(typeof baseMsgDom!=="undefined")baseMsgDom=null;'
+      + 'if(typeof mfWasGenerating!=="undefined")mfWasGenerating=false;'
+      + 'if(typeof mfInterruptReason!=="undefined")mfInterruptReason="";'
       + '}catch(e){console.error("mf clean state:",e);}';
     callPage(expr);
   }
