@@ -2446,7 +2446,7 @@ async function edProbeLlm(base){
     for(const p of ["/v1/models","/api/tags","/health"]){
         const ctrl=new AbortController(), timer=setTimeout(()=>ctrl.abort(),1400);
         try{
-            const res=await fetch(base+p,{method:"GET",signal:ctrl.signal,cache:"no-store",headers:edLocalModelAuth()});
+            const res=await fetch(edProxyUrl(base+p),{method:"GET",signal:ctrl.signal,cache:"no-store",headers:edLocalModelAuth()});
             if(!res.ok) continue;
             let data=null; try{ data=await res.json(); }catch(e){}
             let model="";
@@ -2594,16 +2594,22 @@ function edBindLocalUI(){
         edSetLocalState("✓ 已同步本机配置 "+saved0.replace(/^https?:\/\//i,"")+(m0?" · "+m0:""),true);
     }
 }
-/* 第三方 API 统一改走同源服务端代理，绕开浏览器跨域。
-   只有明确命中的云商 API 域名才代理；其余（本机、私有算力、ComfyUI、任何未知域名）一律原样直连。
-   本机转写、渲染、导出、素材读取等链路绝不受影响。新增云商只需在 ED_CLOUD_API_HOST 里加一段。 */
-const ED_CLOUD_API_HOST = /(^|\.)(tencentcloudmaas\.com|tencentmaas\.com|aliyuncs\.com|volces\.com|baidubce\.com|deepseek\.com|moonshot\.cn|bigmodel\.cn|minimax\.chat|minimaxi\.com|stepfun\.com|xf-yun\.com|baichuan-ai\.com|xiaomimimo\.com|openai\.com|anthropic\.com|googleapis\.com|x\.ai|mistral\.ai|cohere\.ai|openrouter\.ai|siliconflow\.cn|groq\.com|together\.xyz|fireworks\.ai)$/i;
+/* 算力地址按类型自动分流，绕开浏览器跨域（不再维护云商白名单）。
+   本机/局域网/IP/localhost/内网域名 → 直连（本机转写、渲染、导出、素材读取零影响）；
+   任意公网域名（云商、自建域名、Cloudflare 隧道、ngrok 等）→ 走同源代理。后端用同一套 SSRF 黑名单口径。 */
+function edIsProxyHost(h){
+    h = String(h||"").toLowerCase().replace(/^\[|\]$/g,"").replace(/\.$/,"");
+    if(!h) return false;
+    if(/^\d+\.\d+\.\d+\.\d+$/.test(h) || h.includes(":")) return false;
+    if(h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return false;
+    return true;
+}
 function edProxyUrl(u){
     const s = String(u || "");
     if(/^(data:|blob:|javascript:|\/)/i.test(s)) return s;
     try{
-        const h = new URL(s, location.href).hostname.toLowerCase();
-        if(ED_CLOUD_API_HOST.test(h)) return "/api/llm-proxy?target=" + encodeURIComponent(s);
+        const h = new URL(s, location.href).hostname;
+        if(edIsProxyHost(h)) return "/api/llm-proxy?target=" + encodeURIComponent(s);
     }catch(e){}
     return s;
 }

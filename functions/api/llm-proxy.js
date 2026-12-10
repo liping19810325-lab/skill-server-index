@@ -8,42 +8,32 @@
  *       服务器到服务器之间没有浏览器 CORS 限制。
  *
  * 特性：
- *   - 域名白名单（与前端三处 helper 的正则完全一致），拒绝开放代理滥用
- *   - 拒绝 IP 字面量 / localhost / 内网地址
- *   - Authorization 等鉴权头原样透传，代理不存储任何 Key
- *   - SSE 流式响应逐块透传、不缓冲（response.body 直接交给 new Response）
- *   - 仅允许本站/本地预览来源跨域，阻止第三方站点盗用
+ *   - SSRF 黑名单：拒绝 IP 字面量 / localhost / 内网域名 / 云元数据地址，其余公网域名一律放行。
+ *     与前端三处 helper（mfIsProxyHost / cvIsProxyHost / edIsProxyHost）同口径，
+ *     任何用户新增或更换公网算力来源（云商、自建域名、CF 隧道、ngrok）都自动生效。
+ *   - 仅允许本站 / 本地预览来源跨域，阻止第三方站点把本函数当公共跳板滥用。
+ *   - Authorization 等鉴权头原样透传，代理不存储任何 Key。
+ *   - 不跟随上游 3xx 跳转，避免绕过 SSRF 校验（redirect: manual）。
+ *   - SSE 流式响应逐块透传、不缓冲（response.body 直接交给 new Response）。
  *
  * 前端用法（三个页面已改好，无需再动）：
  *   fetch('/api/llm-proxy?target=' + encodeURIComponent(userApiUrl), {...})
- *   userApiUrl 仍是用户填的官方地址，Key 也照旧由用户填。
+ *   userApiUrl 仍是用户填的地址，Key 也照旧由用户填。
  */
-
-// 云商域名后缀白名单：命中"域名本身或其任意子域"才放行。
-// 与 index.html / editor.html / canvas.html 三处 CLOUD_API_HOST 正则逐项对齐。
-const ALLOWED_DOMAIN_SUFFIXES = [
-  // 云平台
-  'tencentcloudmaas.com', 'tencentmaas.com', 'aliyuncs.com', 'volces.com', 'baidubce.com',
-  // 模型原厂
-  'deepseek.com', 'moonshot.cn', 'bigmodel.cn', 'minimax.chat', 'minimaxi.com',
-  'stepfun.com', 'xf-yun.com', 'baichuan-ai.com', 'xiaomimimo.com',
-  // 海外原厂
-  'openai.com', 'anthropic.com', 'googleapis.com', 'x.ai', 'mistral.ai', 'cohere.ai',
-  // 聚合 / 路由
-  'openrouter.ai', 'siliconflow.cn', 'groq.com', 'together.xyz', 'fireworks.ai',
-];
 
 const MAX_BODY_BYTES = 20 * 1024 * 1024; // 20MB，与 Node 版保持一致
 
+// SSRF 黑名单：只拒绝"非公网域名"，其余域名放行。
+// 与前端 mfIsProxyHost/cvIsProxyHost/edIsProxyHost 口径完全一致。
 function isAllowedHost(hostname) {
-  const h = String(hostname || '').toLowerCase().replace(/\.$/, '');
+  const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
   if (!h) return false;
-  // IP 字面量（含 IPv4 / IPv6 方括号）与本机名一律拒绝
-  if (/^\d+\.\d+\.\d+\.\d+$/.test(h) || h.includes(':') || h === 'localhost' || h.endsWith('.localhost')) return false;
-  for (const suffix of ALLOWED_DOMAIN_SUFFIXES) {
-    if (h === suffix || h.endsWith('.' + suffix)) return true;
-  }
-  return false;
+  // IP 字面量（IPv4 / IPv6）一律拒绝：公网 IP 也拒绝，防止打内网/元数据地址
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(h) || h.includes(':')) return false;
+  // 本机名与常见内网域名后缀一律拒绝
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return false;
+  // 其余公网域名放行
+  return true;
 }
 
 function allowedOrigin(origin) {
@@ -101,7 +91,7 @@ export async function onRequest(context) {
     return json(400, { error: 'unsupported_protocol', detail: '仅支持 http/https' }, request);
   }
   if (!isAllowedHost(target.hostname)) {
-    return json(403, { error: 'host_not_allowed', detail: '目标域名不在白名单内：' + target.hostname }, request);
+    return json(403, { error: 'host_not_allowed', detail: '目标地址不允许代理（IP 字面量或本机/内网域名）：' + target.hostname }, request);
   }
 
   // 2) 请求体大小上限（读取前先看 Content-Length，超限早拒绝）
