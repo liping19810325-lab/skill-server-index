@@ -2870,6 +2870,16 @@ function pickSource(k){
   var det=cfgCache&&cfgCache.sources_detail&&cfgCache.sources_detail[k];
   if(det)fillConnectors(det);
 }
+/* 统一保存算力配置到 /api/compute/share：预设库 + 镜像一次写入，供 libSave 与底部「保存并生效」共用。
+   无论用户点哪个保存按钮，预设库都会落库，杜绝"填了 Preset 却只存了运行参数"导致刷新回退。 */
+function postComputeShare(){
+  var payload=libCollectPayload();
+  payload.compute_hint=webCfg.compute_hint||'local';
+  return fetch('/api/compute/share',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({payload:payload})})
+    .then(function(r){return r.json().then(function(x){if(!r.ok)throw new Error(x.detail||r.status);return x;});})
+    .then(function(){return loadWebCfg();});
+}
 function saveConfig(){
   var btn=$('dwSave');btn.disabled=true;
   var conn={
@@ -2892,8 +2902,12 @@ function saveConfig(){
   fetch('/config',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
     .then(function(r){return r.json().then(function(d){if(!r.ok)throw new Error(d.detail||r.status);return d;});})
     .then(function(d){
-      fillConfig(d);toast('已保存，新任务按新参数执行');
-      pushLog('CFG','参数已更新','warn');
+      fillConfig(d);
+      /* 底部「保存并生效」同时落预设库：用户不必记"要点页签内那个按钮" */
+      return postComputeShare().then(function(){
+        toast('已保存：运行参数与算力预设库均已生效');
+        pushLog('CFG','参数与算力预设库已更新','warn');
+      });
     })
     .catch(function(e){toast('保存失败：'+e.message);})
     .then(function(){btn.disabled=false;});
@@ -3410,13 +3424,7 @@ $('libBoard').addEventListener('click',function(e){
 });
 $('libSave').onclick=function(){
   var btn=this;btn.disabled=true;
-  var payload=libCollectPayload();
-  /* 保留三网页仍在用的档位标记；新看板不改它，避免影响网页内的档位切换 */
-  payload.compute_hint=webCfg.compute_hint||'local';
-  fetch('/api/compute/share',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({payload:payload})})
-    .then(function(r){return r.json().then(function(x){if(!r.ok)throw new Error(x.detail||r.status);return x;});})
-    .then(function(){return loadWebCfg();})
+  postComputeShare()
     .then(function(){btn.disabled=false;toast('预设库已保存：三网页与产线执行器同步生效');pushLog('CFG','算力预设库已保存','ok');})
     .catch(function(e){btn.disabled=false;toast('保存失败：'+e.message);});
 };
