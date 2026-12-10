@@ -163,7 +163,12 @@
 
   /* ---------- 面板：保留档位按钮，配置入口统一指到总控台 ---------- */
   function dashboardUrl() {
-    /* v1.1 安全：身份走同源 localStorage，不再塞进 URL，避免链接泄露被冒用 */
+    /* v1.1 安全：身份走同源 localStorage，不再塞进 URL，避免链接泄露被冒用。
+       v28：算力配置整合页已部署在 www.manflows.com（与三网页同源）。创作网页从这里打开总控台，
+       走同源 /dashboard 即可到达新版「算力中心」；API 仍走 BASE（后端 /control）。
+       仅当页面不在 www 域名（如后端副本域）时才回退到 BASE + /control/dashboard。 */
+    var here = (location.origin || "").replace(/\/+$/, "");
+    if (/^https?:\/\/www\.manflows\.(com|cn)$/i.test(here)) return here + "/dashboard?mfTab=webcfg";
     return BASE + "/dashboard?mfTab=webcfg";
   }
   function injectUI() {
