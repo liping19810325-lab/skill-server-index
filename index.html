@@ -5973,11 +5973,18 @@ function mfCurrentBase(){
     const typed = mfEl("localBaseInput") ? mfEl("localBaseInput").value : "";
     return mfNormalizeBase(typed) || mfNormalizeBase(safeStorage.get(STORAGE_KEY_LOCAL_BASE)) || LOCAL_DEFAULT_BASE;
 }
+/* 接口根地址：剥掉用户可能填在末尾的 /v1、/v1/chat/completions、/api/chat，
+   统一成不含版本段/路径的根，供主请求与探测请求拼接，杜绝 /v1/v1/ 重复。 */
+function mfApiRootBase(base){
+    let s = mfNormalizeBase(base) || LOCAL_DEFAULT_BASE;
+    s = s.replace(/\/v1\/chat\/completions$/i, "")
+         .replace(/\/api\/chat$/i, "")
+         .replace(/\/v\d+(?:\.\d+)?$/i, "")   /* 尾部 /v1 /v2 等版本段 */
+         .replace(/\/+$/, "");
+    return s;
+}
 function mfChatUrl(base){
-    const s = mfNormalizeBase(base) || LOCAL_DEFAULT_BASE;
-    if(/\/v1\/chat\/completions$/i.test(s)) return s;
-    if(/\/api\/chat$/i.test(s)) return s.replace(/\/api\/chat$/i, "/v1/chat/completions");
-    return s + "/v1/chat/completions";
+    return mfApiRootBase(base) + "/v1/chat/completions";
 }
 /* ===== 本机地址清单（手填保存 / 下拉选择 / 删除）=====
    · 清单存 localStorage，创作台与画布共用同一键 STORAGE_KEY_LOCAL_BASES；
@@ -6092,7 +6099,7 @@ function mfRemoveBase(base){
    浏览器残留的旧模型名就无法纠正 → 400 model not found → 文字出不来的连锁故障。
    所以两条路都试：先 /health(activeModel/defaultModel)，再 /v1/models 第一个 id。 */
 async function mfResolveActiveModel(base){
-    base = mfNormalizeBase(base);
+    base = mfApiRootBase(base);
     if(!base) return "";
     // ① 桥接 /health：优先 activeModel，其次 defaultModel
     /* 鉴权：本地模式带 Llama-server API Key，私有模式带 Strata Key；留空则完全不带 Authorization */
@@ -6134,6 +6141,7 @@ function mfFallbackBases(currentUrl){
     return out.filter(b => b && mfChatUrl(b) !== currentUrl).slice(0, 4);
 }
 async function mfProbeOne(base){
+    base = mfApiRootBase(base);
     // 依次试 OpenAI 兼容模型列表、Ollama 原生模型列表、llama.cpp 健康检查
     for(const p of ["/v1/models", "/api/tags", "/health"]){
         const ctrl = new AbortController();
@@ -8091,7 +8099,7 @@ async function sendMessage(autoSourceText) {
                 }
             }
             // 视觉能力：桥接 /health 会带 vision 字段；直连上游没有就保持 null（走模型名兜底）
-            const hr = await fetch(mfProxyUrl(mfCurrentBase() + "/health"), { cache:"no-store", headers:mfLocalModelAuth() });
+            const hr = await fetch(mfProxyUrl(mfApiRootBase(mfCurrentBase()) + "/health"), { cache:"no-store", headers:mfLocalModelAuth() });
             if(hr.ok){
                 const hd = await hr.json();
                 if(typeof hd.visionOfDefault === "boolean" || Array.isArray(hd.visionModels) || hd.visionStatus){
