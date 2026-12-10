@@ -720,27 +720,25 @@ async def agent_roles():
     return {"agno": AgentLayer.available(), "roles": AgentLayer.roles()}
 
 
+# 总控台页面已前端化：唯一入口是 www.manflows.com/dashboard（CF Pages 静态站，与三创作网页同源）。
+# 后端只保留 API 服务（/api/**、/config 等），不再托管 dashboard 页面。
+# 任何仍访问 /control/dashboard 或 /control/ 的老书签 / 历史链接，统一 302 到前端版，
+# 避免用户看到停留在旧版（网页算力配置）的后端副本而产生混淆。
+_FRONTEND_DASHBOARD = "https://www.manflows.com/dashboard"
+
+
 @app.get("/")
 async def root():
-    """根路径自动跳转到总控台（兼容 /control 与 /control/ 访问）。"""
-    return RedirectResponse(url=f"{_PATH_PREFIX}/dashboard")
+    """根路径直接跳到前端化总控台（兼容 /control 与 /control/ 访问）。"""
+    return RedirectResponse(url=_FRONTEND_DASHBOARD, status_code=302)
 
 
-@app.get("/dashboard", response_class=HTMLResponse)
-async def dashboard():
-    html = (Path(__file__).parent / "dashboard.html").read_text(encoding="utf-8")
-    token = str(config.security.auth_token or "")
-    if token:
-        inject = (
-            "<script>(function(){var t=" + json.dumps(token) + ";"
-            "var of=window.fetch;window.fetch=function(u,o){o=o||{};if(typeof u==='string'&&u.charAt(0)==='/')"
-            "{o.headers=Object.assign({},o.headers,{Authorization:'Bearer '+t});}return of(u,o);};"
-            "var OW=window.WebSocket;window.WebSocket=function(u,p){if(String(u).indexOf('/ws/tasks')>=0)"
-            "{u+=String(u).indexOf('?')>=0?'&token=':'?token=';u+=encodeURIComponent(t);}return new OW(u,p);};"
-            "window.XINGHE_TOKEN=t;})();</script>"
-        )
-        html = html.replace("<head>", "<head>" + inject, 1)
-    return HTMLResponse(html)
+@app.get("/dashboard")
+async def dashboard(request: Request):
+    """旧后端总控台页面已废弃，302 到前端版；保留 query（如 mfTab=webcfg）。"""
+    q = request.url.query
+    target = _FRONTEND_DASHBOARD + ("?" + q if q else "")
+    return RedirectResponse(url=target, status_code=302)
 
 
 # ---------------------------------------------------------------- 参数面板
