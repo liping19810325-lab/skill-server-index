@@ -2596,9 +2596,9 @@ $('sendBtn').onclick=function(){
          导致 frameSrc 不下发 mfRelay → 创作台直连 127.0.0.1 → 离开局域网就调不动家里机器。
          这里在开演前强制拉一次算力配置（含口令），带上公网中转地址再弹窗。 */
       var _startFlow=function(){
-        /* 只有从总控台提交任务，才启动五阶段全自动演出；手动打开网页不触发
+        /* 只有从总控台提交任务，才启动五阶段半自动演出；手动打开网页不触发
            ★ v20.1：把同步手势栈里开的占位窗交给编排器，阶段①用它导航，绕开拦截 */
-        try{StageConductor.begin(d.run_id,prompt,pack_id,seedWin);seedWin=null;}
+        try{StageConductor.begin(d.run_id,prompt,pack_id,seedWin,'semi');seedWin=null;}
         catch(e){
           try{if(seedWin&&!seedWin.closed)seedWin.close();}catch(e2){}
           pushLog('AUTO','演出编排启动失败：'+e.message,'bad');
@@ -3662,7 +3662,7 @@ function boot(){
   }
 }
 /* ============================================================
-   总控台 · 五阶段全自动舞台编排器（StageConductor）
+   总控台 · 五阶段舞台编排器（StageConductor，半自动/全自动共用，按 mode 隔离）
    ------------------------------------------------------------
    权责：总控台只做「收发指令 + 展示 + 持有唯一权威状态」；真实工作在三网页里。
    触发：仅 sendBtn 从总控台提交任务时 begin()；手动打开网页绝不触发。
@@ -3679,9 +3679,11 @@ var StageConductor=(function(){
     {n:4,app:'canvas',title:'④ 漫流导演画布 · 生图与生视频',sub:'资产→出图→结果图喂参考→出片',skill:'',skillKey:''},
     {n:5,app:'editor',title:'⑤ 漫流AI剪辑台 · 视频上轨道',sub:'镜头逐段进入时间线',skill:'',skillKey:''}
   ];
+  /* ★ mode：'semi'=半自动（每阶段手动确认，开窗带 mfnew=1 保持干净页）；
+     'auto'=全自动（规划中，占位；开窗不带 mfnew，行为不变）。两条线共用编排器但据此隔离。 */
   var S={active:false,runId:'',prompt:'',step:0,paused:false,stopped:false,
          startTs:0,pollTimer:null,dataCache:null,ready:false,childStage:0,
-         stageDone:false,advanceTimer:null,artifacts:{},started:{},compute:''};
+         stageDone:false,advanceTimer:null,artifacts:{},started:{},compute:'',mode:'semi'};
   /* 本次任务统一的算力档位：默认取总控台当前算力来源推断，绝不用不可运行的 manflow；
      任一网页手动切换后以子网页上报为准，后续阶段网页统一继承。 */
   function inferCompute(){
@@ -3728,7 +3730,7 @@ var StageConductor=(function(){
     if($('stageTop'))return;
     css();
     var top=document.createElement('div');top.id='stageTop';top.className='stageTop';
-    top.innerHTML='<div class="row"><b>⚙ 全自动演出 · 总控台总线</b>'
+    top.innerHTML='<div class="row"><b>⚙ 半自动演出 · 总控台总线</b>'
       +'<span class="run" id="stageRun"></span><span class="sp"></span>'
       +'<span class="run" id="stageClock"></span>'
       +'<span class="run" id="stageCompute">算力：读取中…</span>'
@@ -3886,7 +3888,7 @@ var StageConductor=(function(){
     if(S.advanceTimer){clearTimeout(S.advanceTimer);S.advanceTimer=null;}
     clearTimeout(S.autoGate);S.autoGate=null;
     post({type:'pause'});
-    pushLog('AUTO','全自动流程已暂停（阶段'+S.step+'）','warn');
+    pushLog('AUTO','流程已暂停（阶段'+S.step+'）','warn');
     if(fromConsole)toast('已暂停，可在网页里修改后点继续');
   }
   function resume(fromConsole){
@@ -3897,7 +3899,7 @@ var StageConductor=(function(){
     if(S.stageDone)scheduleAdvance(S.step>=4?1200:1600);
     /* 画布/剪辑台：恢复后重建兜底放行定时器 */
     if(!S.stageDone&&S.step>=4)armAutoGate(S.step);
-    pushLog('AUTO','全自动流程继续（阶段'+S.step+'）','ok');
+    pushLog('AUTO','流程继续（阶段'+S.step+'）','ok');
   }
   function stop(fromConsole){
     if(!S.active)return;
@@ -3916,7 +3918,7 @@ var StageConductor=(function(){
           body:JSON.stringify({all:true})}).catch(function(e){});
       }
     }catch(e){}
-    pushLog('AUTO','全自动流程已停止','bad');
+    pushLog('AUTO','流程已停止','bad');
     if(fromConsole)toast('已停止');
     setTimeout(exit,600);
   }
@@ -3993,6 +3995,10 @@ var StageConductor=(function(){
       +'&mfBase='+encodeURIComponent(apiRoot)+'&mfCid='+encodeURIComponent(clientToken)
       +'&mfConsole='+encodeURIComponent(SITE_ORIGIN)
       +'&mfCompute='+encodeURIComponent(S.compute||inferCompute())
+      /* ★ 模式隔离：半自动每阶段是「新建网页」，必须带 mfnew=1 让创作台自清上一页
+         残留（聊天/续写态/参考图/画风预选），否则上一步的自检/确认稿/指令回显会漏进新页吐字窗；
+         全自动模式（规划中）开窗不带此标记，行为不变。画布/剪辑台不认 mfnew，加了也无害。 */
+      +(S.mode==='semi'?'&mfnew=1':'')
       +(relay?'&mfRelay='+encodeURIComponent(relay):'');
     /* ★ v20：给每个阶段网页下发「下一阶段的完整 URL」，且逐级递归——
        阶段①窗带阶段②URL、阶段②窗带阶段③URL……这样每个创作台都能在用户点击
@@ -4087,9 +4093,11 @@ var StageConductor=(function(){
   /* 文本正文由原网页真实流式生成（见 mf-stage.js 遥控器 autoGenerate），
      总控台只代点按钮并把阶段①正文接力给阶段②③，不模拟吐字 */
 
-  function begin(runId,prompt,packId,seedWin){
+  function begin(runId,prompt,packId,seedWin,mode){
     if(!runId){try{if(seedWin&&!seedWin.closed)seedWin.close();}catch(e){}return;}
     S.seedWin=seedWin||null;
+    /* 模式维度：默认 semi（半自动）。全自动模式尚未实现，参数预留但不启用。 */
+    S.mode=(mode==='auto')?'auto':'semi';
     /* ★ 开新任务前无条件全局清场：历史残留的演出标签页（旧 runId，用户没在 Windows 上动过）
        必须先全部叫停，否则它们继续占着 Strata 生成、和新任务抢算力 → Failed to fetch。
        注意：seedWin 不在 S.wins 里，forceBroadcastStop 关旧窗时不会误伤它。 */
@@ -4104,7 +4112,7 @@ var StageConductor=(function(){
     clock();
     clearInterval(S.tickTimer);
     S.tickTimer=setInterval(function(){if(!S.active)return clearInterval(S.tickTimer);clock();},1000);
-    pushLog('AUTO','全自动演出启动 · 五阶段依次登台','ok');
+    pushLog('AUTO',(S.mode==='auto'?'全自动':'半自动')+'演出启动 · 五阶段依次登台','ok');
     openStep(1);
   }
 
