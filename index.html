@@ -386,6 +386,8 @@
         .msg .mf-ev-a { color: #93c5fd; }      /* 先出现的一处：蓝 */
         .msg .mf-ev-b { color: #fca5a5; }      /* 后出现的一处：红 */
         .msg .mf-ev-x { color: #fcd34d; }      /* 历史/其它证据：琥珀 */
+        /* 确认稿里推荐选项整行高亮：绿底+左边框+加粗。用 span 包裹不改 innerText，不污染产物抓取 */
+        .msg .mf-rec-line { display:block; background:var(--panel); border-left:3px solid var(--green); border-radius:0 6px 6px 0; padding:2px 8px; margin:3px 0; font-weight:700; color:var(--green); }
         /* 修改基准：双击吐字窗口某条 AI 回复即设为「后续修改所依据的原稿」，左侧色条 + 顶部标签标示 */
         .msg.ai.ai-base { border-left: 3px solid var(--blue); background: var(--panel); border-radius: 0 8px 8px 0; padding: 8px 12px; position: relative; }
         .msg.ai.ai-base::before { content: "📌 修改基准 · 后续指令将在此稿基础上修改"; display: block; font-size: 11px; color: var(--blue); margin-bottom: 4px; }
@@ -1210,6 +1212,9 @@ let mfResumeDom = null;
    旧的半截稿（buildMergedScriptText 取最后生成的一版），旧消息用伪元素标记「已替换」
    （伪元素不进 innerText，不会污染下载产物）。补完即停，不自动续写后续集。 */
 let mfFixEpisodeTarget = 0;
+/* 半截句确认稿选①「重写这一集 + 继续写后面集」：本轮走 isFixEpisode 重写这一集，
+   但不同于普通"补完即停"——补完替换后要放行自动续写、接着写后面的集。完成回调里消费一次。 */
+let mfQualityFixContinue = false;
 /* A方案：用户点「暂停」后置位，本轮断点续写补完半截后读它决定是否「停下等明确指令」
    （不清零则默认照旧自动续写下一批，保证刷新/网络中断的断点续写行为不变）。
    finally 里消费一次；用户重新点停止/清空/走跳过半截时清零。 */
@@ -2715,7 +2720,7 @@ function clearCurrentPage(){
     /* #15：清空本页=等同新建对话，断点续写态也必须清干净，否则清空后点「开始」会被旧续写锚点接管。
        （sendQueue 已由上方 stopGenerate() 清空；画幅是面板物理按钮的全局态，按最高优先级保留不动。） */
     mfResumeMode = false; mfResumeDom = null; mfResumeUserNote = "";
-    mfResumeHoldAfter = false; mfFixEpisodeTarget = 0; mfRewindPlan = null; mfLastUploadLoopDet = null;
+    mfResumeHoldAfter = false; mfFixEpisodeTarget = 0; mfQualityFixContinue = false; mfRewindPlan = null; mfLastUploadLoopDet = null;
     mfSkillPendingCmd = null;   /* 清空本页=放弃「先输后加载」的挂起指令 */
     mfProjectId = "";   /* 清空即开新项目：下次生成会新建一条历史产物，不覆盖旧项目 */
     mfArchives = []; mfRenderArchiveUI();   /* 归档列表随项目走：新项目不带旧剧的摘要 */
@@ -3958,7 +3963,18 @@ function mfFindEpisodeBlock(ep){
     }catch(e){}
     return String(found || "");
 }
-function mfFixEpisodeDirective(ep){
+function mfFixEpisodeDirective(ep, rewrite){
+    /* rewrite=半截句①「重写」：推倒半截稿、换写法重新完整写这一集（仍沿用剧名/设定/集号/画幅）；
+       默认（rewrite 假）=「补完」：从半截稿末尾无缝接续补齐，不推翻。 */
+    if(rewrite){
+        return "【单集重写·替换半截失败集（最高优先级）】\n"
+            + "用户要求把第 "+ep+" 集这一集推倒重写成完整正文，用它替换窗口里那一集写了一半的失败稿。\n"
+            + "0) 严格沿用上文已确立的《剧名》、世界观、人物设定、集号、画幅与大纲路线图；不重出大纲、不改剧名、不从第1集重写；\n"
+            + "1) 只输出第 "+ep+" 集这一集：以《剧名》第"+ep+"集：开头，以【第"+ep+"集完】单独收尾，满足技能规定的最低场次与成片时长；\n"
+            + "2) 下方「第"+ep+"集·失败半截稿」只供你了解这一集已推进的大致事件与人物状态，**不要沿用它的文字与写法**：换一种叙事角度、场景调度或台词设计，按大纲重新完整写这一集；情节落点仍要与前后集衔接，不要另起与全剧无关的情节；\n"
+            + "3) 严禁输出其它任何集（包括第 "+(ep+1)+" 集），严禁写「待续 / 是否继续写下一集」这类追问；本轮只交付这一集；\n"
+            + "4) 这是重写不是补标记——必须从集标题写到【第"+ep+"集完】的完整正文，不得只补一个结尾标记交差。";
+    }
     return "【单集补完·替换失败集（最高优先级）】\n"
         + "用户要求把第 "+ep+" 集这一集单独补写成完整正文，用它替换窗口里那一集写了一半的失败稿。\n"
         + "0) 严格沿用上文已确立的《剧名》、世界观、人物设定、集号、画幅与既有剧情；不重出大纲、不改剧名、不从第1集重写；\n"
@@ -4013,12 +4029,13 @@ function mfLoopAvoidPoints(det){
     }catch(e){}
     return out.slice(0,6);
 }
-/* 是否表达了「换线重写」意图（与 mfParseRewind 同源正则）：单独的 3 或「换线/换条线/另起一条线」等。
+/* 是否表达了「换线重写」意图（与 mfParseRewind 同源正则）：单独的 1（推荐项）或「换线/换条线/另起一条线」等。
+   ★数字 1 现为换线重写推荐项（原为 3）；2=有意重复、3=带防复读续写，走各自确认分支。
    ★用于「有换线意图但算不出起点」时给出明确提示，绝不静默降级成普通续写（那会重演已写集）。 */
 function mfHasRewindIntent(cmd){
     const s = String(cmd||"").trim();
     if(!s) return false;
-    if(/^[3３③三]$/.test(s)) return true;
+    if(/^[1１①一]$/.test(s)) return true;
     return /换线|换条线|换条故事线|另起(?:一条|一)?(?:线|剧情|故事)|改换(?:情节|剧情|故事)线/.test(s);
 }
 /* 是否属于「加载技能后要自动执行」的确认类指令：纯 1/2/3 选项，或明确的换线意图。
@@ -4074,15 +4091,15 @@ function mfRunPendingSkillCommand(){
     try{ sendMsgBtn.click(); }catch(e){ append("⚠️ 自动执行失败，请点「开始」重试。", "err"); }
 }
 /* 识别「换线重写」意图：返回 {from, to, note} 或 null。
-   支持：单独写「3」= 用检测到的最早重复集；「从第71集换线重写」「从第71集换条线重写到第74集」；
+   支持：单独写「1」= 用检测到的最早重复集（原为 3，现换线为推荐项①）；「从第71集换线重写」「从第71集换条线重写到第74集」；
    「从第71集换线重写：改成锦衣卫查案」等（冒号后作为用户方向 note）。 */
 function mfParseRewind(cmd, det){
     const s = String(cmd||"").trim();
     if(!s) return null;
     const span = mfLoopSpan(det);
-    const opt3 = /^[3３③三]$/.test(s);
+    const opt1 = /^[1１①一]$/.test(s);
     const hasRewind = /换线|换条线|换条故事线|另起(?:一条|一)?(?:线|剧情|故事)|改换(?:情节|剧情|故事)线/.test(s);
-    if(!opt3 && !hasRewind) return null;
+    if(!opt1 && !hasRewind) return null;
     let from = span ? span.from : 0, to = span ? span.to : 0;
     const mFrom = s.match(/(?:从|自)\s*第?\s*(\d+)\s*集/);
     if(mFrom){ const n=parseInt(mFrom[1],10); if(n>=1&&n<=500) from=n; }
@@ -4091,7 +4108,7 @@ function mfParseRewind(cmd, det){
     if(!(from>=1 && from<=500)) return null;
     if(!(to>=from && to<=500)) to = from;
     /* 用户给的方向：去掉选项数字/触发句后剩下的文字 */
-    let note = s.replace(/^[3３③三][\s，,。：:\-]*/, "").trim();
+    let note = s.replace(/^[1１①一][\s，,。：:\-]*/, "").trim();
     note = note.replace(/^(?:请|帮我)?(?:从|自)?\s*第?\s*\d+\s*集?\s*(?:换线|换条线|换条故事线|重新|重)?\s*(?:重写|重做|改写|写)?/i, "").trim();
     note = note.replace(/^[:：,，\s]+/, "").trim();
     return { from, to, note, avoid: mfLoopAvoidPoints(det) };
@@ -4208,17 +4225,25 @@ function mfHighlightLoopEvidence(node){
     if(!node) return node;
     try{
         const src = String(node.innerText || "");
-        if(src.indexOf("【") < 0) return node;
+        /* ★放宽早退：证据标题用【、推荐选项行用"（推荐）"，两者任一出现就继续排版。
+           半截句确认稿没有证据行、只有推荐行，旧逻辑会因找不到【 或证据标题而跳过高亮。 */
+        if(src.indexOf("【") < 0 && src.indexOf("（推荐）") < 0) return node;
         /* 先整体转义，剧本正文里的 < > & 一律按字面显示，避免注入 */
         const esc = src.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
         const headRe = /^【[^】\n]{1,28}】第[^\n]{0,40}场?$/gm;
-        if(!headRe.test(esc)) return node;
+        /* ★先处理推荐选项行（含"（推荐）"标记且以选项序号开头），整行套绿底高亮；
+           再处理证据标题行。两者都只改 span、innerText 逐字不变。 */
+        let out = esc.split("\n").map(line=>{
+            if(/^[\s·•]*①.*（推荐）/.test(line)) return '<span class="mf-rec-line">' + line + '</span>';
+            return line;
+        }).join("\n");
         headRe.lastIndex = 0;
-        node.innerHTML = esc.replace(headRe, (line)=>{
+        out = out.replace(headRe, (line)=>{
             const cls = /-A（|^【A（/.test(line) ? "mf-ev-a"
                       : (/-B（|^【B（/.test(line) ? "mf-ev-b" : "mf-ev-x");
             return '<span class="mf-ev-head ' + cls + '">' + line + '</span>';
         });
+        node.innerHTML = out;
     }catch(e){}
     return node;
 }
@@ -4243,21 +4268,42 @@ function mfOfferLoopHold(det){
         + "—— 疑似重复的原文（共 " + (occ.length || 1) + " 处）——\n" + occText + "\n\n"
         + "· 当前正文实际写到第 " + writtenMax + " 集" + (total ? " / 目标第 " + total + " 集" : "") + "；"
         + (range ? "原本准备接着写第 " + range.from + "–" + range.to + " 集。" : "本次任务已写到目标。") + "\n"
-        + "· 请判断：① 这是**有意设计的重复**（口头禅、反复玩梗、系列套路）——在指令框写「1」再点开始，照常续写下一集；"
-        + "② 确实是模型卡住了、想直接往下续——写「2」再点开始，我会带上防复读指令重续；\n"
-        + "③ 想从重复的起点换条线重写（推荐）——写「3」再点开始：我会从 " + spanText + " 起，"
+        + "· 请判断：① 从重复的起点换条线重写（推荐）——写「1」再点开始：我会从 " + spanText + " 起，"
         + "只把剧情路线图 + 起点前最后一集作上文（**导致复读的旧稿一律不喂给模型**），换全新事件重写这几集并替换旧稿，写完即停、再跑一次复读检测。"
         + "也可在指令框直接写「从第N集换线重写到第M集：改成XX去查案」，你给的方向最高优先级；起点集可改成任意集号。\n"
-        + "（留空直接点开始 = 按②带防复读指令续写。选①或②只写第 " + (range ? range.from : (writtenMax + 1)) + " 集及之后的新集，不重演已写集；选③会换线重写第 " + spanText + " 的已写集并替换旧稿。）\n"
+        + "② 这是**有意设计的重复**（口头禅、反复玩梗、系列套路）——在指令框写「2」再点开始，照常续写下一集；\n"
+        + "③ 确实是模型卡住了、想直接往下续——写「3」再点开始，我会带上防复读指令重续。\n"
+        + "（留空直接点开始 = 按③带防复读指令续写。选②或③只写第 " + (range ? range.from : (writtenMax + 1)) + " 集及之后的新集，不重演已写集；选①会换线重写第 " + spanText + " 的已写集并替换旧稿。）\n"
         + "（正常创作里的口头禅、标志性动作、套路化钩子不受限制，只有**剧本正文**里大段逐字复读才会触发本确认；【人物状态】等每集必须一致的设定栏不参与比对。）\n"
-        + "（核对方法：在吐字窗口搜索上面任一句台词——若这些位置都出现同样文字就是真复读，选②或③；若只出现一次，可能是误报，选①照常续写。）";
-    /* 把复读证据随确认态存下来：用户选③时据此算起点/范围/负面清单，刷新后也不丢。
+        + "（核对方法：在吐字窗口搜索上面任一句台词——若这些位置都出现同样文字就是真复读，选①换线重写或③带防复读续写；若只出现一次，可能是误报，选②照常续写。）";
+    /* 把复读证据随确认态存下来：用户选①换线重写时据此算起点/范围/负面清单，刷新后也不丢。
        ★同时写一份到独立变量 mfLastUploadLoopDet（与上传检测共用）：loadSkill 会清 mfClarifyPending，
        证据不能只活在确认态里，否则「加载技能后再写 3」会因丢失起点而退化成续写。 */
     mfClarifyPending = { cmd: "【疑似复读确认】按防复读指令继续接着写", brief: brief, advice: "", resume: true, loopHold: true,
                          loopDet: (typeof JSON === "object" && det) ? JSON.parse(JSON.stringify(det)) : null };
     mfLastUploadLoopDet = (typeof JSON === "object" && det) ? JSON.parse(JSON.stringify(det)) : null;
     mfHighlightLoopEvidence(append("⚠️ 疑似陷入复读/死循环，生成已暂停，先跟你确认：\n\n" + brief, "tip"));
+}
+/* ★ 半截句自检确认稿：吐字正常结束、但某集缺【第N集完】（半句截断）时，像查重一样暂停自动续写、
+   列出三个走法让用户选，避免"只报警、停几秒就自动往下一集写、用户来不及介入"。
+   三选项都要"处理完这一集后继续写后面集"，区别只在怎么处理这一集：
+     ①（推荐，高亮）重写这一集 + 继续写后面集 —— 推倒重来，彻底换写法；
+     ② 补完这一集 + 继续写后面集 —— 从半截处无缝接续补齐（断点续写）；
+     ③ 跳过这一集 + 继续写后面集 —— 半截稿原样留作历史，从下一集写新内容。 */
+function mfOfferQualityHold(q, writtenMax, total, range){
+    const eps = (q && q.missingEnd || []).slice().sort((a,b)=>a-b);
+    const epListText = eps.join("、");
+    const nextFrom = range ? range.from : (writtenMax + 1);
+    const brief = "我在刚生成的内容里发现：第 " + epListText + " 集缺少【第N集完】收尾，可能是写到一半被输出长度截断（半句）。"
+        + "生成已暂停，先跟你确认怎么处理——三个选项都会在处理完这一集后继续把后面的集写完：\n\n"
+        + "· 当前正文实际写到第 " + writtenMax + " 集" + (total ? " / 目标第 " + total + " 集" : "") + "；\n"
+        + "· ① 重写第 " + eps[0] + " 集 + 继续写后面集（推荐）—— 写「1」再点开始：推倒这一集的半截稿、按大纲重新完整写一遍这一集（换写法、不沿用半截稿），替换旧稿后从第 " + nextFrom + " 集自动接着写；\n"
+        + "· ② 补完第 " + eps[0] + " 集 + 继续写后面集 —— 写「2」再点开始：从半截稿最后一个字无缝接续、补齐到【第" + eps[0] + "集完】，然后从第 " + nextFrom + " 集自动接着写；\n"
+        + "· ③ 跳过第 " + eps[0] + " 集 + 继续写后面集 —— 写「3」再点开始：这集半截稿原样保留（合并下载时仍在），不重写不补完，直接从第 " + nextFrom + " 集写全新内容；\n"
+        + "（留空直接点开始 = 按①推荐重写。三个选项都会继续写后面的集，直到写满目标；也可在指令框写「重写第"+eps[0]+"集」「从第"+nextFrom+"集继续」等我按你的话处理。）";
+    mfClarifyPending = { cmd: "【半截句确认】重写第"+eps[0]+"集并继续", brief: brief, advice: "", qualityHold: true,
+                         qualityDet: q ? JSON.parse(JSON.stringify(q)) : null };
+    mfHighlightLoopEvidence(append("⚠️ 交付自检：第 " + epListText + " 集没写完，生成已暂停，先跟你确认：\n\n" + brief, "tip"));
 }
 /* 下载按钮固定叫「下载产物 TXT」：本页既输出剧本，也输出生视频提示词与生图提示词，
    按钮不随技能改名，避免用户误解；文件名则按技能区分，方便归档。 */
@@ -4782,9 +4828,9 @@ function mfReportUploadLoop(det){
         + "（检测只比对剧本正文的 △ 动作行与台词；【人物状态】【场景设计】【道具设计】等设定栏不参与比对。）\n\n"
         + "—— 疑似重复的原文（共 " + (occ.length || 1) + " 处）——\n" + mfLoopEvidenceText(det) + "\n\n"
         + "—— 建议 ——\n"
-        + "· ① 有意重复（口头禅、反复玩梗、系列套路）→ 忽略即可，稿子不用改；\n"
-        + "· ② 想从 " + spanText + " 换一条全新情节线重写 → 指令框写「" + rewriteCmd + "」或「" + rewriteCmd.replace("换线重写","换线重写到第M集：改成XX") + "」" + needSkill
+        + "· ① 想从 " + spanText + " 换一条全新情节线重写（推荐）→ 指令框写「" + rewriteCmd + "」或「" + rewriteCmd.replace("换线重写","换线重写到第M集：改成XX") + "」" + needSkill
         + "，点开始（旧稿不喂给模型，新稿按集号覆盖旧稿，写完即停）；\n"
+        + "· ② 有意重复（口头禅、反复玩梗、系列套路）→ 忽略即可，稿子不用改；\n"
         + "· ③ 想接着写后面的集 → " + needSkill + "再写「继续写第N集」，点开始。\n"
         + "· 稿子已在吐字窗口，可直接双击预览 / 编辑保存 / 下载 TXT；以上只是建议，你接下来输入的任何内容都按新指令处理。";
     mfHighlightLoopEvidence(append("⚠️ " + report, "tip"));
@@ -7784,7 +7830,11 @@ async function sendMessage(autoSourceText) {
     const fixEp = (mfFixEpisodeTarget > 0 && currentSkillKey === "a") ? mfFixEpisodeTarget : 0;
     const isFixEpisode = fixEp > 0;
     mfFixEpisodeTarget = 0;
-    /* 换线重写（复读确认③）：立即消费全局计划，避免重入/自动续写重复触发 */
+    /* ★ 半截句①「重写这一集+续写」：本轮是重写替换，但补完後に放行自动续写（不同于普通补完即停）。
+       立即消费到局部变量，完成回调据此跳过"已停下"分支并启动下一批。 */
+    const qualityFixContinue = isFixEpisode && mfQualityFixContinue;
+    mfQualityFixContinue = false;
+    /* 换线重写（复读确认①，推荐项）：立即消费全局计划，避免重入/自动续写重复触发 */
     /* 换线计划按「已加载任意剧本类技能」生效：不再硬限 key === "a"，
        自定义导入的剧本技能（key === "custom"）同样能执行换线重写。 */
     const rewindPlan = (mfRewindPlan && currentSkillKey) ? mfRewindPlan : null;
@@ -7882,7 +7932,7 @@ async function sendMessage(autoSourceText) {
         /* ★ 单集补完替换：专用强指令 + 按集号定位的半截稿上文；
            不走 scriptEpisodeDirective 的"默认只写第1集/重出大纲"那套，也不走修改基准。
            上下文（buildFixEpisodeContext）在下方 autoSourceText 段注入。 */
-        combinedContent += (combinedContent ? "\n\n" : "") + mfFixEpisodeDirective(fixEp);
+        combinedContent += (combinedContent ? "\n\n" : "") + mfFixEpisodeDirective(fixEp, qualityFixContinue);
     } else if (isRewind) {
         /* ★ 换线重写：专用强指令 + 剔除重复旧稿的定向上下文；
            不走 scriptEpisodeDirective 的"默认只写第1集/重出大纲"，也不走修改基准。 */
@@ -8418,6 +8468,9 @@ async function sendMessage(autoSourceText) {
              旧逻辑因无目标直接跳过检测，正是本次 23 场失控无人拦截的原因。现在只要吐出正文就检测。
              无目标时也拦（loopHold 走"按已写集号算下一批"通道，不依赖 mfScriptGoal 也能定位）。 */
         let loopHold = false;
+        /* ★ 半截句自检暂停标记：命中缺【第N集完】时像查重一样停下、弹三选项确认稿，
+           本轮不自动续写（下方 continued 计算纳入），等用户选 1/2/3。 */
+        let qualityHold = false;
         if(completedNormally && !interruptedDraft && currentSkillKey === "a"
            && !onlyReasoning && fullAiText && fullAiText.trim()){
             let det = null;
@@ -8437,15 +8490,25 @@ async function sendMessage(autoSourceText) {
             if(loopHit){
                 mfAutoContinue = null; mfOfferLoopHold(det); loopHold = true;
             }else{
-                /* ★ 机械兜底：集尾标记缺失 / 单集场次严重超标，只提醒不阻断、不改内容。
-                   让用户第一时间看到"这一集没写完或场次爆了"，可据此要求续写补完或重写，而不是静默交付。 */
+                /* ★ 机械兜底：集尾标记缺失 → 像查重一样暂停、弹三选项确认稿（不再"只报警、停几秒就自动往下写"）。
+                   单集场次严重超标仍只提醒不阻断（保持旧行为，不占用用户决策）。 */
                 try{
                     const q = mfCheckScriptQuality(fullAiText);
                     if(!q.ok){
-                        const parts = [];
-                        if(q.missingEnd.length) parts.push("第 "+q.missingEnd.join("、")+" 集缺少【第N集完】收尾（可能半句截断）");
-                        if(q.sceneOverflow.length) parts.push(q.sceneOverflow.map(x=>"第 "+x.ep+" 集 "+x.count+" 场（"+x.sec+" 秒，建议不超过 "+x.max+" 场）").join("；"));
-                        if(parts.length) append("⚠️ 交付自检提醒："+parts.join("；")+"。可在指令框说明要补完或重写该集。", "err");
+                        if(q.missingEnd.length){
+                            const writtenSet = collectWrittenEpisodeSet();
+                            const wMax = writtenSet.size ? Math.max.apply(null, Array.from(writtenSet)) : 0;
+                            const gm = mfScriptGoal || {};
+                            const goal = gm.total ? gm : null;
+                            const rng = goal ? nextContinuationRange(goal, writtenSet) : null;
+                            mfAutoContinue = null;
+                            mfOfferQualityHold(q, wMax, gm.total || 0, rng);
+                            qualityHold = true;
+                        }
+                        if(q.sceneOverflow.length){
+                            const parts = q.sceneOverflow.map(x=>"第 "+x.ep+" 集 "+x.count+" 场（"+x.sec+" 秒，建议不超过 "+x.max+" 场）");
+                            append("⚠️ 交付自检提醒："+parts.join("；")+"。可在指令框说明要补完或重写该集。", "err");
+                        }
                     }
                 }catch(e){}
             }
@@ -8461,13 +8524,13 @@ async function sendMessage(autoSourceText) {
            网络/刷新中断的断点续写没置标记，行为完全不变（照旧自动接下一批）。 */
         const holdAfterResume = isResuming && mfResumeHoldAfter && completedNormally && !interruptedDraft;
         if(holdAfterResume) mfResumeHoldAfter = false;
-        /* ★ 单集补完替换：补完即停，绝不自动续写后续集（用户要的就是"只补这一集"）。 */
-        const holdAfterFix = isFixEpisode && completedNormally && !interruptedDraft;
+        /* ★ 单集补完替换：普通"只补这一集"补完即停；但半截句①「重写+续写」放行续写。 */
+        const holdAfterFix = isFixEpisode && completedNormally && !interruptedDraft && !qualityFixContinue;
         /* ★ 换线重写：写完这几集即停，不自动续写后续集；上方复读检测照旧闭环再查一遍。 */
         const holdAfterRewind = isRewind && completedNormally && !interruptedDraft;
         /* 阶段轮：用户只要前期阶段（总纲/大纲/设定/分集大纲），产出即停，绝不跨阶段自动写正文 */
         const holdAfterStages = !!stagePrepOnly;
-        let continued = (loopHold || holdAfterResume || holdAfterFix || holdAfterRewind || holdAfterStages) ? false : maybeAutoContinue(
+        let continued = (loopHold || qualityHold || holdAfterResume || holdAfterFix || holdAfterRewind || holdAfterStages) ? false : maybeAutoContinue(
             (completedNormally || degradeContinue) && !interruptedDraft && !onlyReasoning
         );
         if(holdAfterStages){
@@ -8481,7 +8544,9 @@ async function sendMessage(autoSourceText) {
             append("⏸ 半截集已补完，已停下。要继续写后面的集，请在指令框明确写出（如「继续写第45集」）再点开始。", "tip");
         }
         if(isFixEpisode){
-            mfAutoContinue = null;
+            /* ★ 半截句①「重写+续写」：保留上方 continued 刚启动的续写锚点，不清 mfAutoContinue。
+               普通"只补这一集"仍清空、停下。 */
+            if(!qualityFixContinue) mfAutoContinue = null;
             if(completedNormally && !interruptedDraft){
                 /* 给含该集半截稿的旧 AI 消息打「已替换」标记（伪元素，不进 innerText、不污染产物）。
                    跳过本轮新建的消息；只标最后一次出现该集的那条，避免误标早期大纲。 */
@@ -8498,7 +8563,11 @@ async function sendMessage(autoSourceText) {
                         }
                     }
                 }catch(e){}
-                append("✅ 第 "+fixEp+" 集已补完并替换（合并下载时以新稿为准）。已停下，不自动写后续集。", "tip");
+                if(qualityFixContinue){
+                    append("✅ 第 "+fixEp+" 集已重写并替换（合并下载以新稿为准），继续写后面的集…", "tip");
+                }else{
+                    append("✅ 第 "+fixEp+" 集已补完并替换（合并下载时以新稿为准）。已停下，不自动写后续集。", "tip");
+                }
             }
         }
         if(isRewind){
@@ -8936,14 +9005,14 @@ function initUI(){
             if(p.loopHold){
                 mfClarifyPending = null;
                 const typed = mfInputVal().trim();
-                /* ★ ③ 换线重写（「3」/「从第N集换线重写…」）已在发送入口通用拦截，
-                   此处只剩 1/2 与自由处理意见，不再重复判定。 */
-                /* #12：把纯选项 1/2 与"自由处理意见"区分开——
-                   1=有意重复（照常续写，不带防复读指令）；2=确实卡住（带防复读指令）；
-                   只有其它文字才是用户处理意见原文。旧代码只排除"1"，导致输入"2"被当作
-                   "【用户处理意见】2"原样注入模型，既无意义又干扰。 */
-                const isIntentional = /^[1１①一]$/.test(typed);
-                const isStuck = /^[2２②二]$/.test(typed);
+                /* ★ ① 换线重写（「1」/「从第N集换线重写…」）已在发送入口通用拦截，
+                   此处只剩 2/3 与自由处理意见，不再重复判定。 */
+                /* #12：把纯选项 2/3 与"自由处理意见"区分开——
+                   2=有意重复（照常续写，不带防复读指令）；3=确实卡住（带防复读指令）；
+                   编号调整：换线重写升为推荐项①，原①有意重复→②、原②卡住→③。
+                   只有其它文字才是用户处理意见原文，避免把纯数字当意见注入模型。 */
+                const isIntentional = /^[2２②二]$/.test(typed);
+                const isStuck = /^[3３③三]$/.test(typed);
                 let note = "";
                 if(!mfAlignIsConfirm(typed) && typed && !isIntentional && !isStuck){
                     note = typed;   /* 真正的处理意见（如"从第N集换条线重写"） */
@@ -8967,6 +9036,61 @@ function initUI(){
                 }catch(e){
                     append("⚠️ 续写启动失败，请在指令框写「继续写第" + (collectWrittenEpisodeSet().size+1) + "集」再点开始。", "err");
                 }
+                return;
+            }
+            if(p.qualityHold){
+                /* ★ 半截句确认稿三选项：都要"处理完这一集后继续写后面集"，区别只在怎么处理这一集。
+                   留空/确认词 = 选项①（推荐，重写）；纯数字按 1/2/3，其它文字按用户意见并入①。 */
+                mfClarifyPending = null;
+                const typed = mfInputVal().trim();
+                const q = p.qualityDet || {};
+                const eps = (q.missingEnd || []).slice().sort((a,b)=>a-b);
+                const ep = eps[0] || 0;
+                let opt = 1;   /* 默认/留空/确认词 = ①重写（推荐） */
+                if(/^[2２②二]$/.test(typed)) opt = 2;
+                else if(/^[3３③三]$/.test(typed)) opt = 3;
+                /* 清干净断点/续写/补完态，按选项重新置位 */
+                mfAutoContinue = null; mfResumeMode = false; mfResumeDom = null;
+                mfResumeUserNote = ""; mfResumeHoldAfter = false; mfFixEpisodeTarget = 0;
+                mfQualityFixContinue = false;
+                if(opt === 3){
+                    /* ③ 跳过半截集：半截稿原样保留，直接从下一个未写集写新内容 */
+                    userInput.value = "";
+                    append("✅ 已确认：跳过第 "+ep+" 集（半截稿保留），接着写后面的集…", "tip");
+                    try{
+                        if(!maybeAutoContinue(true, "")){
+                            append("⚠️ 续写启动失败，请在指令框写「继续写第" + (collectWrittenEpisodeSet().size+1) + "集」再点开始。", "err");
+                        }
+                    }catch(e){
+                        append("⚠️ 续写启动失败，请在指令框写「继续写第" + (collectWrittenEpisodeSet().size+1) + "集」再点开始。", "err");
+                    }
+                    return;
+                }
+                if(!ep){
+                    /* 半截集号丢失（快照损坏等）：退回自动续写，不卡住用户 */
+                    append("⚠️ 没能定位到半截集集号，改为直接从下一集继续写…", "err");
+                    try{ maybeAutoContinue(true, ""); }catch(e){}
+                    return;
+                }
+                if(opt === 2){
+                    /* ② 补完这一集：走断点续写，从半截稿末尾无缝补齐到【第N集完】，补完自动续写后续 */
+                    userInput.value = "";
+                    mfResumeMode = true;
+                    mfResumeDom = lastAiMsg();
+                    append("🛠 已确认：从半截处补完第 "+ep+" 集，补完自动接着写后面的集…", "tip");
+                    try{ sendMessage(buildResumeContext(String(fullAiText || ""))); }
+                    finally{ mfResumeUserNote = ""; }
+                    return;
+                }
+                /* ① 重写这一集（推荐）：推倒半截稿、按大纲重新完整写这一集并替换，补完自动续写后续。
+                   用户在指令框写了自由意见时并入本轮，作为最高优先级附注。 */
+                const note = (typed && !mfAlignIsConfirm(typed) && !/^[1１①一]$/.test(typed)) ? typed : "";
+                userInput.value = "";
+                mfResumeUserNote = note;
+                mfFixEpisodeTarget = ep;
+                mfQualityFixContinue = true;
+                append("🛠 已确认：重写第 "+ep+" 集并替换，写完自动接着写后面的集" + (note ? "（含你的补充意见）" : "") + "…", "tip");
+                sendMessage();
                 return;
             }
             if(p.resume){
