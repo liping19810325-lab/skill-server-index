@@ -3684,6 +3684,55 @@ var StageConductor=(function(){
   var S={active:false,runId:'',prompt:'',step:0,paused:false,stopped:false,
          startTs:0,pollTimer:null,dataCache:null,ready:false,childStage:0,
          stageDone:false,advanceTimer:null,artifacts:{},started:{},compute:'',mode:'semi'};
+
+  /* ===== v29.13 产物索引：三类标记 + runId 隔离 + 取本轮最新 =====
+     后端 /runs/<id>/artifacts 的 Engine 实现缺失（artifacts_of/artifact_of/save_artifact
+     均未定义），产物面板脚本也未接入任何页面，故不能作为唯一源。三网页与总控台同在
+     www.manflows.com，localStorage 天然共享，用它做轻量索引：
+       mf_stage_artifacts = { [runId]: [ {kind,stage,text,ts,drama} ] }
+     kind 三类：script(剧本类) / asset_prompt(生图提示词类) / video_prompt(生视频提示词类)。
+     下游只按 runId + kind + ts>=本轮开始 取最新一条，绝不回退到历史 fileStore。 */
+  var ART_KEY='mf_stage_artifacts';
+  var ART_KIND={1:'script',2:'asset_prompt',3:'video_prompt'};
+  var ART_LABEL={script:'剧本类',asset_prompt:'生图提示词类',video_prompt:'生视频提示词类'};
+  function artAll(){try{return JSON.parse(localStorage.getItem(ART_KEY)||'{}')||{};}catch(e){return {};}}
+  function artDrama(t){var m=String(t||'').match(/《([^》\n]{2,40})》/);return m?m[1]:'';}
+  function artPut(runId,stage,text){
+    if(!runId||!stage||!text)return null;
+    var kind=ART_KIND[stage];if(!kind)return null; /* 阶段④⑤无文本产物 */
+    var rec={kind:kind,stage:stage,text:String(text),ts:Date.now(),drama:artDrama(text)};
+    try{
+      var all=artAll();if(!all[runId])all[runId]=[];
+      var arr=all[runId];arr.push(rec);if(arr.length>40)arr.splice(0,arr.length-40);
+      /* 只留最近 8 个任务，防止 localStorage 膨胀 */
+      var ks=Object.keys(all);
+      if(ks.length>8){ks.sort(function(a,b){var x=all[a],y=all[b];
+        return ((x[x.length-1]||{}).ts||0)-((y[y.length-1]||{}).ts||0);});
+        for(var i=0;i<ks.length-8;i++)delete all[ks[i]];}
+      localStorage.setItem(ART_KEY,JSON.stringify(all));
+    }catch(e){}
+    return rec;
+  }
+  /* 取本轮指定类型的最新产物；剧名冲突视为无产物（宁可停，也不载入旧剧本） */
+  function artPick(runId,kind,sinceTs,expectDrama){
+    var all=artAll(),arr=all[runId]||[],best=null;
+    for(var i=0;i<arr.length;i++){
+      var a=arr[i];if(!a||a.kind!==kind)continue;
+      if(sinceTs&&Number(a.ts)<Number(sinceTs))continue;
+      if(!best||Number(a.ts)>Number(best.ts))best=a;
+    }
+    if(!best)return null;
+    if(expectDrama&&best.drama&&best.drama!==expectDrama)return null;
+    return best;
+  }
+  function pickScript(){return artPick(S.runId,'script',S.startTs,artDrama(S.prompt||''));}
+  function failMaterial(msg){
+    pushLog('ART','产物校验失败：'+msg+' · 已停止，未载入任何旧素材','bad');
+    var sh=$('stageHint');if(sh)sh.textContent='⚠ '+msg;
+    toast(msg);
+    try{broadcast({type:'stage_error',reason:'material'});}catch(e){}
+    stop(false);
+  }
   /* 本次任务统一的算力档位：默认取总控台当前算力来源推断，绝不用不可运行的 manflow；
      任一网页手动切换后以子网页上报为准，后续阶段网页统一继承。 */
   function inferCompute(){
@@ -3768,10 +3817,18 @@ var StageConductor=(function(){
         var sn=d.stage||S.step, ss=STEPS[sn-1];
         if(sn===S.step&&ss&&ss.skillKey&&!S.started[sn]){
           S.started[sn]=true;
-          var material=String(S.artifacts[1]||''); /* 阶段②③以阶段①产物为素材，由网页载入 TXT */
+          /* ★ v29.13：阶段②③只取「本轮 run + 剧本类 + 本轮时间之后」的最新剧本；
+             取不到就停，不再退回 S.artifacts[1]/旧 fileStore。阶段①无素材。 */
+          var material='';
+          if(sn>=2){
+            var sc=pickScript();
+            if(!sc){failMaterial('阶段'+sn+'未找到本轮剧本产物，或剧名与本次任务不符');return;}
+            material=sc.text;
+          }
           /* ①用总控台提示词；②③用各阶段固定指令，网页会写进创作台指令框 */
           var cmd=(sn===1)?String(S.prompt||''):String(ss.cmd||'');
-          broadcast({type:'start',stage:sn,skillKey:ss.skillKey,cmd:cmd,material:material});
+          broadcast({type:'start',stage:sn,skillKey:ss.skillKey,cmd:cmd,material:material,
+            materialKind:(sn>=2?'script':''),materialDrama:(sn>=2?(artDrama(material)||''):'')});
           pushLog('AUTO','阶段'+sn+' 已代点生成（技能 '+ss.skillKey+' · 指令：'+(cmd.length>24?cmd.slice(0,24)+'…':cmd)+'）','ok');
         }
       }
@@ -3804,7 +3861,15 @@ var StageConductor=(function(){
       }
       else if(d.type==='stage_done'){
         /* 收网页真实生成的正文，作为下游阶段的参考素材 */
-        if(d.text&&d.stage){S.artifacts[d.stage]=String(d.text);}
+        if(d.text&&d.stage){
+          S.artifacts[d.stage]=String(d.text);
+          /* ★ v29.13：按阶段分类归档（①剧本类②生图提示词类③生视频提示词类），
+             带时间戳与剧名；下游只按 runId+kind+本轮时间取，不再读裸 S.artifacts[1]。 */
+          var rec=artPut(S.runId,d.stage,String(d.text));
+          if(rec)pushLog('ART','产物已归档：'+(rec.drama?'《'+rec.drama+'》 ':'')
+            +({script:'剧本类',asset_prompt:'生图提示词类',video_prompt:'生视频提示词类'}[rec.kind]||rec.kind)
+            +' · '+String(d.text).length+' 字','ok');
+        }
         /* ★ v20：创作台在用户手势内已自己开了下一阶段网页，记下来，
            gotoNext 时不再重复开窗（重复窗会串台/抢跑）。 */
         if(d.openedNext&&d.stage)S.childOpenedStep=d.stage+1;
@@ -3980,6 +4045,24 @@ var StageConductor=(function(){
        这样 ① Strata CORS 白名单命中（Origin=www.manflows.com）→ 能开始/停止/续写；
        ② BroadcastChannel/localStorage 遥控通道同源可达 → 停止/暂停指令能下发。
        公网页面已随 CF Pages 部署 mf-stage.js v15（带 mfStage 参数即激活遥控）。 */
+  /* ★ v29.13：写阶段闸门自举记录。阶段②③的 material 从产物索引按 runId+剧本类+
+     本轮时间取最新；取不到时保留记录但不带素材（cmd 仍在），由 start 通道在 stage_done
+     到达后补发带素材的指令；创作台 attachTxt 只会载入非空素材，绝不读旧 fileStore。 */
+  function writePending(step){
+    var _s=STEPS[step-1];
+    var _cmd=(step===1)?String(S.prompt||''):String((_s&&_s.cmd)||'');
+    var _mat='',_drama='';
+    if(step>=2){
+      var sc=pickScript();
+      if(sc){_mat=sc.text;_drama=artDrama(_mat)||'';}
+    }
+    localStorage.setItem('mf_auto_pending_'+step, JSON.stringify({
+      runId:S.runId, step:step, skillKey:(_s&&_s.skillKey)||'',
+      cmd:_cmd, material:_mat, materialKind:(step>=2?'script':''), materialDrama:_drama,
+      ts:Date.now()
+    }));
+    return !!_mat;
+  }
   function frameSrc(step){
     var s=STEPS[step-1];
     var base=studioUrl(s.app)||'/studio/creative/'+(s.app==='creative'?'index':s.app)+'.html';
@@ -3995,6 +4078,8 @@ var StageConductor=(function(){
       +'&mfBase='+encodeURIComponent(apiRoot)+'&mfCid='+encodeURIComponent(clientToken)
       +'&mfConsole='+encodeURIComponent(SITE_ORIGIN)
       +'&mfCompute='+encodeURIComponent(S.compute||inferCompute())
+      /* ★ v29.13：把本轮剧名下发给创作台，用于载入剧本前的剧名一致性校验 */
+      +'&mfDrama='+encodeURIComponent(artDrama(S.prompt||''))
       /* ★ 模式隔离：半自动每阶段是「新建网页」，必须带 mfnew=1 让创作台自清上一页
          残留（聊天/续写态/参考图/画风预选），否则上一步的自检/确认稿/指令回显会漏进新页吐字窗；
          全自动模式（规划中）开窗不带此标记，行为不变。画布/剪辑台不认 mfnew，加了也无害。 */
@@ -4015,15 +4100,10 @@ var StageConductor=(function(){
     /* ★ 闸门自举：把本阶段指令直接写进同源 localStorage，弹窗 boot 时自己读取并弹闸门。
        不再单纯依赖 BroadcastChannel 的 ready→start 往返——那条链路任一环丢失（总线未初始化、
        跨窗口消息被拦、ready 早于监听），闸门就永远不弹。总控台与三网页同源，localStorage 直读100%可达。 */
-    try{
-      var _s=STEPS[step-1];
-      var _cmd=(step===1)?String(S.prompt||''):String((_s&&_s.cmd)||'');
-      var _mat=String(S.artifacts[1]||'');
-      localStorage.setItem('mf_auto_pending_'+step, JSON.stringify({
-        runId:S.runId, step:step, skillKey:(_s&&_s.skillKey)||'',
-        cmd:_cmd, material:_mat, ts:Date.now()
-      }));
-    }catch(e){}
+    /* ★ v29.13：阶段②③的素材必须按 runId+剧本类+本轮时间取最新。
+       若此刻阶段①的 stage_done 尚未上报（新窗由创作台在手势内先开），先不写死空素材，
+       等写入函数被 stage_done 触发时补上（见 writePending）。 */
+    try{writePending(step);}catch(e){}
     /* ★ v20：若创作台已在用户点击「进入下一阶段」的手势内自己开了本阶段网页，
        这里只做状态推进，绝不重复开窗（重复窗会导致两个同阶段网页抢跑/串台）。
        否则（如阶段①首次、或旧版创作台未开窗）保留原总控台开窗兜底。 */
@@ -4036,10 +4116,18 @@ var StageConductor=(function(){
       if(_ss&&_ss.skillKey&&!S.started[step]){
         S.started[step]=true;
         var _cmd=(step===1)?String(S.prompt||''):String(_ss.cmd||'');
-        var _mat=String(S.artifacts[1]||'');
         setTimeout(function(){
           if(S.active&&!S.stopped&&S.step===step){
-            broadcast({type:'start',stage:step,skillKey:_ss.skillKey,cmd:_cmd,material:_mat});
+            /* ★ v29.13：素材按 runId+剧本类+本轮时间现取（此刻 stage_done 已到达，
+               产物索引已归档）；取不到直接停，不带旧素材上场。 */
+            var _mat='',_drama='';
+            if(step>=2){
+              var sc=pickScript();
+              if(!sc){failMaterial('阶段'+step+'未找到本轮剧本产物，或剧名与本次任务不符');return;}
+              _mat=sc.text;_drama=artDrama(_mat)||'';
+            }
+            broadcast({type:'start',stage:step,skillKey:_ss.skillKey,cmd:_cmd,material:_mat,
+              materialKind:(step>=2?'script':''),materialDrama:_drama});
             pushLog('AUTO','阶段'+step+' 已代点生成（技能 '+_ss.skillKey+'）','ok');
           }
         },400);
@@ -4106,6 +4194,9 @@ var StageConductor=(function(){
     S.active=true;S.runId=runId;S.prompt=prompt||'';S.step=0;
     S.paused=false;S.stopped=false;S.startTs=Date.now();S.wins={};
     S.artifacts={};S.started={};S.compute=inferCompute();
+    /* ★ v29.13：新任务用新 runId，索引天然隔离；顺手清掉本 runId 的旧索引，
+       防止同一 runId 被重做时混入上一轮的剧本。 */
+    try{var _all=artAll();if(_all&&_all[S.runId]){delete _all[S.runId];localStorage.setItem(ART_KEY,JSON.stringify(_all));}}catch(e){}
     buildUI();
     $('stageTop').classList.add('on');
     $('stageRun').textContent='任务 '+(runId||'').slice(-12)+' · '+String(prompt||'').slice(0,22);

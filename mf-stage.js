@@ -1,5 +1,5 @@
 /* ============================================================
-   漫流 · 自动化遥控器 (mf-stage.js)  v15
+   漫流 · 自动化遥控器 (mf-stage.js)  v29.13
    ------------------------------------------------------------
    · 仅当网页被总控台以 ?mfStage=1..5 打开时激活，人工操作零影响
    · 总控台 = 遥控器；本网页 = 真实作业现场（原网页 loadSkill / sendMessage）
@@ -92,6 +92,62 @@
     /* ★ v17：弹窗跨域，opener 通道是唯一 guaranteed 可达的回传路径。
        ready/stage_done/compute/stage_error 全靠它回总控台，不再依赖同源总线。 */
     if (parentWin) { try { parentWin.postMessage(m, "*"); } catch (e) {} }
+  }
+
+  /* ================= v29.13 产物索引：三类标记 + runId 隔离 + 取本轮最新 =================
+     创作台三阶段同在 www.manflows.com，localStorage 同源共享；总控台可能跨域，故索引的
+     写入与读取都放在创作台侧，不依赖总控台的 stage_done 到达时序。
+       mf_stage_artifacts = { [runId]: [ {kind,stage,text,ts,drama} ] }
+     kind：script(剧本类) / asset_prompt(生图提示词类) / video_prompt(生视频提示词类)。
+     阶段①完成即归档剧本；阶段②③载入时按 runId+kind=script+剧名一致 取 ts 最新一条。 */
+  var ART_KEY = 'mf_stage_artifacts';
+  var ART_KIND = { 1: 'script', 2: 'asset_prompt', 3: 'video_prompt' };
+  var expectDrama = qs.get('mfDrama') || '';
+  function artDrama(t) {
+    var m = String(t || '').match(/《([^》\n]{2,40})》/);
+    return m ? m[1] : '';
+  }
+  function artAll() {
+    try { return JSON.parse(localStorage.getItem(ART_KEY) || '{}') || {}; } catch (e) { return {}; }
+  }
+  function artPut(stageNo, text) {
+    if (!runId || !text) return null;
+    var kind = ART_KIND[stageNo];
+    if (!kind) return null; /* 阶段④⑤媒体产物不在本文本索引内 */
+    var rec = { kind: kind, stage: stageNo, text: String(text), ts: Date.now(), drama: artDrama(text) };
+    try {
+      var all = artAll();
+      if (!all[runId]) all[runId] = [];
+      var arr = all[runId]; arr.push(rec);
+      if (arr.length > 40) arr.splice(0, arr.length - 40);
+      var ks = Object.keys(all);
+      if (ks.length > 8) {
+        ks.sort(function (a, b) {
+          var x = all[a], y = all[b];
+          return ((x[x.length - 1] || {}).ts || 0) - ((y[y.length - 1] || {}).ts || 0);
+        });
+        for (var i = 0; i < ks.length - 8; i++) delete all[ks[i]];
+      }
+      localStorage.setItem(ART_KEY, JSON.stringify(all));
+    } catch (e) {}
+    return rec;
+  }
+  /* 取本轮指定类型的最新产物；剧名冲突视为无产物（宁可停，也不载入错剧本） */
+  function artPick(kind) {
+    var arr = artAll()[runId] || [], best = null;
+    for (var i = 0; i < arr.length; i++) {
+      var a = arr[i];
+      if (!a || a.kind !== kind) continue;
+      if (!best || Number(a.ts) > Number(best.ts)) best = a;
+    }
+    if (!best) return null;
+    if (expectDrama && best.drama && best.drama !== expectDrama) return null;
+    return best;
+  }
+  function artFail(kindLabel) {
+    hint('⚠ 未找到本轮的' + kindLabel + '产物' + (expectDrama ? '（《' + expectDrama + '》）' : '')
+      + '：请回阶段①重新生成，或检查任务是否串台');
+    signal('stage_error', { reason: 'material_missing', need: kindLabel });
   }
 
   /* 调用原网页词法作用域里的函数：顶层 classic 脚本声明，window.eval 可见 */
@@ -337,6 +393,12 @@
     if (!text.trim()) {
       try { text = String(callPage('typeof lastAiMsg==="function" && lastAiMsg() ? msgFullText(lastAiMsg()) : ""') || ""); } catch (e) {}
     }
+    /* ★ v29.13：先按本阶段类型归档（①剧本类②生图提示词类③生视频提示词类），再开下一阶段窗。
+       这样新窗自举时就能从同源索引按 runId+kind 取到本轮剧本，绕开 stage_done 回传时序。 */
+    if (text.trim()) {
+      var rec = artPut(stage, text);
+      if (rec) console.log('[mf-stage] artifact archived:', rec.kind, 'drama=', rec.drama, 'chars=', rec.text.length);
+    }
     var opened = openNextInGesture();
     hint("阶段" + stage + " 已确认 · 进入下一阶段" + (opened ? "" : "（请在总控台手动打开）"));
     signal("stage_done", { stage: stage, text: text, chars: text.length, openedNext: !!opened });
@@ -548,8 +610,18 @@
     var src = String(material || "");
     if (!instruction) { hint("⚠ 未收到指令，请回总控台填写后重新提交"); return; }
     if (stage === 1) { prepareInstruction(skillKey, instruction, false, ""); return; }
+    /* ★ v29.13：阶段②③的剧本素材一律从同源产物索引按 runId + script 类 +
+       剧名一致取「生成时间最晚」的一条；不再信任传入的裸 material，更不读旧 fileStore。
+       索引由阶段① confirmStageDone 在新窗打开之前写入，不受 stage_done 回传时序影响。 */
+    var picked = artPick('script');
+    if (!picked) {
+      try { localStorage.removeItem('mf_auto_pending_' + stage); } catch (e) {}
+      artFail('剧本类');
+      return;
+    }
+    src = picked.text;
     /* 阶段②③：先把上阶段产物落到「+载入文件TXT」 */
-    var title = dramaTitle(src);
+    var title = picked.drama || dramaTitle(src);
     var fileName = stage === 2
       ? ("项目1剧本" + (title ? "《" + title + "》" : "") + "-总纲剧本正文全套.txt")
       : ("项目1剧本" + (title ? "《" + title + "》" : "") + "-剧本正文.txt");
