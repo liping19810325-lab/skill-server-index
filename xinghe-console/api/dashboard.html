@@ -1029,18 +1029,18 @@ a.gear.nav{color:#9fc6dc}
   </div>
 </div>
 
-<!-- ================= 漫流自动化包：创作参考内容（可编辑/保存，关闭回填指令提示词） ================= -->
+<!-- ================= 行业包创作参考：按包独立草稿，点左栏包卡即弹，关闭回填指令提示词 ================= -->
 <div class="mask" id="autoRefMask"></div>
 <div class="modal" id="autoRefModal" style="width:min(820px,94vw)">
   <div class="mHead">
-    <div><b>漫流自动化包 · 创作参考</b>
-      <span>这是一份可编辑的参考模板，可在下方修改成你自己的需求；关闭后自动收进「指令提示词」</span></div>
+    <div><b id="autoRefTitle">漫流自动化包 · 创作参考</b>
+      <span id="autoRefDesc">这是本行业包的可编辑参考指令；改完点「收进指令提示词」回填到下单区。</span></div>
     <button class="x" id="autoRefClose">✕</button>
   </div>
   <div class="mBody">
-    <div class="autoRefTip">写入大纲、设定和前 6 集的剧本正文，给 AI 更明确的参考将获得更好效果。</div>
-    <textarea id="autoRefArea" placeholder="在这里写你的创作需求（可基于模板修改）……"></textarea>
-    <div class="hintLine" id="autoRefCounter">0 字 · 内容自动保存，下次选中本包继续沿用</div>
+    <div class="autoRefTip" id="autoRefTip">可基于模板改成你自己的需求；内容按行业包分别保存。</div>
+    <textarea id="autoRefArea" placeholder="在这里写这个行业包的参考指令……"></textarea>
+    <div class="hintLine" id="autoRefCounter">0 字 · 按行业包分别保存，下次打开继续沿用</div>
   </div>
   <div class="mFoot">
     <button id="autoRefReset">恢复模板</button>
@@ -2320,38 +2320,54 @@ function restorePromptDraft(){
   }catch(e){}
 }
 
-/* ================= 漫流自动化包 · 创作参考弹窗 =================
-   选中「漫流自动化包」(manju_auto) 后弹出一份可编辑的创作参考模板。
-   - 模板是给所有用户的起点，用户可在其上改成自己的需求；
-   - 内容存本机 localStorage，刷新/下次选中继续沿用；
-   - 点「收进指令提示词」或右上角关闭：把内容回填到下单区 promptIn；
-   - 每次浏览器会话只对"首次选中"自动弹一次，避免反复打扰（手动可再开）。 */
+/* ================= 行业包创作参考弹窗（v29.17：按包独立，点左栏包卡即弹） =================
+   - 左栏「班组·行业包」点任意包，弹该包的参考指令草稿；漫流自动化包带默认模板，其它包初始为空但可自由填写；
+   - 每个包的草稿按 packId 分别存 localStorage，互不串台；
+   - 点「收进指令提示词」或关闭：把当前包内容回填到下单区 promptIn。 */
 var AUTO_REF_KEY='xinghe_auto_ref_text';
 var AUTO_REF_SHOWN_KEY='xinghe_auto_ref_shown';
+var autoRefPackId='manju_auto';
+function autoRefKey(pid){return pid==='manju_auto'?AUTO_REF_KEY:('xinghe_auto_ref_text_'+pid);}
+function autoRefTemplate(pid){return pid==='manju_auto'?AUTO_REF_TEMPLATE:'';}
+function packLabel(pid){
+  try{
+    var p=(packs||[]).filter(function(x){return x.id===pid;})[0];
+    if(p&&p.name)return p.name;
+  }catch(e){}
+  return pid==='manju_auto'?'漫流自动化包':pid;
+}
 var AUTO_REF_TEMPLATE=[
 '我要做一部红果漫剧（男主六十八块钱起步闯出亿万身家）。',
 '项目名称暂定《魔都往事：宁要浦西一平方，不要浦东一套房》，讲述安徽青年刘大东（23岁）孤身到魔都投奔亲戚，结果被亲戚看不起，勉强给他介绍进郊区工厂，进厂后的刘大东奋发图强，靠自己的勤劳、大胆、手艺和敏锐嗅觉，在厂里立稳了脚跟，同时初期在外面靠捡漏、回收旧物，中期靠第一波炒房（浦东没人要的低价房），后期靠炒商品房，购买囤积土地，建设工业厂房和商业地产，一步步成长为拥有亿万身家和浦东几十套房、几百亩土地、厂房、商业楼宇等资产的人。',
 '总故事比较长，准备分六季（约1000集），先做6季总纲、第一季150集的剧本大纲（摘要）和150集剧本正文（第一季时代背景放在1985-1990年，主要是他一边工厂打工，一边做回收、维修、捡漏等初期财富积累，本季尾声是刘大东靠自有资金付了浦东第一套房的首付款，从此正式成了魔都人），第一集时长180秒，其余每集时长90秒。',
 '女主（李红梅）是刘大东初到魔都住郊区时的隔壁租户，离婚带娃（6岁女娃）的美丽少妇（26岁，非常要强且有温柔的一面），两人从刚开始的不待见，到逐渐互帮互助（水电维修、邻里纠纷、老男人骚扰、保护孩子等），从邻里情到友情再发展到爱情，以及女主在男主的事业成长上起到了关键的支持作用（比如男主最困难时刻拿出自己所有积蓄2850元钱）。'
 ].join('\n');
-function autoRefText(){
-  try{var v=localStorage.getItem(AUTO_REF_KEY);if(v!==null)return v;}catch(e){}
-  return AUTO_REF_TEMPLATE;
+function autoRefText(pid){
+  pid=pid||autoRefPackId;
+  try{var v=localStorage.getItem(autoRefKey(pid));if(v!==null)return v;}catch(e){}
+  return autoRefTemplate(pid);
 }
 function autoRefCounter(){
   var n=$('autoRefArea').value.length;
-  $('autoRefCounter').textContent=n+' 字 · 内容自动保存，下次选中本包继续沿用';
+  $('autoRefCounter').textContent=n+' 字 · 按行业包分别保存，下次打开继续沿用';
 }
-function openAutoRef(force){
-  /* 内容优先取用户已保存的草稿，没有才用模板 */
-  $('autoRefArea').value=autoRefText();
+function openAutoRef(packId){
+  autoRefPackId=String(packId||'manju_auto');
+  var label=packLabel(autoRefPackId);
+  $('autoRefTitle').textContent=label+' · 创作参考';
+  $('autoRefDesc').textContent='这是「'+label+'」的可编辑参考指令；改完点「收进指令提示词」回填到下单区。';
+  $('autoRefTip').textContent=autoRefTemplate(autoRefPackId).trim()
+    ? '可基于模板改成你自己的需求；内容按行业包分别保存。'
+    : '本行业包还没配置参考模板；你可以先写下自己的需求，会自动保存，下次打开继续沿用。';
+  /* 内容优先取该包已保存的草稿，没有才用模板 */
+  $('autoRefArea').value=autoRefText(autoRefPackId);
   autoRefCounter();
   $('autoRefMask').classList.add('on');$('autoRefModal').classList.add('on');
   setTimeout(function(){try{$('autoRefArea').focus();}catch(e){}},60);
 }
 function closeAutoRef(commit){
   var txt=$('autoRefArea').value;
-  try{localStorage.setItem(AUTO_REF_KEY,txt);}catch(e){}
+  try{localStorage.setItem(autoRefKey(autoRefPackId),txt);}catch(e){}
   if(commit&&txt.trim()){
     applyPrompt(txt.trim());
     pushLog('PROMPT','创作参考已收进指令提示词（'+txt.trim().length+' 字）','ok');
@@ -2364,23 +2380,24 @@ $('autoRefMask').onclick=function(){closeAutoRef(true);};
 $('autoRefDone').onclick=function(){closeAutoRef(true);};
 $('autoRefReset').onclick=function(){
   if(!confirm('恢复为默认模板？你当前的修改会被覆盖。'))return;
-  $('autoRefArea').value=AUTO_REF_TEMPLATE;autoRefCounter();
-  try{localStorage.setItem(AUTO_REF_KEY,AUTO_REF_TEMPLATE);}catch(e){}
+  var t=autoRefTemplate(autoRefPackId);
+  $('autoRefArea').value=t;autoRefCounter();
+  try{localStorage.setItem(autoRefKey(autoRefPackId),t);}catch(e){}
   $('autoRefArea').focus();
 };
 $('autoRefArea').addEventListener('input',function(){
   autoRefCounter();
-  try{localStorage.setItem(AUTO_REF_KEY,this.value);}catch(e){}
+  try{localStorage.setItem(autoRefKey(autoRefPackId),this.value);}catch(e){}
 });
-/* 下单区旁的手动入口：随时重新打开创作参考模板（关闭后仍可再编辑） */
-(function(){var el=$('autoRefOpen');if(el)el.onclick=openAutoRef;})();
-/* 选中漫流自动化包时弹创作参考：用户手动切换每次都弹；初始化/数据刷新仍按会话只弹一次。
+/* 下单区旁的手动入口：按当前下单包打开对应参考 */
+(function(){var el=$('autoRefOpen');if(el)el.onclick=function(){openAutoRef($('packSel').value);};})();
+/* ★ v29.17：fromChange=true（下单区切换包）每次都弹对应包的参考；
+   初始化/数据刷新只对默认主力包弹一次（sessionStorage），避免轮询反复弹。
    若算力向导(#swz)正在显示，则等向导关闭后再弹，避免两个弹窗叠加。 */
 function maybeAutoRefOnPack(packId,fromChange){
-  if(packId!=='manju_auto')return;
-  /* ★ v29.16：fromChange=true 表示用户真实切换行业包，不受会话标记限制，每次都弹；
-     false 是 boot/数据刷新触发，仍用 sessionStorage 防重复。 */
+  if(!packId)return;
   if(!fromChange){
+    if(packId!=='manju_auto')return;
     var shown=false;
     try{shown=sessionStorage.getItem(AUTO_REF_SHOWN_KEY)==='1';}catch(e){}
     if(shown)return;
@@ -2392,7 +2409,7 @@ function maybeAutoRefOnPack(packId,fromChange){
     (function tryOpen(){
       var wiz=document.getElementById('swz');
       if(wiz&&wiz.classList.contains('on')&&tries<40){tries++;setTimeout(tryOpen,250);return;}
-      openAutoRef();
+      openAutoRef(packId);
     })();
   },500);
 }
@@ -3434,11 +3451,15 @@ $('libChips').addEventListener('click',function(e){
   }
 });
 
-/* 点左栏包卡 = 切当前产线（工位矩阵和顶栏工作台按钮跟着换） */
+/* ★ v29.17：点左栏任意行业包 = 弹该包的参考指令（重复点当前包也弹），并切当前产线 */
 $('packs').addEventListener('click',function(e){
   var c=e.target.closest('.pack');if(!c)return;
   var pid=c.getAttribute('data-pid');
-  if(!pid||pid===flowPack)return;
+  if(!pid)return;
+  /* 会话标记置位：防止随后 renderPacks 的初始化路径再弹一次 */
+  try{sessionStorage.setItem(AUTO_REF_SHOWN_KEY,'1');}catch(e){}
+  openAutoRef(pid);
+  if(pid===flowPack)return;
   flowPack=pid;flowCollapsed={};
   var fs=$('flowPackSel');if(fs)fs.value=pid;
   renderPacks();renderApps();refreshRuns(true);renderFlow();
