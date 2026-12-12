@@ -1226,10 +1226,11 @@ function renderPacks(){
   /* 用户切换「行业包」时：选中漫流自动化包则弹一次创作参考 */
   if(!sel.getAttribute('data-autoref-bound')){
     sel.setAttribute('data-autoref-bound','1');
-    sel.addEventListener('change',function(){maybeAutoRefOnPack(this.value);});
+    sel.addEventListener('change',function(){maybeAutoRefOnPack(this.value,true);});
   }
-  /* 初始默认就是漫流自动化包（主力）时也要弹一次，否则用户永远看不到这份参考 */
-  if(sel.value==='manju_auto')maybeAutoRefOnPack('manju_auto');
+  /* 初始默认就是漫流自动化包（主力）时也要弹一次，否则用户永远看不到这份参考。
+     ★ v29.16：这是初始化/数据刷新路径，传 false 保持每会话只弹一次，避免轮询刷新反复弹。 */
+  if(sel.value==='manju_auto')maybeAutoRefOnPack('manju_auto',false);
 }
 
 function renderHud(){
@@ -2372,14 +2373,18 @@ $('autoRefArea').addEventListener('input',function(){
 });
 /* 下单区旁的手动入口：随时重新打开创作参考模板（关闭后仍可再编辑） */
 (function(){var el=$('autoRefOpen');if(el)el.onclick=openAutoRef;})();
-/* 选中漫流自动化包时自动弹一次；用 sessionStorage 记"本会话已弹过"，避免勾选包/刷新 options 时反复弹。
+/* ★ v29.16：用户每次手动切换到漫流自动化包都弹提示词指令弹窗；
+   初始化/数据刷新路径仍用 sessionStorage 限一次，避免轮询刷新反复弹。
+   fromChange=true（用户 change 事件）跳过"本会话已弹过"判断，其余场景保持单次。
    若算力向导(#swz)正在显示，则等向导关闭后再弹，避免两个弹窗叠加。 */
-function maybeAutoRefOnPack(packId){
+function maybeAutoRefOnPack(packId,fromChange){
   if(packId!=='manju_auto')return;
-  var shown=false;
-  try{shown=sessionStorage.getItem(AUTO_REF_SHOWN_KEY)==='1';}catch(e){}
-  if(shown)return;
-  try{sessionStorage.setItem(AUTO_REF_SHOWN_KEY,'1');}catch(e){}
+  if(!fromChange){
+    var shown=false;
+    try{shown=sessionStorage.getItem(AUTO_REF_SHOWN_KEY)==='1';}catch(e){}
+    if(shown)return;
+    try{sessionStorage.setItem(AUTO_REF_SHOWN_KEY,'1');}catch(e){}
+  }
   /* 稍等一下：boot 里算力向导是异步 fetch /setup/status 后才弹，给它时间先出现 */
   setTimeout(function(){
     var tries=0;
