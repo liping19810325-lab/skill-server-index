@@ -2962,6 +2962,26 @@ function collectWrittenEpisodeSet(){
 }
 /* 从"用户指令"里解析本次创作任务的目标集数区间；非明确多集要求返回 null。
    兼容中文数字与"继续写第N集到第M集"——让手动续写也能建立目标锚点。 */
+/* ★ v29.15 时长语境排除：「第N-M集每集时长90秒」里的区间是时长说明，不是写作起点。
+   命中区间后若其后紧跟明确的时长数值，跳过该匹配、继续找下一个真实写作区间；
+   都匹配不到时返回 null，让后续的「N集剧本/正文」兜底按 from=1 解析，杜绝跳过第1集。 */
+function mfIsDurationTail(t){
+    const x = String(t||"");
+    return /^\s*[，,、：:]?\s*(?:每\s*集\s*)?(?:时长|片长)\s*(?:为|约)?\s*\d+\s*(?:秒|分钟|分\b|s\b)/.test(x)
+        || /^\s*[，,、：:]?\s*(?:每\s*集\s*)?(?:为|约)?\s*\d+\s*(?:秒|分钟|分\b|s\b)/.test(x)
+        || /^\s*[，,、：:]?\s*[（(]\s*(?:每\s*集\s*)?(?:时长|约?\s*\d+\s*(?:秒|分钟|分\b))/.test(x);
+}
+function mfMatchEpisodeRange(s, pattern){
+    const src = String(s||"");
+    const re = new RegExp(pattern, "g");
+    let m;
+    while((m = re.exec(src)) !== null){
+        const end = m.index + (m[0]||"").length;
+        if(mfIsDurationTail(src.slice(end, end + 24))) continue;
+        return m;
+    }
+    return null;
+}
 function parseScriptGoalFromCommand(cmd){
     const s = String(cmd||"");
     if(!s.trim()) return null;
@@ -2978,7 +2998,7 @@ function parseScriptGoalFromCommand(cmd){
     /* 中文数字只用到 mfCnNumToInt 能解析的范围（个/十/几十）；"百"不放进字符类，
        否则 "一百" 会被 mfCnNumToInt 判成 0。区间放宽：第一个"集"字可省（第15到第100集）。 */
     const NUM = "(\\d+|[一二两三四五六七八九十]+)";
-    let m = s.match(new RegExp("第?\\s*"+NUM+"\\s*集?\\s*(?:到|至|[-–—~])\\s*第?\\s*"+NUM+"\\s*集"));
+    let m = mfMatchEpisodeRange(s, "第?\\s*"+NUM+"\\s*集?\\s*(?:到|至|[-–—~])\\s*第?\\s*"+NUM+"\\s*集");
     if(m){
         const a = mfCnNumToInt(m[1]), b = mfCnNumToInt(m[2]);
         if(a>=1 && b>=a && b<=500) return { from:a, total:b };
@@ -6561,7 +6581,7 @@ function parseScriptEpisodeRequest(cmd){
         }
     }
     // 区间：1-3集 / 1~3集 / 1到3集 / 第1—3集 / 第1集到第100集（NUM 后可带"集"字）
-    let m = s.match(new RegExp("第?\\s*" + NUM + "\\s*集?\\s*[-~—到至]\\s*第?\\s*" + NUM + "\\s*集"));
+    let m = mfMatchEpisodeRange(s, "第?\\s*" + NUM + "\\s*集?\\s*[-~—到至]\\s*第?\\s*" + NUM + "\\s*集");
     if(m){
         const a = mfCnNumToInt(m[1]), b = mfCnNumToInt(m[2]);
         if(a >= 1 && b >= a && b <= 200){ r.mode = (b - a + 1) > 1 ? "multi" : "single"; r.count = b - a + 1; r.from = a; r.to = b; r.matched = true; r.raw = m[0]; return r; }
