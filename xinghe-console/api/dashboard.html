@@ -2900,6 +2900,20 @@ function pickSource(k){
   // 顺手把该来源的默认地址填进面板，让人看见会切成什么
   var det=cfgCache&&cfgCache.sources_detail&&cfgCache.sources_detail[k];
   if(det)fillConnectors(det);
+  /* ★ v29.20：顶栏档位与算力中心档位合一（这是"顶栏选本机、弹窗仍第三方"的根因修复）。
+     旧逻辑顶栏只写 srcSel/compute_source，而自动化弹窗 inferCompute 只认 compute_hint，
+     两套状态不通；并且提交任务时 loadConfig(true) 会把 srcSel 冲回后端旧值，
+     导致未点"保存并生效"的顶栏选择丢失 → 弹窗退回第三方API。
+     现在点顶栏算力来源即刻归一化写入 compute_hint 并落库，与算力中心共享同一档位：
+     归一化与 inferCompute 一致 api/third_party→api，其余(local/private/comfyui/manflow)→local。 */
+  try{
+    var _m=String(k||'').toLowerCase();
+    if(_m==='api'||_m==='third_party'||_m==='third-party')_m='api';
+    else _m='local';
+    webCfg=webCfg||{};webCfg.compute_hint=_m;
+    fetch('/api/compute/share',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({payload:{compute_hint:_m}})});
+  }catch(e){}
 }
 function saveConfig(){
   var btn=$('dwSave');btn.disabled=true;
@@ -3709,6 +3723,17 @@ var StageConductor=(function(){
     if(k==='api'||k==='third_party'||k==='third-party')return 'api';
     return 'local'; /* local/private/comfyui/manflow/空 一律本机；manflow 占位不可运行 */
   }
+  /* ★ v29.20：把当前算力档位写回共用配置并持久化到后端，使下一次新任务 inferCompute 读到的
+     就是用户最新选定/在弹窗里手动切换的档位，不再退回旧的 api。fetch 已被全局包装，自动带
+     X-Client-Id / X-Compute-Pass；后端 save 为 merge 语义，只传 compute_hint 不动其它配置。 */
+  function persistComputeHint(mode){
+    try{
+      webCfg=webCfg||{};webCfg.compute_hint=mode;
+      fetch('/api/compute/share',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({payload:{compute_hint:mode}})})
+        .catch(function(e){pushLog('CFG','算力档位持久化失败：'+(e&&e.message||e),'bad');});
+    }catch(e){}
+  }
   var CMP_LABEL={manflow:'漫流算力（占位·不可运行）',local:'本机算力',api:'第三方API'};
   function renderCompute(){
     var el=$('stageCompute');if(!el)return;
@@ -3803,6 +3828,9 @@ var StageConductor=(function(){
           S.compute=m;renderCompute();
           if(changed){
             pushLog('CFG','网页算力已同步：'+(CMP_LABEL[m]||m)+(m==='manflow'?'（占位档，点生成会报错）':''),m==='manflow'?'warn':'ok');
+            /* ★ v29.20：回写共用配置并落库——用户在弹窗里手动切到本机算力后，总控台记住该档位，
+               下一次新任务 begin() 的 inferCompute 就继承本机，不再每次都退回第三方API。 */
+            persistComputeHint(m);
             /* 广播给其它已开阶段网页一起对齐（不带 stage = 所有网页都应用） */
             broadcast({type:'compute',mode:m});
           }

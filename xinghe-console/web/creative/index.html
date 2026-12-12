@@ -1584,7 +1584,7 @@ function mfApplyExternalComputeMode(mode){
 function mfInitComputeSync(){
     /* 总控台算力中心「立即同步」后刷新内存与输入框：桥接脚本已把最新地址/Key/模型名/API配置
        写进 localStorage，这里把页面正在用的变量同步过来（自动化弹窗不整页刷新也能生效）。 */
-    window.addEventListener("mfComputeSynced", ()=>{
+    window.addEventListener("mfComputeSynced", (evt)=>{
         try{
             const nb = safeStorage.get(STORAGE_KEY_LOCAL_BASE) || "";
             const baseEl = mfEl("localBaseInput");
@@ -1592,10 +1592,13 @@ function mfInitComputeSync(){
             const nm = safeStorage.get("manflows_local_model") || "";
             if(nm && inpLocalModel){ inpLocalModel.value = nm; localModelName = nm; }
             if(typeof loadApiProfiles === "function") loadApiProfiles();   /* 内部会重建 apiProfiles / currentProfileId 并回填输入框 */
-            /* 算力中心默认档位：自动化弹窗由 URL mfCompute 决定，不被覆盖；手动页跟随总控台 */
+            /* 算力中心默认档位同步：手动页跟随总控台；自动化弹窗旧逻辑一律忽略(由 URL mfCompute 决定)，
+               这是"点了立即同步也不切档"的根因。★ v29.20：用户点「立即同步」detail.force=true 时，
+               即使自动化弹窗也应用总控台档位；页面自动同步(force=false)保持原样，不打断流水线。 */
             const hint = safeStorage.get("mf_console_compute_hint") || "";
             const isAuto = (()=>{ try{ return !!new URLSearchParams(location.search).get("mfStage"); }catch(e){ return false; } })();
-            if(hint && !isAuto && typeof mfApplyExternalComputeMode === "function") mfApplyExternalComputeMode(hint);
+            const forced = !!(evt && evt.detail && evt.detail.force);
+            if(hint && (!isAuto || forced) && typeof mfApplyExternalComputeMode === "function") mfApplyExternalComputeMode(hint);
         }catch(e){}
     });
     window.addEventListener("storage", ev=>{
