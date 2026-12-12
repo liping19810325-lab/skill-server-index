@@ -3335,7 +3335,8 @@ function wcFill(){
   if(sp){
     var sources=(cfgCache&&cfgCache.sources)||{};
     var keys=Object.keys(sources);if(!keys.length)keys=['local','api'];
-    var cur=c.compute_hint||(cfgCache&&cfgCache.app&&cfgCache.app.compute_source)||'local';
+    /* ★ v29.22：优先读 local.compute_mode（旧后端唯一能存的档位字段） */
+    var cur=(c.local&&c.local.compute_mode)||c.compute_hint||(cfgCache&&cfgCache.app&&cfgCache.app.compute_source)||'local';
     wcSelSource=cur;
     sp.innerHTML=keys.map(function(k){
       var s=sources[k]||{};
@@ -3363,6 +3364,8 @@ function setComputeMode(mode){
        :(mode==='manflow'?'manflow':'local');
   try{
     webCfg=webCfg||{};webCfg.compute_hint=mode;
+    webCfg.local=webCfg.local||{};webCfg.local.compute_mode=mode;  /* ★ v29.22：旧后端认 local 段 */
+    try{localStorage.setItem('mf_console_compute_hint',mode);}catch(e){}  /* 同源弹窗直接读 */
     wcSelSource=mode;
     try{srcSel=mode;srcState.key=mode;}catch(e){}
     syncTopModeUI(mode);
@@ -3373,7 +3376,7 @@ function setComputeMode(mode){
       x.classList.toggle('on',on);
     });
     fetch('/api/compute/share',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({payload:{compute_hint:mode}})})
+      body:JSON.stringify({payload:{compute_hint:mode,local:{compute_mode:mode}}})})
       .then(function(){var h=document.getElementById('wcModeTopHint');
         if(h)h.textContent='✓ 已切换为'+(CMP_LABEL[mode]||mode)+'并记住 · 半自动弹窗将默认用这个档位';})
       .catch(function(e){var h=document.getElementById('wcModeTopHint');
@@ -3467,6 +3470,9 @@ $('wcSave').onclick=function(){
      不调用后端 /config/source——那里会把连接器整块换成出厂地址，覆盖用户在这里填的地址。
      后端执行器的连接器由「连接器·高级」页单独维护，互不影响。 */
   payload.compute_hint=wcSelSource||(cfgCache&&cfgCache.app&&cfgCache.app.compute_source)||'local';
+  /* ★ v29.22：档位镜像进 local 段，旧后端也能存、刷新读回不回退 */
+  payload.local=payload.local||{};
+  payload.local.compute_mode=webCfg.local&&webCfg.local.compute_mode||payload.compute_hint||'local';
   fetch('/api/compute/share',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({payload:payload})})
     .then(function(r){return r.json().then(function(x){if(!r.ok)throw new Error(x.detail||r.status);return x;});})
@@ -3498,6 +3504,9 @@ $('libSave').onclick=function(){
   var payload=libCollectPayload();
   /* 保留三网页仍在用的档位标记；新看板不改它，避免影响网页内的档位切换 */
   payload.compute_hint=webCfg.compute_hint||'local';
+  /* ★ v29.22：档位镜像进 local 段，旧后端也能存 */
+  payload.local=payload.local||{};
+  payload.local.compute_mode=webCfg.local&&webCfg.local.compute_mode||payload.compute_hint||'local';
   fetch('/api/compute/share',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({payload:payload})})
     .then(function(r){return r.json().then(function(x){if(!r.ok)throw new Error(x.detail||r.status);return x;});})
@@ -3768,7 +3777,11 @@ var StageConductor=(function(){
      任一网页手动切换后以子网页上报为准（见 compute 消息），后续阶段网页统一继承。 */
   function inferCompute(){
     var k='';
-    try{k=String((webCfg&&webCfg.compute_hint)||'').trim();}catch(e){}
+    /* ★ v29.22：线上 NAS 后端是旧镜像，不认识顶层 compute_hint（写入即被丢弃），
+       真正能落库并原样读回的是 local 段。所以优先读 local.compute_mode（本次新增镜像），
+       其次兼容旧 compute_hint，最后退回 srcSel。三者都缺才默认 local。 */
+    try{k=String((webCfg&&webCfg.local&&webCfg.local.compute_mode)||'').trim();}catch(e){}
+    if(!k){try{k=String((webCfg&&webCfg.compute_hint)||'').trim();}catch(e){}}
     if(!k)k=(typeof srcSel!=='undefined'&&srcSel)?String(srcSel):'local';
     k=String(k).toLowerCase();
     if(k==='api'||k==='third_party'||k==='third-party')return 'api';
@@ -3780,8 +3793,10 @@ var StageConductor=(function(){
   function persistComputeHint(mode){
     try{
       webCfg=webCfg||{};webCfg.compute_hint=mode;
+      webCfg.local=webCfg.local||{};webCfg.local.compute_mode=mode;  /* ★ v29.22：镜像进 local 段，旧后端也能落库 */
+      try{localStorage.setItem('mf_console_compute_hint',mode);}catch(e){}  /* 同源 localStorage 兜底，弹窗直接读 */
       fetch('/api/compute/share',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({payload:{compute_hint:mode}})})
+        body:JSON.stringify({payload:{compute_hint:mode,local:{compute_mode:mode}}})})
         .catch(function(e){pushLog('CFG','算力档位持久化失败：'+(e&&e.message||e),'bad');});
     }catch(e){}
   }
