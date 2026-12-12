@@ -35,7 +35,7 @@
      只有 window.opener.postMessage 跨域可达。parentWin 优先认 opener。 */
   var parentWin = (window.opener && window.opener !== window) ? window.opener
                   : ((window.parent && window.parent !== window) ? window.parent : null);
-  var paused = false, stopped = false, finished = false;
+  var paused = false, stopped = false, finished = false, failureStalled = false;
   var watchTimer = null, doneSent = false, gateTimer = null, pendingStart = null;
   var gateReadySince = 0, chatBaseLen = 0;
   var armedByBoot = false;  /* 闸门是否已由 localStorage 自举弹起（历史标记，保留兼容） */
@@ -569,28 +569,41 @@
     watchTimer = setInterval(function () {
       if (stopped || finished) { clearInterval(watchTimer); watchTimer = null; return; }
       if (paused) return;
-      var fresh = readChat().slice(chatBaseLen);
-      /* 失败关键字：算力未连通 / 生成中断 → 立即停，不自动确认续写 */
-      if (/请求异常|Failed to fetch|生成已中断|开工前先跟你确认/.test(fresh)) {
-        clearInterval(watchTimer); watchTimer = null;
-        stopped = true;
-        callPage('try{'
-          + 'if(typeof stopGenerate==="function")stopGenerate(true);'
-          + 'if(typeof mfClarifyPending!=="undefined")mfClarifyPending=null;'
-          + 'if(typeof mfAutoContinue!=="undefined")mfAutoContinue=null;'
-          + 'if(typeof mfResumeMode!=="undefined")mfResumeMode=false;'
-          + '}catch(e){}');
-        dot("stop");
-        hint("⚠ 算力请求失败（Failed to fetch），已停止自动续写，请检查算力后回总控台重试");
-        var st = document.getElementById("mfGateState");
-        if (st) { st.className = "gstate err"; st.textContent = "⚠ 算力请求失败（Failed to fetch），已停止自动续写。请检查本机算力 / 第三方API 后回总控台重试。"; }
-        signal("stage_error", { stage: stage, reason: "Failed to fetch / 算力未连通" });
-        return;
-      }
       var generating = false;
       try { generating = !!callPage('typeof isGenerating==="function" && isGenerating()'); } catch (e) {}
       var text = "";
       try { text = String(callPage('typeof fullAiText==="string" ? fullAiText : ""') || ""); } catch (e) {}
+
+      /* ★ v29.19 方案B：失败态优先独立处理，避免失败文本残留导致死循环。
+         用户在失败态下点「开始」→ isGenerating() 再次变 true，据此判定"已恢复"：
+         解除挂起、前移基线（跳过旧失败文本）、恢复完成监控。
+         断点续写态(mfClarifyPending/mfTurnSnapshot)由创作台自己保留，本脚本绝不触碰——
+         否则用户切算力后带不回原指令，模型另起炉灶乱写（"一切换算力就断链、输出脱节"的根因）。 */
+      if (failureStalled) {
+        if (generating) {
+          failureStalled = false;
+          chatBaseLen = readChat().length;  /* 前移基线，旧失败文本不再被当作本轮新增 */
+          dot(""); hint("算力已恢复 · 继续监控本阶段生成");
+          var stR = document.getElementById("mfGateState");
+          if (stR) { stR.className = "gstate"; stR.textContent = "✓ 算力已恢复 · 正在续写本阶段"; }
+          signal("stage_resumed", { stage: stage });
+        }
+        return;
+      }
+
+      var fresh = readChat().slice(chatBaseLen);
+      /* 失败关键字：算力未连通 / 生成中断。
+         不再"停表+全局stop+清空续写态"；进入等待修复态，不 stop、不清断点态、只发非致命提示。 */
+      if (/请求异常|Failed to fetch|生成已中断|开工前先跟你确认/.test(fresh)) {
+        failureStalled = true;
+        dot("stop");
+        hint("⚠ 算力请求失败：原指令与已写正文都保留着。请在本页切好算力后点「开始」继续本阶段，不必回总控台重来");
+        var st = document.getElementById("mfGateState");
+        if (st) { st.className = "gstate err"; st.textContent = "⚠ 算力未连通 · 原指令已保留，请切好算力后点本页「开始」续写（本阶段未停止）"; }
+        /* 非致命信号：总控台只记日志、不 stop(false)，保住自动化链路与后续阶段 */
+        signal("stage_stalled", { stage: stage, reason: "算力未连通 · 等待用户在本页切换算力后续写" });
+        return;
+      }
       /* ★ v18.1：用户点创作台「停止」实为暂停待续写。暂停 abort 后 isGenerating() 变 false、
          但正文只是半截——此时不能弹出阶段完成卡。用户再点「开始」断点续写、真正写完后
          mfStagePausedByUser 清零，这里才判完成弹卡让用户选下一阶段/留本页查看。 */

@@ -3768,11 +3768,19 @@ var StageConductor=(function(){
     try{broadcast({type:'stage_error',reason:'material'});}catch(e){}
     stop(false);
   }
-  /* 本次任务统一的算力档位：默认取总控台当前算力来源推断，绝不用不可运行的 manflow；
-     任一网页手动切换后以子网页上报为准，后续阶段网页统一继承。 */
+  /* 本次任务统一的算力档位 —— ★ v29.19 方案A：以「算力中心」用户当前选定档位(compute_hint)为准，
+     绝不再用顶栏那个独立的 srcSel（它与算力中心是两套状态、默认 private 常被误判，
+     正是"总控台选本机、弹窗却全是第三方API"的根因）。
+     归一化：local/private/comfyui→local；api/third_party→api；manflow 占位档不可运行→local。
+     compute_hint 缺失时才退回 srcSel，再退回 local。
+     任一网页手动切换后以子网页上报为准（见 compute 消息），后续阶段网页统一继承。 */
   function inferCompute(){
-    var k=(typeof srcSel!=='undefined'&&srcSel)?srcSel:'local';
-    return k==='api'?'api':'local';
+    var k='';
+    try{k=String((webCfg&&webCfg.compute_hint)||'').trim();}catch(e){}
+    if(!k)k=(typeof srcSel!=='undefined'&&srcSel)?String(srcSel):'local';
+    k=String(k).toLowerCase();
+    if(k==='api'||k==='third_party'||k==='third-party')return 'api';
+    return 'local'; /* local/private/comfyui/manflow/空 一律本机；manflow 占位不可运行 */
   }
   var CMP_LABEL={manflow:'漫流算力（占位·不可运行）',local:'本机算力',api:'第三方API'};
   function renderCompute(){
@@ -3910,9 +3918,20 @@ var StageConductor=(function(){
         if(d.openedNext&&d.stage)S.childOpenedStep=d.stage+1;
         onStageDone(d.stage);
       }
+      else if(d.type==='stage_stalled'){
+        /* ★ v29.19 方案B：子网页算力未连通，但断点态与原指令都保留着，等用户在该页切算力后点「开始」续写。
+           只记日志/提示，绝不 stop(false)——停掉整条链正是"一切换算力就断链、输出脱节"的根因。
+           链路保持存活，用户续写成功后该页照常报 stage_done，总控台正常推进。 */
+        pushLog('CFG','阶段'+(d.stage||S.step)+'算力未连通：原指令已保留，等待在该创作台切换算力后继续（流程保持中）','warn');
+        var sh2=$('stageHint');if(sh2)sh2.textContent='⚠ 阶段'+(d.stage||S.step)+'算力未连通 · 请在弹出的创作台切好算力后点「开始」继续；原指令与已写正文都保留着';
+      }
+      else if(d.type==='stage_resumed'){
+        pushLog('CFG','阶段'+(d.stage||S.step)+'算力已恢复，继续本阶段生成','ok');
+        var sh3=$('stageHint');if(sh3)sh3.textContent='阶段'+(d.stage||S.step)+'算力已恢复 · 继续生成中';
+      }
       else if(d.type==='stage_error'){
-        /* 网页侧生成失败（如算力未连通 Failed to fetch）：停掉演出并明确提示，
-           绝不让流程静默卡死或误当成完成。子网页已自行清掉断点续写态。 */
+        /* 真正的致命错误（如取不到本轮剧本产物）才停链。算力未连通已改走 stage_stalled，
+           不再清断点态/停整链——用户可在原页切算力续写，不必回总控台重来。 */
         pushLog('AUTO','阶段'+(d.stage||S.step)+'失败：'+(d.reason||'生成异常')+'（已停止自动续写）','bad');
         var sh=$('stageHint');if(sh)sh.textContent='⚠ 阶段'+(d.stage||S.step)+'失败：'+(d.reason||'生成异常')+' · 请检查算力后重新提交';
         stop(false);
