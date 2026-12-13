@@ -1661,7 +1661,7 @@ function appsOf(pid){
     }
     if(!hasEditor){
       apps=apps.slice();
-      var ed={key:'editor',label:'剪辑台',url:'/studio/creative/editor.html',desc:'漫流AI剪辑台'};
+      var ed={key:'editor',label:'剪辑台',url:'/editor',desc:'漫流AI剪辑台'}; /* ★ v29.25：不再指向 NAS 副本相对路径 */
       if(hasCanvas>=0)apps.splice(hasCanvas+1,0,ed);else apps.push(ed);
     }
   }
@@ -1685,7 +1685,8 @@ function appUrl(key,pid){
 /* v0.8.1：创作台 / 画布 / 剪辑台统一跳公网已上线的老网页（以老网页为准，总控台不另存一套）。
    要换域名只改这里；自定义外部工作台（绝对 URL）仍按包里配置走。 */
 var STUDIO_PUBLIC='https://www.manflows.com';
-var STUDIO_MAP={creative:STUDIO_PUBLIC+'/',canvas:STUDIO_PUBLIC+'/canvas.html',editor:STUDIO_PUBLIC+'/editor.html'};
+/* ★ v29.25：统一无扩展名路由——/canvas.html 与 /editor.html 在 CF Pages 上是 308 跳转 */
+var STUDIO_MAP={creative:STUDIO_PUBLIC+'/',canvas:STUDIO_PUBLIC+'/canvas',editor:STUDIO_PUBLIC+'/editor'};
 function studioUrl(which,url){
   if(STUDIO_MAP[which])return STUDIO_MAP[which];
   if(url&&/^https?:\/\//i.test(url))return url;
@@ -4070,9 +4071,8 @@ var StageConductor=(function(){
     if(!noRunId)m.runId=S.runId;
     if(bus){try{bus.postMessage(m);}catch(e){}}
     try{localStorage.setItem('mf_auto_bus_cmd',JSON.stringify(m));}catch(e){}
-    /* ★ v17 跨域：总控台(manflows.com)与弹窗(www.manflows.com)不同源，
-       BroadcastChannel/localStorage 被域名隔离，父→子唯一 guaranteed 可达的是窗口句柄 postMessage。
-       逐个已开阶段窗口直发；这是对跨域弹窗真正生效的通道，同源时与前两条并存冗余无害。 */
+    /* ★ v29.25：四前端已同在 www.manflows.com（与弹窗同源），BroadcastChannel/localStorage 可用；
+       窗口句柄 postMessage 仍保留作冗余直发通道，兼容旧跨域部署与 opener 链路，行为不变。 */
     try{
       if(S.wins)Object.keys(S.wins).forEach(function(k){
         var w=S.wins[k];

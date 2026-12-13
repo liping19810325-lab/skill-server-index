@@ -1659,7 +1659,7 @@ function appsOf(pid){
     }
     if(!hasEditor){
       apps=apps.slice();
-      var ed={key:'editor',label:'剪辑台',url:'/studio/creative/editor.html',desc:'漫流AI剪辑台'};
+      var ed={key:'editor',label:'剪辑台',url:'/editor',desc:'漫流AI剪辑台'}; /* ★ v29.25：不再指向 NAS 副本相对路径 */
       if(hasCanvas>=0)apps.splice(hasCanvas+1,0,ed);else apps.push(ed);
     }
   }
@@ -1683,7 +1683,8 @@ function appUrl(key,pid){
 /* v0.8.1：创作台 / 画布 / 剪辑台统一跳公网已上线的老网页（以老网页为准，总控台不另存一套）。
    要换域名只改这里；自定义外部工作台（绝对 URL）仍按包里配置走。 */
 var STUDIO_PUBLIC='https://www.manflows.com';
-var STUDIO_MAP={creative:STUDIO_PUBLIC+'/',canvas:STUDIO_PUBLIC+'/canvas.html',editor:STUDIO_PUBLIC+'/editor.html'};
+/* ★ v29.25：统一无扩展名路由——/canvas.html 与 /editor.html 在 CF Pages 上是 308 跳转 */
+var STUDIO_MAP={creative:STUDIO_PUBLIC+'/',canvas:STUDIO_PUBLIC+'/canvas',editor:STUDIO_PUBLIC+'/editor'};
 function studioUrl(which,url){
   if(STUDIO_MAP[which])return STUDIO_MAP[which];
   if(url&&/^https?:\/\//i.test(url))return url;

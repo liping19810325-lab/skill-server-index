@@ -83,17 +83,22 @@ def _derive(salt: bytes, nonce: bytes, length: int) -> bytes:
 
 def _seal(data: bytes) -> str:
     salt, nonce = secrets.token_bytes(16), secrets.token_bytes(16)
-    cipher = bytes(a ^ b for a, b in zip(data, _derive(salt, nonce, len(data))))
-    mac = hmac.new(_derive(salt, nonce, 32), cipher, hashlib.sha256).digest()
+    # ★ v29.25：一次派生同时得到 XOR 密钥流与 MAC 密钥。旧实现调用两次 _derive，
+    # 而 PBKDF2 按 32B 分段，两次结果前缀完全相同——密文格式逐字节兼容，耗时约减半。
+    stream = _derive(salt, nonce, max(32, len(data)))
+    cipher = bytes(a ^ b for a, b in zip(data, stream[:len(data)]))
+    mac = hmac.new(stream[:32], cipher, hashlib.sha256).digest()
     return base64.urlsafe_b64encode(salt + nonce + mac + cipher).decode("ascii")
 
 
 def _open(token: str) -> bytes:
     blob = base64.urlsafe_b64decode(token.encode("ascii"))
     salt, nonce, mac, cipher = blob[:16], blob[16:32], blob[32:64], blob[64:]
-    if not hmac.compare_digest(mac, hmac.new(_derive(salt, nonce, 32), cipher, hashlib.sha256).digest()):
+    # ★ v29.25：与 _seal 同构，一次派生复用，兼容旧密文
+    stream = _derive(salt, nonce, max(32, len(cipher)))
+    if not hmac.compare_digest(mac, hmac.new(stream[:32], cipher, hashlib.sha256).digest()):
         raise ValueError("算力配置校验失败（主密钥可能已变更）")
-    return bytes(a ^ b for a, b in zip(cipher, _derive(salt, nonce, len(cipher))))
+    return bytes(a ^ b for a, b in zip(cipher, stream[:len(cipher)]))
 
 
 def empty_library() -> dict:

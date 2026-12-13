@@ -1,5 +1,5 @@
 /* ============================================================
-   漫流 · 自动化遥控器 (mf-stage.js)  v29.13
+   漫流 · 自动化遥控器 (mf-stage.js)  v29.25   （v29.13 起持续演进，含 v29.19/24 逻辑）
    ------------------------------------------------------------
    · 仅当网页被总控台以 ?mfStage=1..5 打开时激活，人工操作零影响
    · 总控台 = 遥控器；本网页 = 真实作业现场（原网页 loadSkill / sendMessage）
@@ -30,9 +30,9 @@
      总控台下发的 start/stop/pause/compute 需经本窗下传子窗。 */
   var nextUrl = qs.get("mfNextUrl") || "";
   var childWin = null;
-  /* ★ v17 跨域：弹窗由 window.open 打开，parent 是自己；真正的父窗口是 opener。
-     总控台(manflows.com)与弹窗(www.manflows.com)不同源，BroadcastChannel/localStorage 被域名隔离，
-     只有 window.opener.postMessage 跨域可达。parentWin 优先认 opener。 */
+  /* ★ v29.25：弹窗由 window.open 打开，parent 是自己；真正的父窗口是 opener。
+     四前端现已同域（www.manflows.com），BroadcastChannel/localStorage 可用；
+     window.opener.postMessage 仍作为最可靠的直发通道保留，parentWin 优先认 opener。 */
   var parentWin = (window.opener && window.opener !== window) ? window.opener
                   : ((window.parent && window.parent !== window) ? window.parent : null);
   var paused = false, stopped = false, finished = false, failureStalled = false;
@@ -89,13 +89,13 @@
     if (payload) for (var k in payload) m[k] = payload[k];
     if (bus) { try { bus.postMessage(m); } catch (e) {} }
     try { localStorage.setItem('mf_auto_bus_msg', JSON.stringify(m)); } catch (e) {}
-    /* ★ v17：弹窗跨域，opener 通道是唯一 guaranteed 可达的回传路径。
+    /* ★ v29.25：opener 通道是最可靠的回传路径（同源后仍优先），其余两条为冗余。
        ready/stage_done/compute/stage_error 全靠它回总控台，不再依赖同源总线。 */
     if (parentWin) { try { parentWin.postMessage(m, "*"); } catch (e) {} }
   }
 
   /* ================= v29.13 产物索引：三类标记 + runId 隔离 + 取本轮最新 =================
-     创作台三阶段同在 www.manflows.com，localStorage 同源共享；总控台可能跨域，故索引的
+     创作台三阶段同在 www.manflows.com，localStorage 同源共享；总控台与后端另域，故索引的
      写入与读取都放在创作台侧，不依赖总控台的 stage_done 到达时序。
        mf_stage_artifacts = { [runId]: [ {kind,stage,text,ts,drama} ] }
      kind：script(剧本类) / asset_prompt(生图提示词类) / video_prompt(生视频提示词类)。
@@ -741,7 +741,7 @@
   }
 
   /* ★ v20 链式信号中继：下一阶段新窗是本窗在手势内 window.open 的，它的 opener=本窗
-     （不是总控台）。跨域下 BroadcastChannel/localStorage 都被域名隔离，只有 postMessage 可达，
+     （不是总控台）。同源下 BroadcastChannel/localStorage 可用，但链式开窗的 postMessage 仍最直接，
      所以新窗与总控台之间的消息必须经本窗逐级上抛/下传，否则新窗收不到 start、总控台收不到
      stage_done，流程卡死。用 e.source 精确区分「子窗上来」与「父窗/总控台下来」。 */
   window.addEventListener("message", function (e) {

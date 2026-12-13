@@ -7275,14 +7275,7 @@ async function detectClipSilences(a,c,cfg){
     return res;
 }
 
-function blobToBase64(blob){
-    return new Promise((res,rej)=>{
-        const fr=new FileReader();
-        fr.onload=()=>res(String(fr.result||"").split(",")[1]||"");
-        fr.onerror=()=>rej(new Error("读取素材字节失败"));
-        fr.readAsDataURL(blob);
-    });
-}
+/* ★ v29.25：此处原有重复的 blobToBase64 定义（被文件末尾同名函数覆盖，属死代码）已删除 */
 /* 浏览器本地抽音轨：把素材按片段保留区间拼成 16k 单声道 WAV。
    用于给本机服务传输前瘦身——232MB 视频 base64 后 ~310MB 会超过服务 300MB body 上限、
    且浏览器构造超大字符串极易失败；抽出音轨后通常仅几 MB。解码失败返回 null 让调用方回退原路径。 */
@@ -13234,6 +13227,6 @@ init().catch(e=>{ console.error("初始化失败",e); toast("初始化失败："
 </script>
 <script src="./mf-compute-bridge.js"></script>
 <script src="./xh-console-btn.js"></script>
-<script src="./mf-stage.js?v=19"></script>
+<script src="./mf-stage.js?v=30"></script>
 </body>
 </html>
