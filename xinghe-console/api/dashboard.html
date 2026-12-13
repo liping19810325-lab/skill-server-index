@@ -3893,10 +3893,16 @@ var StageConductor=(function(){
         }
       }
       else if(d.type==='compute'){
-        /* 子网页算力档位（用户手动切换 / 打开时套用）主动回报 → 记为本次任务的权威档位，
-           同步到总线条显示；后续新开的阶段网页继承同一档位，避免退回不可运行的默认档。 */
+        /* ★ v29.24.s2：来源校验。旧逻辑对任何 compute 消息都改 S.compute + 落库 + 广播；
+           同一 runId 下多个阶段网页并存时（半自动每阶段新开窗、旧窗不关），旧网页的初始
+           强报 last-write-wins 会把用户刚选的档位拉回 —— 即"选本地几秒后自己变回API"。
+           现在只接受：当前 runId + 当前阶段 + 用户主动切档(reason=user)。 */
         var m=d.mode;
         if(m==='manflow'||m==='local'||m==='api'){
+          var sameRun=!!d.runId&&d.runId===S.runId;
+          var sameStage=(!S.step||!d.stage||d.stage===S.step);
+          /* 初始强报 / 旧阶段网页 / 无 runId 的消息：完全忽略，不改显示、不落库、不广播 */
+          if(!sameRun||!sameStage||d.reason!=='user')return;
           var changed=(S.compute!==m);
           S.compute=m;renderCompute();
           if(changed){

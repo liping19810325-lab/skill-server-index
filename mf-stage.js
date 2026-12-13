@@ -202,7 +202,8 @@
     if (!force && m === lastReported) return;
     lastReported = m;
     renderCompute(m);
-    signal("compute", { mode: m, page: PAGE });
+    /* ★ v29.24.s2：区分「页面初始化强报」与「用户主动切档」，供总控台做来源校验 */
+    signal("compute", { mode: m, page: PAGE, reason: force ? "init" : "user" });
   }
   function watchCompute() {
     reportCompute(true);
