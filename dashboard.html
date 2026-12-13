@@ -1131,7 +1131,14 @@ var SITE_ORIGIN=location.origin;
       return protocols?new OW(url,protocols):new OW(url);
     };
     fetch('/api/identity').then(function(r){return r.json();}).then(function(d){
-      if(d&&d.client_token){clientToken=d.client_token;}
+      if(d&&d.client_token){
+        clientToken=d.client_token;
+        /* ★ v29.23.s3：签名身份写进同源 localStorage 供弹出的创作台/画布桥接脚本读取，
+           不再塞进 URL（历史记录/分享链接会泄露身份，可被冒用取他人产物）。
+           键与 mf-bridge.js 的 localCid() 首选项对齐；启用 XINGHE_TENANT_SECRET 后
+           这里存的就是 'id.sig'，保证子页 X-Client-Id 能通过验签。 */
+        try{localStorage.setItem('mf_console_token',clientToken);}catch(e){}
+      }
     }).catch(function(){});
     /* 众测：前端未捕获异常自动上报，管理员能在 /admin/overview 看到 */
     window.addEventListener('error',function(e){
@@ -1695,7 +1702,8 @@ function openStudio(which,url){
   var apiRoot=apiRootAbs();
   var q='?mfRun='+encodeURIComponent(rid||'')+'&mfStation='+encodeURIComponent(stnSid||'')
     +'&mfFrom=xinghe&mfApi='+encodeURIComponent(SITE_ORIGIN)
-    +'&mfBase='+encodeURIComponent(apiRoot)+'&mfCid='+encodeURIComponent(clientToken)
+    /* ★ v29.23.s3：不再下发 mfCid，身份改由同源 localStorage 传递（见 initIdentity） */
+    +'&mfBase='+encodeURIComponent(apiRoot)
     +'&mfConsole='+encodeURIComponent(SITE_ORIGIN);
   var label=which;
   var apps=appsOf(flowPack);
@@ -2254,6 +2262,9 @@ setInterval(function(){
 var ws,retry=0;
 function connect(){
   var proto=location.protocol==='https:'?'wss':'ws';
+  /* ★ v29.23.s3：WebSocket 协议不能自定义请求头，后端 /ws/tasks 只认 query cid
+     (server.py:1041 ws_tasks)，此处必须保留；但 WS URL 不进浏览器历史/分享链接，
+     泄露面远小于网页 URL。彻底消除需后端改成握手后首帧带身份 —— 属后端改造，暂不做。 */
   ws=new WebSocket(proto+'://'+location.host+'/ws/tasks?cid='+encodeURIComponent(clientToken));
   ws.onopen=function(){
     retry=0;
@@ -4223,9 +4234,10 @@ var StageConductor=(function(){
        留空则不下发 → 网页退回直连（A 方案），手动用户永远零影响。
        前端同源后即使不走中转，Strata 也能因 CORS 命中而正常停止。 */
     var relay='';try{relay=String((webCfg&&webCfg.search&&webCfg.search.service)||'').trim().replace(/\/+$/,'');}catch(e){}
+    /* ★ v29.23.s3：半自动弹窗同样不再下发 mfCid，身份走同源 localStorage */
     var u=base+'?mfStage='+s.n+'&mfRun='+encodeURIComponent(S.runId)
       +'&mfFrom=xinghe&mfApi='+encodeURIComponent(SITE_ORIGIN)
-      +'&mfBase='+encodeURIComponent(apiRoot)+'&mfCid='+encodeURIComponent(clientToken)
+      +'&mfBase='+encodeURIComponent(apiRoot)
       +'&mfConsole='+encodeURIComponent(SITE_ORIGIN)
       +'&mfCompute='+encodeURIComponent(S.compute||inferCompute())
       /* ★ v29.13：把本轮剧名下发给创作台，用于载入剧本前的剧名一致性校验 */

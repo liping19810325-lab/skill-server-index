@@ -1132,7 +1132,11 @@ var SITE_ORIGIN=location.origin;
       return protocols?new OW(url,protocols):new OW(url);
     };
     fetch('/api/identity').then(function(r){return r.json();}).then(function(d){
-      if(d&&d.client_token){clientToken=d.client_token;}
+      if(d&&d.client_token){
+        clientToken=d.client_token;
+        /* ★ v29.23.s3：签名身份写进同源 localStorage，不再塞进 URL；键与 mf-bridge.js localCid() 对齐 */
+        try{localStorage.setItem('mf_console_token',clientToken);}catch(e){}
+      }
     }).catch(function(){});
     /* 众测：前端未捕获异常自动上报，管理员能在 /admin/overview 看到 */
     window.addEventListener('error',function(e){
@@ -1696,7 +1700,8 @@ function openStudio(which,url){
   var apiRoot=apiRootAbs();
   var q='?mfRun='+encodeURIComponent(rid||'')+'&mfStation='+encodeURIComponent(stnSid||'')
     +'&mfFrom=xinghe&mfApi='+encodeURIComponent(SITE_ORIGIN)
-    +'&mfBase='+encodeURIComponent(apiRoot)+'&mfCid='+encodeURIComponent(clientToken)
+    /* ★ v29.23.s3：不再下发 mfCid，身份改由同源 localStorage 传递 */
+    +'&mfBase='+encodeURIComponent(apiRoot)
     +'&mfConsole='+encodeURIComponent(SITE_ORIGIN);
   var label=which;
   var apps=appsOf(flowPack);
@@ -4114,9 +4119,10 @@ var StageConductor=(function(){
        留空则不下发 → 网页退回直连（A 方案），手动用户永远零影响。
        前端同源后即使不走中转，Strata 也能因 CORS 命中而正常停止。 */
     var relay='';try{relay=String((webCfg&&webCfg.search&&webCfg.search.service)||'').trim().replace(/\/+$/,'');}catch(e){}
+    /* ★ v29.23.s3：半自动弹窗同样不再下发 mfCid，身份走同源 localStorage */
     var u=base+'?mfStage='+s.n+'&mfRun='+encodeURIComponent(S.runId)
       +'&mfFrom=xinghe&mfApi='+encodeURIComponent(SITE_ORIGIN)
-      +'&mfBase='+encodeURIComponent(apiRoot)+'&mfCid='+encodeURIComponent(clientToken)
+      +'&mfBase='+encodeURIComponent(apiRoot)
       +'&mfConsole='+encodeURIComponent(SITE_ORIGIN)
       +'&mfCompute='+encodeURIComponent(S.compute||inferCompute())
       +(relay?'&mfRelay='+encodeURIComponent(relay):'');

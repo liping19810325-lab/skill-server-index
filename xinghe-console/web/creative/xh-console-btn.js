@@ -15,9 +15,9 @@
     return location.hostname === "manflows.com" ? location.origin + "/control" : "https://manflows.com/control";
   }
   function dashboardUrl() {
-    var t = "";
-    try { t = localStorage.getItem("mf_console_token") || localStorage.getItem("mf_console_cid") || ""; } catch (e) {}
-    return consoleBase() + "/dashboard" + (t ? "?mfCid=" + encodeURIComponent(t) : "");
+    /* ★ v29.23.s3：身份走同源 localStorage，不再拼 ?mfCid=（会进历史/分享链接泄露，
+       且主站总控台早已不读该参数，拼了也无效）。 */
+    return consoleBase() + "/dashboard";
   }
 
   function ensure() {

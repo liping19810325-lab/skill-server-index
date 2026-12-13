@@ -27,7 +27,12 @@
   /* v0.8.1：mfBase = 总控台 API 根（含 /control 前缀），由总控台拼好带过来；
      老链接只有 mfApi（站点根）时回退兼容。同源部署留空即走相对路径。 */
   var API = (q.get("mfBase") || q.get("mfApi") || "").replace(/\/+$/, "");
-  var CID = q.get("mfCid") || "";
+  /* ★ v29.23.s3：身份只认同源 localStorage，与主本 mf-bridge.js 同口径，不再读 URL mfCid。
+     总控台不再下发该参数，/control/dashboard 也已 302 到 www 前端版，旧入口归档。 */
+  function localCid(){
+    try{return localStorage.getItem("mf_console_token")||localStorage.getItem("xinghe_client_id")||localStorage.getItem("mf_console_cid")||"";}catch(e){return "";}
+  }
+  var CID = localCid();
   function apiUrl(path) { return API + path; }
   function authHeaders(extra) {
     var h = extra || {};
@@ -185,14 +190,13 @@
         banner(ok ? "已投递「" + nodes.length + "」条有序工作流到画布" : "投递失败：本地存储不可用", ok ? "ok" : "err");
         return;
       }
-      /* 二次跳转必须把 mfBase / mfCid / mfApi 透传下去，否则画布页再入时
-         身份丢失，「回写总控台」会 fetch 到空地址。 */
+      /* ★ v29.23.s3：二次跳转是同域，身份由 localStorage 天然保持，不再透传 mfCid；
+         mfBase/mfApi/mfRun 等仍需透传，否则「回写总控台」会 fetch 到空地址。 */
       var pass = "mfRun=" + encodeURIComponent(runId) +
         "&mfFrom=xinghe&mfNewDoc=" + encodeURIComponent(payload.id) +
         "&mfStation=" + encodeURIComponent(station) +
         "&mfApi=" + encodeURIComponent(q.get("mfApi") || "") +
-        "&mfBase=" + encodeURIComponent(API) +
-        "&mfCid=" + encodeURIComponent(CID);
+        "&mfBase=" + encodeURIComponent(API);
       var url = location.pathname.replace(/(?:^|\/)canvas(?:\.html)?$/i, "/canvas.html") + "?" + pass;
       location.replace(url);
     });
