@@ -6,6 +6,7 @@
 <title>漫流 Manflows - AI 漫剧导演画布</title>
 <link rel="icon" type="image/png" href="./logo.png">
 <script src="./mf-compute-mode.js?v=95032366ef"></script>
+    <script src="./mf-proxy-url.js?v=30677bdbef"></script>
 <style>
     :root{
         --bg:#0f1117; --card:#171a23; --panel:#1f232e; --border:#242834; --border2:#2f3440;
@@ -3694,25 +3695,10 @@ function llmChatUrl(ep){
 /* 算力地址按类型自动分流，绕开浏览器跨域（不再维护云商白名单）。
    本机/局域网/IP/localhost/内网域名 → 直连（本机 LLM、ComfyUI 生图、局域网扫描、资产库、data:URL 零影响）；
    任意公网域名（云商、自建域名、Cloudflare 隧道、ngrok 等）→ 走同源代理。后端用同一套 SSRF 黑名单口径。 */
-function cvIsProxyHost(h){
-    h = String(h||"").toLowerCase().replace(/^\[|\]$/g,"").replace(/\.$/,"");
-    if(!h) return false;
-    if(/^\d+\.\d+\.\d+\.\d+$/.test(h) || h.includes(":")) return false;
-    if(h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return false;
-    /* v29.23.s2：与 functions/api/llm-proxy.js 同口径，拒绝 DNS 重绑定/通配DNS 后缀与 IP 编码主机名（返回false=直连） */
-    if(/(^|\.)(nip\.io|sslip\.io|nip\.name|xip\.io|xip\.name|localtest\.me|lvh\.me|vcap\.me|fuf\.me|metadata\.goog)$/.test(h)) return false;
-    if(/\b\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3}\b/.test(h) || /^\d+$/.test(h)) return false;
-    return true;
-}
-function cvProxyUrl(u){
-    const s = String(u || "");
-    if(/^(data:|blob:|javascript:|\/)/i.test(s)) return s;
-    try{
-        const h = new URL(s, location.href).hostname;
-        if(cvIsProxyHost(h)) return "/api/llm-proxy?target=" + encodeURIComponent(s);
-    }catch(e){}
-    return s;
-}
+/* ★ v29.26.s4：口径统一到 mf-proxy-url.js（唯一实现），本页保留原函数名的薄别名，调用点零改动 */
+function cvIsProxyHost(h){ return window.MFProxyUrl.isProxyHost(h); }
+/* ★ v29.26.s4：口径统一到 mf-proxy-url.js（唯一实现），本页保留原函数名的薄别名，调用点零改动 */
+function cvProxyUrl(u){ return window.MFProxyUrl.proxyUrl(u); }
 /* 「多条图片提示词分拆」的大模型兜底：只负责在原文里给每条提示词补 ▌ 标记，绝不改写正文。
    以前的剧本文/15 秒分镜规则会把 7 个人物合并成 1 个「人物」大块，这里必须按条切。 */
 const SPLIT_SYSTEM_PROMPT=[

@@ -10,7 +10,8 @@ const suites = [
   'stage-machine.test.js',
   'proxy-guard.test.js',
   'html-syntax.test.js',
-  'cache.test.js'
+  'cache.test.js',
+  'empty-catch.test.js'
 ];
 let failed = 0, ran = 0;
 for (const s of suites) {

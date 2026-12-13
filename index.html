@@ -6,6 +6,7 @@
     <title>漫流 Manflows - AI漫剧编导创作台</title>
     <link rel="icon" type="image/png" href="./logo.png">
     <script src="./mf-compute-mode.js?v=95032366ef"></script>
+    <script src="./mf-proxy-url.js?v=30677bdbef"></script>
 <style>
         /* ===== 与 canvas.html 共用的视觉体系：同一色板、同一字体族、扁平无阴影 ===== */
         :root{
@@ -6064,26 +6065,10 @@ function mfEl(id){ return document.getElementById(id); }
    规则：本机/局域网/IP 字面量/localhost/内网域名 → 原样直连（手动打开网页、本机算力、ComfyUI、渲染导出零影响）；
          任意公网域名（云商、自建域名、Cloudflare 隧道、ngrok 等）→ 走同源代理 /api/llm-proxy。
    这样任何用户新增或更换公网算力来源都自动生效，无需改代码；后端代理用同一套 SSRF 黑名单口径。 */
-function mfIsProxyHost(h){
-    h = String(h||"").toLowerCase().replace(/^\[|\]$/g,"").replace(/\.$/,"");
-    if(!h) return false;
-    /* IP 字面量（IPv4 / IPv6）、本机名一律直连 */
-    if(/^\d+\.\d+\.\d+\.\d+$/.test(h) || h.includes(":")) return false;
-    if(h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return false;
-    /* v29.23.s2：与 functions/api/llm-proxy.js 同口径，拒绝 DNS 重绑定/通配DNS 后缀与 IP 编码主机名（返回false=直连） */
-    if(/(^|\.)(nip\.io|sslip\.io|nip\.name|xip\.io|xip\.name|localtest\.me|lvh\.me|vcap\.me|fuf\.me|metadata\.goog)$/.test(h)) return false;
-    if(/\b\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3}\b/.test(h) || /^\d+$/.test(h)) return false;
-    return true;   /* 其余公网域名走代理 */
-}
-function mfProxyUrl(u){
-    const s = String(u || "");
-    if(/^(data:|blob:|javascript:|\/)/i.test(s)) return s;   /* 相对路径 / data / blob 不动 */
-    try{
-        const h = new URL(s, location.href).hostname;
-        if(mfIsProxyHost(h)) return "/api/llm-proxy?target=" + encodeURIComponent(s);
-    }catch(e){}
-    return s;
-}
+/* ★ v29.26.s4：口径统一到 mf-proxy-url.js（唯一实现），本页保留原函数名的薄别名，调用点零改动 */
+function mfIsProxyHost(h){ return window.MFProxyUrl.isProxyHost(h); }
+/* ★ v29.26.s4：口径统一到 mf-proxy-url.js（唯一实现），本页保留原函数名的薄别名，调用点零改动 */
+function mfProxyUrl(u){ return window.MFProxyUrl.proxyUrl(u); }
 function mfSetLocalState(msg, cls){
     const el = mfEl("localConnState");
     if(!el) return;
