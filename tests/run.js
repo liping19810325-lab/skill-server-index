@@ -7,6 +7,7 @@ const path = require('path');
 const suites = [
   'compute-mode.test.js',
   'stage-compute.test.js',
+  'stage-semi.test.js',
   'stage-machine.test.js',
   'proxy-guard.test.js',
   'html-syntax.test.js',

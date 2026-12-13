@@ -104,6 +104,9 @@ function makeStageEnv(query, pageMode, opts) {
   sandbox.dispatchEvent = e => { (listeners[e.type] || []).forEach(f => f(e)); };
   sandbox.eval = expr => vm.runInContext(String(expr), sandbox);
   vm.createContext(sandbox);
+  /* ★ v29.26.s6 专项排查：允许在 boot 之前预置同源 localStorage，
+     用于模拟半自动「总控台预写指令 → 弹窗自举闸门」的真实链路。 */
+  if (opts.seedStore) Object.assign(store, opts.seedStore);
   Object.defineProperty(sandbox, 'computeMode', {
     configurable: true, get: () => mode, set: v => { mode = v; }
   });
