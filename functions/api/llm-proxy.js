@@ -11,7 +11,8 @@
  *   - SSRF 黑名单：拒绝 IP 字面量 / localhost / 内网域名 / 云元数据地址，其余公网域名一律放行。
  *     与前端三处 helper（mfIsProxyHost / cvIsProxyHost / edIsProxyHost）同口径，
  *     任何用户新增或更换公网算力来源（云商、自建域名、CF 隧道、ngrok）都自动生效。
- *   - 仅允许本站 / 本地预览来源跨域，阻止第三方站点把本函数当公共跳板滥用。
+ *   - 准入校验：只接受本站同源 / 本地预览等可信来源发起的请求，且只允许 GET/POST/HEAD/OPTIONS；
+ *     无任何来源信息的裸请求一律 403，阻止第三方站点或脚本把本函数当公共跳板滥用。
  *   - Authorization 等鉴权头原样透传，代理不存储任何 Key。
  *   - 不跟随上游 3xx 跳转，避免绕过 SSRF 校验（redirect: manual）。
  *   - SSE 流式响应逐块透传、不缓冲（response.body 直接交给 new Response）。
@@ -42,11 +43,35 @@ function allowedOrigin(origin) {
     const h = new URL(origin).hostname.toLowerCase();
     if (h === 'localhost' || h === '127.0.0.1' ||
         h === 'manflows.com' || h.endsWith('.manflows.com') ||
-        h.endsWith('.pages.dev') || h === 'manflows.cn' || h.endsWith('.manflows.cn')) {
+        h === 'manflows.cn' || h.endsWith('.manflows.cn')) {
       return origin;
     }
+    /* v29.23.s1：收紧通配 *.pages.dev —— 只认本项目预览域，避免任意第三方
+       Pages 站点(任何人都能免费创建)拿到跨域许可后把本函数当公共跳板。 */
+    if (h.endsWith('.pages.dev') && /manflow|xinghe|skill-server/.test(h)) return origin;
   } catch (e) {}
   return null;
+}
+
+/* v29.23.s1：准入判断。原实现只把 allowedOrigin() 用于「设置 CORS 响应头」，
+   没有任何准入校验，导致不带 Origin 的裸 curl 也能把本函数当开放代理使用。
+   规则（按可信度从高到低）：
+     1) Origin 在允许列表（含本地预览跨域）→ 放行；
+     2) Sec-Fetch-Site = same-origin / same-site / none（浏览器同源请求）→ 放行；
+     3) 无 Sec-Fetch-Site 的较老浏览器，用 Referer 的 origin 兜底；
+     4) 什么来源信息都没有（脚本、curl、服务端直连）→ 拒绝。
+   这三档覆盖了真机浏览器同源 fetch、本地预览跨域 fetch 和正常预检。 */
+function isAllowedRequest(request) {
+  const hdr = request.headers;
+  const origin = hdr.get('Origin');
+  if (origin && allowedOrigin(origin)) return true;
+  const site = String(hdr.get('Sec-Fetch-Site') || '').toLowerCase();
+  if (site === 'same-origin' || site === 'same-site' || site === 'none') return true;
+  const referer = hdr.get('Referer');
+  if (referer) {
+    try { return allowedOrigin(new URL(referer).origin) !== null; } catch (e) {}
+  }
+  return false;
 }
 
 function withCors(headers, request) {
@@ -70,6 +95,16 @@ function json(status, obj, request) {
 
 export async function onRequest(context) {
   const { request } = context;
+
+  /* v29.23.s1：先做准入 + 方法收敛，再谈转发。
+     只放行浏览器正常会用的方法；DELETE/PUT/PATCH 一律不转发，避免被当成任意请求跳板。 */
+  const ALLOWED_METHODS = new Set(['GET', 'POST', 'HEAD', 'OPTIONS']);
+  if (!ALLOWED_METHODS.has(request.method)) {
+    return json(405, { error: 'method_not_allowed', detail: '仅支持 GET/POST/HEAD/OPTIONS' }, request);
+  }
+  if (!isAllowedRequest(request)) {
+    return json(403, { error: 'origin_not_allowed', detail: '缺少可信的请求来源（仅允许本站与本地预览发起）' }, request);
+  }
 
   // 预检：同源不会触发，本地预览跨域时会用到
   if (request.method === 'OPTIONS') {
