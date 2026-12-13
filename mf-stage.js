@@ -1,7 +1,10 @@
 /* ============================================================
-   漫流 · 自动化遥控器 (mf-stage.js)  v29.26.s1（v29.13 起持续演进，含 v29.19/24/26 逻辑）
+   漫流 · 自动化遥控器 (mf-stage.js)  v29.26.s6（v29.13 起持续演进，含 v29.19/24/26 逻辑）
    · v29.26.s1：档位 SSOT 链路闭合——自动化弹窗一律以总控台档位为准、应用即回写 SSOT；
      用户在弹窗手动切档受保护，不被旧档位拉回；手动网页零影响。
+   · v29.26.s6：修复 s1 引入的变量遮蔽回归——档位纠正逻辑复用了函数名作用域内的
+     var want（原为指令文本），导致指令框被写成 "local"、模型收到档位串而非总控台提示词。
+     档位变量独立改名 targetMode；测试桩补齐 userInput 并新增指令框内容断言。
    ------------------------------------------------------------
    · 仅当网页被总控台以 ?mfStage=1..5 打开时激活，人工操作零影响
    · 总控台 = 遥控器；本网页 = 真实作业现场（原网页 loadSkill / sendMessage）
@@ -528,14 +531,18 @@
        两种例外：①用户在本弹窗手动切过档（userOverrideMode）优先；
        ②manflow 占位档不可运行，绝不拿来覆盖。手动页不加载本脚本，零影响。 */
     var cur = readMode();
-    var want = userOverrideMode || consoleMode;
-    if (want && want !== "manflow" && cur !== want) { applyMode(want); cur = readMode(); }
+    /* ★ v29.26.s6：上方 want 是「指令文本」，绝不可复用同名 var —— var 是函数作用域，
+       重复声明不报错但会直接覆盖，末尾写指令框就会写进档位串（"local"/"api"）。
+       档位变量独立命名，从根上杜绝此类遮蔽。 */
+    var targetMode = userOverrideMode || consoleMode;
+    if (targetMode && targetMode !== "manflow" && cur !== targetMode) { applyMode(targetMode); cur = readMode(); }
     if (cur === "manflow") {
       hint("⚠ 当前是「漫流算力」占位档，无法真正生成；请在左栏切到本机算力 / 第三方API（会自动同步总控台）");
     }
     cleanResumeState();
     /* 只把指令写进指令框（让闸门检测到「指令已同步」）。loadSkill 延后到确认放行后：
-       阶段②必须先选好画风，loadSkill 才能带上画风预选参数去请求技能。 */
+       阶段②必须先选好画风，loadSkill 才能带上画风预选参数去请求技能。
+       ★ v29.26.s6：此处 want 必须是上方的「指令文本」，不是档位值。 */
     callPage('if(typeof userInput!=="undefined"&&userInput){userInput.value=' + JSON.stringify(want) + ';}');
     paintGate("", false, false, 0);
     var g = document.getElementById("mfGate"); if (g) g.classList.add("on");

@@ -64,7 +64,11 @@ function makeStageEnv(query, pageMode, opts) {
   opts = opts || {};
   const store = {}, els = {}, listeners = {}, intervals = [], timeouts = [], signals = [];
   let mode = pageMode, ready = opts.pageReady !== false;
+  /* ★ v29.26.s6：模拟原网页的指令框，使 callPage 里 userInput.value=... 的写入可被断言。
+     此前桩里没有 userInput，导致「指令被写成档位串 local」的回归 178 例全绿仍漏过。 */
+  const userInput = el('userInput');
   const sandbox = {
+    userInput,
     console, URLSearchParams, URL, Date, Math, JSON, String, Number, Object, Array, RegExp,
     parseInt, parseFloat, encodeURIComponent, decodeURIComponent, isNaN,
     setTimeout: fn => { timeouts.push(fn); return timeouts.length; }, clearTimeout() {},
@@ -111,6 +115,7 @@ function makeStageEnv(query, pageMode, opts) {
   return {
     sandbox, signals, intervals, timeouts, listeners, store,
     get mode() { return mode; }, setMode: v => { mode = v; }, setReady: v => { ready = v; },
+    input: () => userInput.value,
     ssot: () => sandbox.MFComputeMode.get(),
     msg: d => (listeners.message || []).forEach(f => f({ data: d, source: {} })),
     tick: () => intervals.forEach(f => f()),

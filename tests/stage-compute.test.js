@@ -68,4 +68,25 @@ H.eq('程序化应用派发 system', srcs[0], 'system');
 h.setMode('api'); h.tick();                 /* 用户手动切档 → user */
 H.eq('用户切档派发 user', srcs[1], 'user');
 H.eq('SSOT 最终值=api', h.ssot(), 'api');
+
+H.section('I. 指令框内容不被档位串污染（v29.26.s6 回归）');
+const PROMPT = '我要做一部红果漫剧：男主六十八块钱起步闯出亿万身家，第一集180秒，第2-100集每集90秒';
+const i1 = H.makeStageEnv('?mfStage=1&mfRun=R9&mfCompute=local&mfnew=1', 'api', { pageReady: false });
+i1.setReady(true); i1.clear();
+i1.msg(cmd('start', { skillKey: 'a', cmd: PROMPT }));
+H.eq('★总控台提示词完整写入指令框', i1.input(), PROMPT);
+H.eq('档位仍正确纠正为 local', i1.mode, 'local');
+H.ok('指令框不是档位串 local/api/manflow', ['local', 'api', 'manflow'].indexOf(i1.input()) < 0);
+H.eq('闸门面板显示原指令', i1.sandbox.document.getElementById('mfGateCmd').textContent, PROMPT);
+const i2 = H.makeStageEnv('?mfStage=1&mfRun=R10&mfCompute=api&mfnew=1', 'local');
+i2.msg(cmd('start', { skillKey: 'a', cmd: PROMPT }));
+H.eq('api 档位下指令仍完整', i2.input(), PROMPT);
+H.eq('api 档位纠正仍生效', i2.mode, 'api');
+
+const stageSrc = H.file('mf-stage.js');
+const prepBody = H.braceBlock(stageSrc, stageSrc.indexOf('{', stageSrc.indexOf('function prepareInstruction(')));
+H.eq('prepareInstruction 内 var want 只声明一次', (prepBody.match(/var want\s*=/g) || []).length, 1);
+H.ok('指令框写入使用指令变量 want', prepBody.indexOf('JSON.stringify(want)') >= 0);
+H.ok('档位变量独立命名 targetMode', prepBody.indexOf('var targetMode') >= 0);
+H.ok('档位纠正不再复用 want', prepBody.indexOf('var want = userOverrideMode') < 0);
 H.summary('stage-compute');
