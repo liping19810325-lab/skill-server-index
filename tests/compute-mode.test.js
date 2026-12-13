@@ -58,7 +58,8 @@ H.eq('app.compute_source 作为末级投影', env().M.fromConfig({ app: { comput
 
 H.section('四网页引入一致');
 for (const f of ['index.html', 'canvas.html', 'editor.html', 'dashboard.html']) {
-  H.ok(f + ' head 引入 SSOT', H.file(f).includes('<script src="./mf-compute-mode.js"></script>'));
+  H.ok(f + ' head 引入 SSOT（带内容哈希串）',
+    /<script src="\.\/mf-compute-mode\.js\?v=[0-9a-f]{10}"><\/script>/.test(H.file(f)));
 }
 H.eq('权威键名', env().M.KEY, 'mf_console_compute_hint');
 H.summary('compute-mode');

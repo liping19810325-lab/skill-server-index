@@ -20,7 +20,8 @@ for (const f of ['mf-compute-mode.js', 'mf-stage.js', 'mf-compute-bridge.js', 'm
 H.section('结构不变量');
 for (const f of ['index.html', 'canvas.html', 'editor.html', 'dashboard.html']) {
   const s = H.file(f);
-  H.ok(f + ' 引入 SSOT', s.includes('<script src="./mf-compute-mode.js"></script>'));
+  H.ok(f + ' 引入 SSOT（带内容哈希串）',
+    /<script src="\.\/mf-compute-mode\.js\?v=[0-9a-f]{10}"><\/script>/.test(s));
 }
 const dash = H.file('dashboard.html');
 H.ok('STUDIO_MAP 无扩展名路由 /canvas', dash.includes("canvas:STUDIO_PUBLIC+'/canvas'"));
