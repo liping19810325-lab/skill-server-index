@@ -646,7 +646,14 @@ async def save_compute_share(request: Request, body: ComputeShareIn):
     _require_compute_pass(request, tid)
     if not body.payload:
         raise HTTPException(status_code=400, detail="配置为空")
-    cfg = compute_share.save(tid, body.payload)
+    try:
+        cfg = compute_share.save(tid, body.payload)
+    except Exception as e:
+        # ★ v29.23.s4：主密钥缺失时给出明确的中文 403，别让前端误以为「保存成功」
+        from core.compute_share import SecretNotConfigured
+        if isinstance(e, SecretNotConfigured):
+            raise HTTPException(status_code=403, detail=str(e))
+        raise
     # 统一预设库 → 产线执行器：投影到本租户的连接器覆盖，与全局默认 deep_merge 后生效。
     # 租户隔离：只写本人的 tenant_config["connectors"]，不动全局；老用户其它通道覆盖保留。
     if "library" in (body.payload or {}):

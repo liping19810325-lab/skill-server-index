@@ -6,7 +6,8 @@
 安全边界：
 - 整包配置加密后落 NAS 的 SQLite（复用 tenant_config 表）；
 - 主密钥来自环境变量 XINGHE_COMPUTE_SECRET，回退 XINGHE_TENANT_SECRET /
-  XINGHE_GUIDE_SECRET；都没配时用安装级固定串（仅作落库混淆，仍强于明文）；
+  XINGHE_GUIDE_SECRET；★ v29.23.s4：都没配时固定串只用于「解密历史密文」（保证升级不丢数据），
+  带 API Key 的新写入一律拒绝并提示配置主密钥，不再静默按弱密钥混淆落库；
 - 只有持有本人 client_id 的请求能读 / 写自己的配置；
 - 明文只在服务端内存与返回给本人浏览器的 HTTPS 响应里出现，不写日志。
 """
@@ -25,13 +26,47 @@ KEY = "compute_share"
 _ROUNDS = 120_000
 
 
+_MASTER_ENV = ("XINGHE_COMPUTE_SECRET", "XINGHE_TENANT_SECRET", "XINGHE_GUIDE_SECRET")
+# ★ v29.23.s4：只用于解密历史密文。硬编码串在开源仓库里等同公开，绝不能再拿来加密新的 Key。
+_FALLBACK_MASTER = b"xinghe-compute-share-local-fallback"
+
+
+class SecretNotConfigured(RuntimeError):
+    """主密钥未配置却要保存敏感字段：明确拒绝，避免「看似保存成功、实则只是混淆」。"""
+
+
+def master_configured() -> bool:
+    """是否配置了真正的主密钥环境变量。"""
+    return any(os.getenv(n, "").strip() for n in _MASTER_ENV)
+
+
 def _master() -> bytes:
-    for name in ("XINGHE_COMPUTE_SECRET", "XINGHE_TENANT_SECRET", "XINGHE_GUIDE_SECRET"):
+    for name in _MASTER_ENV:
         s = os.getenv(name, "").strip()
         if s:
             return s.encode("utf-8")
-    # 单机部署兜底：不做明文落库即可，安全性由环境变量主密钥提供
-    return b"xinghe-compute-share-local-fallback"
+    return _FALLBACK_MASTER
+
+
+def _has_secret(cfg: dict) -> bool:
+    """配置整包里是否存在任何非空凭据（预设库 / 旧字段 / API 预设 / 搜索服务）。"""
+    def nonempty(v) -> bool:
+        return bool(str(v or "").strip())
+
+    lib = cfg.get("library") or {}
+    for it in (lib.get("items") or []) if isinstance(lib, dict) else []:
+        if isinstance(it, dict) and nonempty(it.get("api_key")):
+            return True
+    L = cfg.get("local") or {}
+    if isinstance(L, dict) and (nonempty(L.get("api_key")) or nonempty(L.get("private_key"))):
+        return True
+    S = cfg.get("search") or {}
+    if isinstance(S, dict) and (nonempty(S.get("doubao_key")) or nonempty(S.get("bocha_key"))):
+        return True
+    for p in (cfg.get("api_profiles") or []):
+        if isinstance(p, dict) and (nonempty(p.get("apiKey")) or nonempty(p.get("key")) or nonempty(p.get("api_key"))):
+            return True
+    return False
 
 
 def _derive(salt: bytes, nonce: bytes, length: int) -> bytes:
@@ -320,6 +355,13 @@ class ComputeShare:
         for k in ("version", "current_profile_id", "compute_hint"):
             if k in incoming:
                 cfg[k] = incoming[k]
+        # ★ v29.23.s4：未配主密钥时，绝不允许用公开硬编码串加密新的 API Key。
+        # 非敏感写入（档位、URL、模型名等）照常放行，不影响既有功能与旧镜像升级。
+        if not master_configured() and _has_secret(cfg):
+            raise SecretNotConfigured(
+                "未配置 XINGHE_COMPUTE_SECRET：拒绝在弱密钥下保存 API Key。"
+                "请在后端环境变量中配置主密钥后重试（其它非敏感设置仍可正常保存）。"
+            )
         cfg["updated_at"] = time.time()
         self.storage.tenant_config_set(
             tenant_id, KEY,
