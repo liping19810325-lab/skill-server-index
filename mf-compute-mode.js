@@ -19,7 +19,6 @@
 (function () {
   "use strict";
   var KEY = "mf_console_compute_hint";
-  var TS_KEY = "mf_console_compute_hint_ts";
   var EVT = "mfComputeModeChanged";
 
   function ls(k) { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } }
@@ -34,12 +33,11 @@
 
   function get() { return normalize(ls(KEY)); }  /* 键缺失时缺省 local */
 
-  /* 用户主动切档：唯一允许写入口。写权威值 + 时间戳 + 通知同页/同源 UI。 */
+  /* 用户主动切档：唯一允许写入口。写权威值 + 通知同页/同源 UI。 */
   function set(mode) {
     var m = normalize(mode);
     try {
       localStorage.setItem(KEY, m);
-      localStorage.setItem(TS_KEY, String(Date.now()));
     } catch (e) {}
     try { window.dispatchEvent(new CustomEvent(EVT, { detail: { mode: m, source: "user" } })); } catch (e) {}
     return m;
