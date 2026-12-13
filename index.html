@@ -5,7 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0,maximum-scale=1.0,user-scalable=no">
     <title>漫流 Manflows - AI漫剧编导创作台</title>
     <link rel="icon" type="image/png" href="./logo.png">
-    <style>
+    <script src="./mf-compute-mode.js"></script>
+<style>
         /* ===== 与 canvas.html 共用的视觉体系：同一色板、同一字体族、扁平无阴影 ===== */
         :root{
             --bg:#0f1117; --card:#171a23; --panel:#1f232e; --border:#242834; --border2:#2f3440;
@@ -1629,7 +1630,7 @@ function mfInitComputeSync(){
                - 自动化弹窗：旧逻辑一律忽略(由 URL mfCompute 决定)——这正是"点了立即同步也不切档"的根因。
                  ★ v29.20：用户明确点「立即同步」时 detail.force=true，此时即使自动化弹窗也应用总控台档位，
                  让用户在弹窗里能主动纠正算力；页面自动同步(force=false)仍保持原样，不打断流水线。 */
-            const hint = safeStorage.get("mf_console_compute_hint") || "";
+            const hint = (window.MFComputeMode ? MFComputeMode.get() : safeStorage.get("mf_console_compute_hint") || "");
             const isAuto = (()=>{ try{ return !!new URLSearchParams(location.search).get("mfStage"); }catch(e){ return false; } })();
             const forced = !!(evt && evt.detail && evt.detail.force);
             if(hint && (!isAuto || forced) && typeof mfApplyExternalComputeMode === "function") mfApplyExternalComputeMode(hint);

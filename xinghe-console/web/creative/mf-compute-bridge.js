@@ -157,8 +157,10 @@
     /* 算力中心选中的默认档位：写进本地标记，三网页据此把自己切到对应档位。
        ★ v29.22：旧后端不认顶层 compute_hint，真正存下来的是 local.compute_mode（镜像字段），
        优先读它；并同步写同源 localStorage，供半自动弹窗 inferCompute / 立即同步读取。 */
-    var hint = String((c.local && c.local.compute_mode) || c.compute_hint || "");
-    if (hint && ls(K.computeHint) !== hint) { ls(K.computeHint, hint); changed = true; }
+    /* ★ v29.24.s1：档位写回统一走 SSOT，bridge 不再自立一套本地标记 */
+    var hintOld = ls(K.computeHint);
+    var hint = window.MFComputeMode ? MFComputeMode.fromConfig(c) : String((c.local && c.local.compute_mode) || c.compute_hint || "");
+    if (hint && hintOld !== hint) { changed = true; }
     window.__MF_COMFY_BASE__ = L.comfy_base || "";
     return changed;
   }
