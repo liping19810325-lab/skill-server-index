@@ -26,13 +26,24 @@ const MAX_BODY_BYTES = 20 * 1024 * 1024; // 20MB，与 Node 版保持一致
 
 // SSRF 黑名单：只拒绝"非公网域名"，其余域名放行。
 // 与前端 mfIsProxyHost/cvIsProxyHost/edIsProxyHost 口径完全一致。
+/* v29.23.s2：通配 DNS / DNS 重绑定服务后缀。
+   这些域名本身不是 IP 字面量，但 DNS 会解析到环回或内网地址
+   （127.0.0.1.nip.io → 127.0.0.1，192-168-1-1.sslip.io → 192.168.1.1），
+   旧黑名单按"字面量"判断会放行。Workers 运行时无法在 fetch 前做 DNS 解析，
+   因此用后缀黑名单 + IP 编码段识别，把这一类统一挡在转发之前。 */
+const REBIND_SUFFIX_RE = /(^|\.)(nip\.io|sslip\.io|nip\.name|xip\.io|xip\.name|localtest\.me|lvh\.me|vcap\.me|fuf\.me|metadata\.goog)$/;
 function isAllowedHost(hostname) {
   const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
   if (!h) return false;
-  // IP 字面量（IPv4 / IPv6）一律拒绝：公网 IP 也拒绝，防止打内网/元数据地址
-  if (/^\d+\.\d+\.\d+\.\d+$/.test(h) || h.includes(':')) return false;
+  // IP 字面量（IPv4 / IPv6）一律拒绝：公网 IP 也拒绝，防止打内网/元数据地址。
+  // 注意 new URL() 会把十进制/八进制/十六进制写法规范化成点分 IPv4，因此这里同时覆盖 2130706433 / 0x7f000001。
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(h) || h.includes(':') || /^\d+$/.test(h)) return false;
   // 本机名与常见内网域名后缀一律拒绝
   if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return false;
+  // v29.23.s2：通配 DNS 服务、云元数据域名
+  if (REBIND_SUFFIX_RE.test(h)) return false;
+  // v29.23.s2：主机名里带 IP 编码段（192-168-1-1.xxx / 10_0_0_1.xxx 的连字符写法）
+  if (/\b\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3}\b/.test(h)) return false;
   // 其余公网域名放行
   return true;
 }
@@ -126,7 +137,7 @@ export async function onRequest(context) {
     return json(400, { error: 'unsupported_protocol', detail: '仅支持 http/https' }, request);
   }
   if (!isAllowedHost(target.hostname)) {
-    return json(403, { error: 'host_not_allowed', detail: '目标地址不允许代理（IP 字面量或本机/内网域名）：' + target.hostname }, request);
+    return json(403, { error: 'host_not_allowed', detail: '目标地址不允许代理（IP 字面量 / 本机或内网域名 / DNS 重绑定域名）：' + target.hostname }, request);
   }
 
   // 2) 请求体大小上限（读取前先看 Content-Length，超限早拒绝）
