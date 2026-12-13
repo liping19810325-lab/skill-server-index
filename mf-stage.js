@@ -1,5 +1,7 @@
 /* ============================================================
-   漫流 · 自动化遥控器 (mf-stage.js)  v29.25   （v29.13 起持续演进，含 v29.19/24 逻辑）
+   漫流 · 自动化遥控器 (mf-stage.js)  v29.26.s1（v29.13 起持续演进，含 v29.19/24/26 逻辑）
+   · v29.26.s1：档位 SSOT 链路闭合——自动化弹窗一律以总控台档位为准、应用即回写 SSOT；
+     用户在弹窗手动切档受保护，不被旧档位拉回；手动网页零影响。
    ------------------------------------------------------------
    · 仅当网页被总控台以 ?mfStage=1..5 打开时激活，人工操作零影响
    · 总控台 = 遥控器；本网页 = 真实作业现场（原网页 loadSkill / sendMessage）
@@ -185,6 +187,10 @@
       }
       try { localStorage.setItem(MODE_KEYS[PAGE], mode); } catch (e) {}
     } catch (e) {}
+    /* ★ v29.26.s1：程序化应用档位也回写 SSOT，并把上报基线对齐到本次应用值，
+       避免 applyMode 引起的变更被 1.5s 轮询误判成「用户主动切档」重复上报。 */
+    lastReported = mode;
+    syncSSOT(mode);
     renderCompute(mode);
   }
   function renderCompute(mode) {
@@ -196,14 +202,31 @@
   }
   var consoleMode = normalizeMode(qs.get("mfCompute"));
   var lastReported = "";
+  /* ★ v29.26.s1：用户在本自动化弹窗里手动切过的档位。总控台广播回来后清零，
+     期间 prepareInstruction 不得用旧的 consoleMode 把用户刚选的档位拉回去。 */
+  var userOverrideMode = "";
+  /* 档位统一回写 SSOT：同源 localStorage 权威值，总控台/后续弹窗读同一份。
+     manflow 是占位不可运行档，SSOT 只认 local/api，不写。 */
+  function syncSSOT(mode) {
+    if (mode !== "local" && mode !== "api") return;
+    try { if (window.MFComputeMode) window.MFComputeMode.set(mode); } catch (e) {}
+  }
   function reportCompute(force) {
     var m = readMode();
     if (!m) return;
     if (!force && m === lastReported) return;
+    /* 基线未建立时（页面尚未就绪）仍算 init，避免误报成用户主动切档 */
+    var reason = force ? "init" : (lastReported ? "user" : "init");
+    /* 非自身 applyMode 引起的档位变化 = 用户在本弹窗手动切档：记住并回写 SSOT，
+       同时用 reason:user 上报让总控台落库/广播（v29.24.s2 来源校验照旧）。 */
+    if (!force && lastReported && m !== lastReported) {
+      userOverrideMode = m;
+      syncSSOT(m);
+    }
     lastReported = m;
     renderCompute(m);
     /* ★ v29.24.s2：区分「页面初始化强报」与「用户主动切档」，供总控台做来源校验 */
-    signal("compute", { mode: m, page: PAGE, reason: force ? "init" : "user" });
+    signal("compute", { mode: m, page: PAGE, reason: reason });
   }
   function watchCompute() {
     reportCompute(true);
@@ -499,9 +522,14 @@
     pendingStart = { skillKey: skillKey, instruction: want, needStyle: !!needStyle, fileName: fileName || "" };
     gateReadySince = 0;
     dot("pause");
-    /* 算力兜底：占位档时套用总控台已配档位 */
+    /* ★ v29.26.s1：SSOT 链路闭合。自动化弹窗一律以总控台下发档位(consoleMode)为准，
+       不再只在「本页是 manflow 占位档」时才纠正——否则创作台上次停在 api、
+       总控台选了 local 时，新弹窗 boot 的应用一旦未落地就会锁死在 api。
+       两种例外：①用户在本弹窗手动切过档（userOverrideMode）优先；
+       ②manflow 占位档不可运行，绝不拿来覆盖。手动页不加载本脚本，零影响。 */
     var cur = readMode();
-    if (cur === "manflow" && consoleMode && consoleMode !== "manflow") { applyMode(consoleMode); cur = readMode(); }
+    var want = userOverrideMode || consoleMode;
+    if (want && want !== "manflow" && cur !== want) { applyMode(want); cur = readMode(); }
     if (cur === "manflow") {
       hint("⚠ 当前是「漫流算力」占位档，无法真正生成；请在左栏切到本机算力 / 第三方API（会自动同步总控台）");
     }
@@ -724,7 +752,8 @@
       prepareAndRun(d.skillKey, d.cmd, d.material);
     }
     else if (d.type === "compute") {
-      if (d.mode) { consoleMode = normalizeMode(d.mode); applyMode(d.mode); }
+      /* 总控台主动切档 / 已采纳本窗上报：一律以总控台为准，清掉本地临时覆盖标记 */
+      if (d.mode) { consoleMode = normalizeMode(d.mode); userOverrideMode = ""; applyMode(d.mode); }
     }
     else if (d.type === "hint") { hint(d.text || ""); }
     else if (d.type === "pause") { setPaused(true, false); }
