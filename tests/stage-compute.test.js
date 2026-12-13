@@ -57,4 +57,15 @@ g.clear(); g.setMode('local'); g.tick();
 H.eq('上报带 runId', userReports(g)[0] && userReports(g)[0].runId, 'R3');
 H.eq('上报带 stage', userReports(g)[0] && userReports(g)[0].stage, 3);
 H.eq('上报带 page', userReports(g)[0] && userReports(g)[0].page, 'creative');
+
+H.section('H. SSOT 事件来源语义（system / user 不混淆）');
+const h = H.makeStageEnv('?mfStage=1&mfRun=R4&mfCompute=api', 'api');
+const srcs = [];
+(h.listeners['mfComputeModeChanged'] || (h.listeners['mfComputeModeChanged'] = []))
+  .push(e => srcs.push(e.detail.source));
+h.msg(cmd('compute', { mode: 'local' }));   /* 总控台广播 → applyMode → system */
+H.eq('程序化应用派发 system', srcs[0], 'system');
+h.setMode('api'); h.tick();                 /* 用户手动切档 → user */
+H.eq('用户切档派发 user', srcs[1], 'user');
+H.eq('SSOT 最终值=api', h.ssot(), 'api');
 H.summary('stage-compute');

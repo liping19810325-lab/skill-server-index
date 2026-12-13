@@ -33,13 +33,15 @@
 
   function get() { return normalize(ls(KEY)); }  /* 键缺失时缺省 local */
 
-  /* 用户主动切档：唯一允许写入口。写权威值 + 通知同页/同源 UI。 */
-  function set(mode) {
+  /* 统一写入口：写权威值 + 通知同页/同源 UI。
+     source 标明写入来源：用户主动切档为 "user"（缺省），
+     程序化应用/档位对齐为 "system"（v29.26.s5），避免消费方把系统动作误判成用户操作。 */
+  function set(mode, source) {
     var m = normalize(mode);
     try {
       localStorage.setItem(KEY, m);
     } catch (e) {}
-    try { window.dispatchEvent(new CustomEvent(EVT, { detail: { mode: m, source: "user" } })); } catch (e) {}
+    try { window.dispatchEvent(new CustomEvent(EVT, { detail: { mode: m, source: source || "user" } })); } catch (e) {}
     return m;
   }
 

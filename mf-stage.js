@@ -190,7 +190,7 @@
     /* ★ v29.26.s1：程序化应用档位也回写 SSOT，并把上报基线对齐到本次应用值，
        避免 applyMode 引起的变更被 1.5s 轮询误判成「用户主动切档」重复上报。 */
     lastReported = mode;
-    syncSSOT(mode);
+    syncSSOT(mode, "system");
     renderCompute(mode);
   }
   function renderCompute(mode) {
@@ -207,9 +207,9 @@
   var userOverrideMode = "";
   /* 档位统一回写 SSOT：同源 localStorage 权威值，总控台/后续弹窗读同一份。
      manflow 是占位不可运行档，SSOT 只认 local/api，不写。 */
-  function syncSSOT(mode) {
+  function syncSSOT(mode, source) {
     if (mode !== "local" && mode !== "api") return;
-    try { if (window.MFComputeMode) window.MFComputeMode.set(mode); } catch (e) {}
+    try { if (window.MFComputeMode) window.MFComputeMode.set(mode, source); } catch (e) {}
   }
   function reportCompute(force) {
     var m = readMode();
@@ -221,7 +221,7 @@
        同时用 reason:user 上报让总控台落库/广播（v29.24.s2 来源校验照旧）。 */
     if (!force && lastReported && m !== lastReported) {
       userOverrideMode = m;
-      syncSSOT(m);
+      syncSSOT(m, "user");
     }
     lastReported = m;
     renderCompute(m);

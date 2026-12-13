@@ -42,6 +42,9 @@ e.M.set('local');
 H.eq('onChange 收到 mode', seen[0] && seen[0][0], 'local');
 H.eq('onChange 收到 source', seen[0] && seen[0][1], 'user');
 H.eq('占位档不写进 SSOT', e.M.set('manflow'), 'local');
+H.eq('system 来源写入返回归一值', e.M.set('api', 'system'), 'api');
+H.eq('事件 source=system', e.events[e.events.length - 1].detail.source, 'system');
+H.eq('不传来源时缺省 user', (e.M.set('local'), e.events[e.events.length - 1].detail.source), 'user');
 
 H.section('fromConfig：仅首次初始化，绝不覆盖用户选择');
 let a = env();
