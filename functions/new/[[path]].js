@@ -27,13 +27,13 @@ function allowed(request) {
       const h = new URL(origin).hostname.toLowerCase();
       if (h === 'manflows.com' || h.endsWith('.manflows.com') || h === 'localhost' || h === '127.0.0.1') return true;
       if (h.endsWith('.pages.dev') && /manflow|xinghe|skill-server/.test(h)) return true;
-    } catch {}
+    } catch { /* 非法 origin 串：按不允许准入处理，保持白名单口径 */ }
     return false;
   }
   const site = String(request.headers.get('Sec-Fetch-Site') || '').toLowerCase();
   if (['same-origin', 'same-site', 'none'].includes(site)) return true;
   const ref = request.headers.get('Referer');
-  if (ref) { try { return new URL(ref).hostname.endsWith('manflows.com'); } catch {} }
+  if (ref) { try { return new URL(ref).hostname.endsWith('manflows.com'); } catch { /* 非法 Referer：按不允许准入处理 */ } }
   return false;
 }
 

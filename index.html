@@ -4038,6 +4038,14 @@ function mfLoopSpan(det){
             if(ep>=1 && ep<=500) eps.push(ep);
         });
     }catch(e){}
+    /* ★ 半截句自检(qualityHold)证据没有 occurrences，只有 missingEnd 集号数组。
+       旧代码只认查重证据，导致明明知道「第5集没写完」却算不出换线起点、误报证据失效。 */
+    if(!eps.length && det && Array.isArray(det.missingEnd)){
+        det.missingEnd.forEach(x=>{
+            const ep = parseInt(x, 10);
+            if(ep>=1 && ep<=500) eps.push(ep);
+        });
+    }
     if(!eps.length && det){
         const ep = parseInt(det.episode, 10);
         if(ep>=1 && ep<=500) eps.push(ep);
@@ -4057,13 +4065,39 @@ function mfLoopAvoidPoints(det){
     }catch(e){}
     return out.slice(0,6);
 }
-/* 是否表达了「换线重写」意图（与 mfParseRewind 同源正则）：单独的 1（推荐项）或「换线/换条线/另起一条线」等。
-   ★数字 1 现为换线重写推荐项（原为 3）；2=有意重复、3=带防复读续写，走各自确认分支。
+/* 中文数字集号归一化：「五」「五十六」「一百」「一百零五」→ 5/56/100/105；阿拉伯数字原样返回。
+   ★换线重写的集号解析此前只认 \d+，用户按提示写「从第五集换线重写」会解析不出起点被误拦。 */
+function mfCnNumber(s){
+    const t = String(s||"").trim();
+    if(!t) return NaN;
+    if(/^\d+$/.test(t)) return parseInt(t, 10);
+    if(!/^[零〇一二两三四五六七八九十百]+$/.test(t)) return NaN;
+    const D = {'零':0,'〇':0,'一':1,'二':2,'两':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9};
+    const dig = x => (x in D) ? D[x] : NaN;
+    function small(x){
+        if(!x) return 0;
+        const k = x.indexOf("十");   /* 「十」本身也要走十位逻辑，不能按单字符提前返回 */
+        if(k<0) return x.length===1 ? dig(x) : NaN;
+        const a = x.slice(0,k), b = x.slice(k+1);
+        const tens = a==="" ? 1 : dig(a), ones = b==="" ? 0 : dig(b);
+        return (isNaN(tens)||isNaN(ones)) ? NaN : tens*10+ones;
+    }
+    const k = t.indexOf("百");
+    if(k<0) return small(t);
+    const h = t.slice(0,k), rest = t.slice(k+1).replace(/^[零〇]+/, "");
+    const hundreds = h==="" ? 1 : dig(h), low = small(rest);
+    return (isNaN(hundreds)||isNaN(low)) ? NaN : hundreds*100+low;
+}
+const MF_EP_NUM = "(?:\\d+|[零〇一二两三四五六七八九十百]+)";
+/* 是否表达了「换线重写」意图（与 mfParseRewind 同源正则）：或「换线/换条线/另起一条线」等。
+   ★单独的 1 只在「复读确认态 / 纯检测且有上传证据」时才算换线重写推荐项（allowOpt1）：
+     半截句自检(qualityHold)三选项里的「1」是「① 重写这一集 + 续写」，语义完全不同，
+     旧代码无条件认 1 会让通用拦截抢在确认分支前 return，把用户卡死。
    ★用于「有换线意图但算不出起点」时给出明确提示，绝不静默降级成普通续写（那会重演已写集）。 */
-function mfHasRewindIntent(cmd){
+function mfHasRewindIntent(cmd, allowOpt1){
     const s = String(cmd||"").trim();
     if(!s) return false;
-    if(/^[1１①一]$/.test(s)) return true;
+    if(allowOpt1 && /^[1１①一]$/.test(s)) return true;
     return /换线|换条线|换条故事线|另起(?:一条|一)?(?:线|剧情|故事)|改换(?:情节|剧情|故事)线/.test(s);
 }
 /* 是否属于「加载技能后要自动执行」的确认类指令：纯 1/2/3 选项，或明确的换线意图。
@@ -4119,25 +4153,27 @@ function mfRunPendingSkillCommand(){
     try{ sendMsgBtn.click(); }catch(e){ append("⚠️ 自动执行失败，请点「开始」重试。", "err"); }
 }
 /* 识别「换线重写」意图：返回 {from, to, note} 或 null。
-   支持：单独写「1」= 用检测到的最早重复集（原为 3，现换线为推荐项①）；「从第71集换线重写」「从第71集换条线重写到第74集」；
+   支持：单独写「1」= 用检测到的最早重复集（仅 allowOpt1 为真时，见 mfHasRewindIntent）；
+   「从第71集换线重写」「从第七十一集换线重写」「从第71集换条线重写到第七十四集」；
    「从第71集换线重写：改成锦衣卫查案」等（冒号后作为用户方向 note）。 */
-function mfParseRewind(cmd, det){
+function mfParseRewind(cmd, det, allowOpt1){
     const s = String(cmd||"").trim();
     if(!s) return null;
     const span = mfLoopSpan(det);
-    const opt1 = /^[1１①一]$/.test(s);
+    const opt1 = !!allowOpt1 && /^[1１①一]$/.test(s);
     const hasRewind = /换线|换条线|换条故事线|另起(?:一条|一)?(?:线|剧情|故事)|改换(?:情节|剧情|故事)线/.test(s);
     if(!opt1 && !hasRewind) return null;
     let from = span ? span.from : 0, to = span ? span.to : 0;
-    const mFrom = s.match(/(?:从|自)\s*第?\s*(\d+)\s*集/);
-    if(mFrom){ const n=parseInt(mFrom[1],10); if(n>=1&&n<=500) from=n; }
-    const mTo = s.match(/(?:到|至|[-–—~])\s*第?\s*(\d+)\s*集/);
-    if(mTo){ const n=parseInt(mTo[1],10); if(n>=from&&n<=500) to=n; }
+    const mFrom = s.match(new RegExp("(?:从|自)\\s*第?\\s*(" + MF_EP_NUM + ")\\s*集"));
+    if(mFrom){ const n=mfCnNumber(mFrom[1]); if(n>=1&&n<=500) from=n; }
+    const mTo = s.match(new RegExp("(?:到|至|[-–—~])\\s*第?\\s*(" + MF_EP_NUM + ")\\s*集"));
+    if(mTo){ const n=mfCnNumber(mTo[1]); if(n>=from&&n<=500) to=n; }
     if(!(from>=1 && from<=500)) return null;
     if(!(to>=from && to<=500)) to = from;
     /* 用户给的方向：去掉选项数字/触发句后剩下的文字 */
     let note = s.replace(/^[1１①一][\s，,。：:\-]*/, "").trim();
-    note = note.replace(/^(?:请|帮我)?(?:从|自)?\s*第?\s*\d+\s*集?\s*(?:换线|换条线|换条故事线|重新|重)?\s*(?:重写|重做|改写|写)?/i, "").trim();
+    note = note.replace(new RegExp("^(?:请|帮我)?(?:从|自)?\\s*第?\\s*" + MF_EP_NUM
+        + "\\s*集?\\s*(?:换线|换条线|换条故事线|重新|重)?\\s*(?:重写|重做|改写|写)?", "i"), "").trim();
     note = note.replace(/^[:：,，\s]+/, "").trim();
     return { from, to, note, avoid: mfLoopAvoidPoints(det) };
 }
@@ -8949,12 +8985,24 @@ function initUI(){
         /* ★ 换线重写是明确的高级指令，任何对话状态下都优先识别：
            上传剧本「检测复读」的报告里第②条建议就靠它落地。旧逻辑只在 loopHold 确认分支里认，
            纯检测场景（不设确认态）下用户写完「从第N集换线重写」会被当普通指令吞掉、
-           失去"旧稿不喂给模型"的保护。这里提前拦下，下面各确认分支的 rewind 代码随之移除。 */
+           失去"旧稿不喂给模型"的保护。这里提前拦下，下面各确认分支的 rewind 代码随之移除。
+           ★例外（确认态优先）：当前是「半截句自检」(qualityHold) 三选项确认时，整块让位给下面的
+           qualityHold 分支——那套选项里的「1」= 「① 重写这一集 + 继续写后面集」，与
+           「1 = 换线重写」语义冲突，旧代码无条件抢先 return 会把用户永久卡在这个弹窗。 */
         const rwTyped = mfInputVal().trim();
-        if(rwTyped){
-            const rwDet = (mfClarifyPending && mfClarifyPending.loopHold && mfClarifyPending.loopDet)
-                ? mfClarifyPending.loopDet : (mfLastUploadLoopDet || null);
-            const rw = mfParseRewind(rwTyped, rwDet);
+        const rwQHold = !!(mfClarifyPending && mfClarifyPending.qualityHold);
+        const rwLoopHold = !!(mfClarifyPending && mfClarifyPending.loopHold);
+        /* 「1」只在复读确认态、或纯检测且有上传证据时才承载换线语义；resume/qualityHold 态不算。 */
+        const rwAllowOpt1 = rwLoopHold || (!mfClarifyPending && !!mfLastUploadLoopDet);
+        if(rwTyped && !rwQHold){
+            /* 起点证据按确认态类型取：复读证据 occurrences / 半截句集号 missingEnd / 上传检测缓存。
+               qualityHold 分支本就让位不会走到这里，保留它是为将来新增入口兜底，避免再误报「证据失效」。 */
+            const rwDet = (rwLoopHold && mfClarifyPending.loopDet)
+                ? mfClarifyPending.loopDet
+                : (mfClarifyPending && mfClarifyPending.qualityHold && mfClarifyPending.qualityDet)
+                    ? { missingEnd: (mfClarifyPending.qualityDet.missingEnd || []).slice() }
+                    : (mfLastUploadLoopDet || null);
+            const rw = mfParseRewind(rwTyped, rwDet, rwAllowOpt1);
             if(rw){
                 if(!currentSkillKey){
                     mfEchoSubmittedCommand(rwTyped);   /* 指令已送出：回显到吐字窗口并清空指令框 */
@@ -8975,10 +9023,12 @@ function initUI(){
             /* ★失败不让步：识别到换线意图，却因证据失效算不出起点（如加载技能清了确认态、
                刷新后快照丢失）。此时若静默放过，会被 mfAutoContinue 当成普通续写从第 95 集写起，
                正是用户遇到的 bug。明确提示并停住，保留原文让用户带集号重写，绝不降级成续写。 */
-            if(mfHasRewindIntent(rwTyped)){
+            if(mfHasRewindIntent(rwTyped, rwAllowOpt1)){
                 mfEchoSubmittedCommand(rwTyped);   /* 指令已送出：回显到吐字窗口并清空指令框 */
-                append("⚠️ 识别到换线重写，但当前找不到重复集的起点（证据可能在加载技能 / 刷新时失效）。"
-                     + "请在指令框写明集号，例如「从第56集换线重写」，再点开始；本次不会按续写处理。", "err");
+                append("⚠️ 识别到换线重写，但没能确定起点集（没有可用的检测证据，或指令里没写集号）。"
+                     + "请在指令框写明集号，例如「从第56集换线重写」，再点开始；"
+                     + "若当前是「交付自检：第N集没写完」的确认，请留空直接点开始按①重写，或写「1」「2」「3」选择。"
+                     + "本次不会按续写处理。", "err");
                 return;   /* 绝不走续写；原文已回显到吐字窗口，用户可照提示补集号重写 */
             }
         }
