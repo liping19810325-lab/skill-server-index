@@ -242,12 +242,15 @@ H.section('创作台钩子：手动上传自动启用（沙箱抽取真实代码
   const B2 = Object.assign({}, B, { begin: (o) => { boxLast = o; return B.plan(o); },
     active: () => false, progress: () => ({ total: 3 }) });
   let boxLast = null;
+  let resetCount = 0;
   const r1 = run({ key: 'c', files: [{ name: '全剧.txt', content: DOC + 'x'.repeat(70000) }], batch: B2 });
   H.eq('大稿件启用', r1.got, true);
   H.eq('启用时 stage=2', boxLast.stage, 2);
   H.eq('启用时带 skillKey', boxLast.skillKey, 'c');
   H.eq('预算默认 32768', boxLast.budget, 32768);
   H.ok('给出可见提示', r1.logs.some(t => /已启用分批编排/.test(t)));
+  H.ok('批次提示不出现 undefined 批', !r1.logs.some(t => /undefined\s*批/.test(t)));
+  H.ok('批次提示含真实批数', r1.logs.some(t => new RegExp(B.plan({ stage: 2, text: DOC + 'x'.repeat(70000), skillKey: 'c' }).batches.length + ' 批').test(t)));
   const r2 = run({ key: 'b', files: [{ name: '全剧.txt', content: DOC + 'x'.repeat(70000) }], batch: B2 });
   H.eq('分镜技能启用', r2.got, true);
   H.eq('分镜 stage=3', boxLast.stage, 3);
@@ -258,8 +261,17 @@ H.section('创作台钩子：手动上传自动启用（沙箱抽取真实代码
   const r5 = run({ key: 'c', daily: true, files: [{ name: 'x', content: 'x'.repeat(70000) }], batch: B2 });
   H.eq('日常聊天不启用', r5.got, false);
   const r6 = run({ key: 'c', files: [{ name: 'x', content: 'x'.repeat(70000) }],
-    batch: Object.assign({}, B2, { active: () => true }) });
-  H.eq('已有计划不重复启用', r6.got, false);
+    batch: Object.assign({}, B2, { active: () => true,
+      progress: () => ({ stage: 2, skillKey: 'c', total: 3 }), shouldContinue: () => true }) });
+  H.eq('同阶段同技能的活动计划不重复启用', r6.got, false);
+  const big = [{ name: 'x', content: 'x'.repeat(70000) }];
+  const r7 = run({ key: 'b', files: big,
+    batch: Object.assign({}, B2, { active: () => true,
+      progress: () => ({ stage: 2, skillKey: 'c', total: 3 }), shouldContinue: () => true,
+      reset: () => { resetCount++; } }) });
+  H.eq('换技能时重建计划', r7.got, true);
+  H.eq('换技能先清旧计划', resetCount, 1);
+  H.eq('换技能后 stage=3', boxLast.stage, 3);
   H.eq('mfBatchConfig 预算', r1.cfg.budget, 32768);
   H.eq('mfBatchConfig 默认 ctx', r1.cfg.ctxLimit, 131072);
   H.eq('mfBatchConfig 技能开销', r1.cfg.overheadTokens, 40000);
@@ -383,6 +395,74 @@ if (hasReal) {
   console.log(`  · 阶段② ${p2.totalUnits} 条资产 → ${p2.batches.length} 批；阶段③ ${p3.totalUnits} 集 → ${p3.batches.length} 批`);
 } else {
   console.log('  · 真实剧本文档不在本机，跳过真实稿专项（合成稿用例已全绿）');
+}
+
+H.section('v29.30 刷新续跑：状态持久化含已交付产物（150 集压力测试暴露）');
+{
+  const path = require.resolve('../mf-batch.js');
+  let store = {}, quota = 5 * 1024 * 1024, bytes = 0;
+  global.localStorage = {
+    setItem(k, v) { const b = Buffer.byteLength(String(v), 'utf16le'); if (b > quota) throw new Error('QuotaExceededError'); store[k] = String(v); bytes = b; },
+    getItem(k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
+    removeItem(k) { delete store[k]; }
+  };
+  const fresh = () => { delete require.cache[path]; return require('../mf-batch.js'); };
+  const emit = b => b.items.map(x => `▌${x.kind} ${String(x.seq).padStart(2, '0')}/${String(b.totals[x.kind]).padStart(2, '0')} ｜ ${x.name}\nscene: s\nsubject: j\ndetails: d\nconstraints: c\n生成参数：--ar 16:9\n参考图：无`).join('\n\n');
+  const C = fresh();
+  C.reset();
+  C.begin({ stage: 2, text: DOC, skillKey: 'c', budget: 32768, ctxLimit: 131072, overheadTokens: 40000 });
+  H.ok('save 体积在配额内', bytes > 0 && bytes < quota);
+  C.advance(emit(C.current()));
+  const before = C.merged().total, cur = C.progress().cursor;
+  H.ok('刷新前已有产物', before > 0);
+  const C2 = fresh();
+  H.eq('刷新后 load 成功', C2.load({ stage: 2, skillKey: 'c' }), true);
+  H.eq('刷新后游标', C2.progress().cursor, cur);
+  H.eq('刷新后已交付产物恢复', C2.merged().total, before);
+  H.eq('刷新后 progress.parts', C2.progress().parts, 1);
+  H.eq('刷新后 progress.skillKey', C2.progress().skillKey, 'c');
+  H.eq('storageStatus 正常', C2.storageStatus().ok, true);
+  const C3 = fresh();
+  H.eq('阶段不匹配不恢复', C3.load({ stage: 3, skillKey: 'c' }), false);
+  const C3b = fresh();
+  H.eq('技能不匹配不恢复', C3b.load({ stage: 2, skillKey: 'e' }), false);
+  /* 配额降级：不静默吞失败，刷新后拒绝假装已交付 */
+  quota = 1000; store = {}; bytes = 0;
+  const C4 = fresh();
+  C4.reset();
+  C4.begin({ stage: 2, text: DOC, skillKey: 'c' });
+  H.eq('配额不足时 save 降级并上报', C4.storageStatus().failed, true);
+  H.eq('配额不足时 partsPersisted=false', C4.storageStatus().partsPersisted, false);
+  C4.advance(emit(C4.current()));
+  const C5 = fresh();
+  H.eq('降级状态刷新后拒绝恢复', C5.load({ stage: 2, skillKey: 'c' }), false);
+  H.eq('降级状态刷新后要求重跑', C5.active(), false);
+  quota = 5 * 1024 * 1024; store = {}; delete global.localStorage;
+  fresh();
+}
+
+H.section('真实 150 集压力稿：阶段②③排满全剧 + 每批素材含本批集');
+const STRESS = '/Users/yipingli/Documents/刘大东012.txt';
+if (fs.existsSync(STRESS)) {
+  const t = fs.readFileSync(STRESS, 'utf8');
+  const SL = B.scanLedger(t);
+  H.eq('压力稿集数', SL.episodes.length, 150);
+  H.ok('压力稿道具规模', SL.props.length >= 400);
+  const s2 = B.plan({ stage: 2, text: t, skillKey: 'c', budget: 32768, ctxLimit: 131072, overheadTokens: 40000 });
+  H.eq('压力稿阶段②覆盖全部资产', s2.batches.reduce((a, b) => a + b.items.length, 0), s2.totalUnits);
+  H.ok('压力稿阶段②批次数在 240 内', s2.batches.length <= 240);
+  H.ok('压力稿阶段②每批不超 ctx', s2.batches.every(b => b.estTokens <= 131072));
+  H.ok('压力稿阶段②每批素材远小于全剧稿', s2.batches.every(b => b.material.length < t.length / 5));
+  const s3 = B.plan({ stage: 3, text: t, skillKey: 'b', budget: 32768, ctxLimit: 131072, overheadTokens: 40000 });
+  H.eq('压力稿阶段③覆盖全部集', s3.batches.reduce((a, b) => a + b.episodes.length, 0), 150);
+  H.ok('压力稿阶段③每批不超 ctx', s3.batches.every(b => b.estTokens <= 131072));
+  H.ok('压力稿阶段③集号连续', s3.batches.every((b, i) => i === 0 || b.from === s3.batches[i - 1].to + 1));
+  const titleRe = n => new RegExp('《[^》\\n]{1,60}》第\\s*' + n + '\\s*集[：:]');
+  H.ok('★ 压力稿阶段③每批素材含本批全部集标题',
+    s3.batches.every(b => b.episodes.every(n => titleRe(n).test(b.material))));
+  console.log(`  · 压力稿 ${t.length} 字 / 150 集；阶段② ${s2.totalUnits} 条 → ${s2.batches.length} 批；阶段③ ${s3.batches.length} 批`);
+} else {
+  console.log('  · 150 集压力稿不在本机，跳过压力稿专项');
 }
 
 H.summary('batch-orchestration');

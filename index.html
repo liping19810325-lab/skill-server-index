@@ -3840,20 +3840,32 @@ function mfBatchConfig(){
 }
 function mfBatchAutoBegin(attachedFiles){
     const B = window.mfBatch;
-    if(!B || B.active() || isDailyChat || !attachedFiles || !attachedFiles.length) return false;
+    if(!B || isDailyChat || !attachedFiles || !attachedFiles.length) return false;
     const key = currentSkillKey || "";
     const isAsset = typeof IMAGE_SKILL_KEYS !== "undefined" && IMAGE_SKILL_KEYS.includes(key);
     if(!isAsset && key !== "b" && key !== "d") return false;
+    const wantStage = isAsset ? 2 : 3;
     /* 短素材不编排（原有一次性出词路径完全不变） */
     const bulk = attachedFiles.map(f=>String(f.content || "")).join("\n\n");
     if(bulk.length <= 60000) return false;
+    /* ★ v29.30（150 集压力测试）：刷新后先恢复同阶段/同技能的计划，才能接着已交付批次继续；
+       阶段或技能变了必须清掉旧计划，否则本批素材/指令会串到新技能上。 */
+    if(!B.active()){
+        try{ B.load({ stage: wantStage, skillKey: key }); }catch(e){ /* v29.30: 旧状态不可读时按新计划重建 */ }
+    }
+    if(B.active()){
+        const pr = B.progress();
+        if(pr.stage !== wantStage || (pr.skillKey && pr.skillKey !== key) || !B.shouldContinue()) B.reset();
+        else return false;   /* 同阶段同技能且仍在接力中，沿用活动计划 */
+    }
     const cfg = mfBatchConfig();
     try{
-        const p = B.begin(Object.assign({ stage: isAsset ? 2 : 3, text: bulk, skillKey: key }, cfg));
-        const pr = B.progress();
+        const p = B.begin(Object.assign({ stage: wantStage, text: bulk, skillKey: key }, cfg));
         append("🧩 检测到全剧剧本（" + bulk.length + " 字 / " + p.episodeNumbers.length + " 集），已启用分批编排："
-            + p.total + " 批 · 每批约 " + p.perBatch + " " + (p.mode === "asset" ? "条资产" : "集")
+            + p.batches.length + " 批 · 每批约 " + p.perBatch + " " + (p.mode === "asset" ? "条资产" : "集")
             + " · 单次预算 " + cfg.budget + " token。每批只注入本批素材，批间自动接力，无需手动点继续。", "tip");
+        const ss = B.storageStatus ? B.storageStatus() : null;
+        if(ss && ss.failed) append("⚠️ 分批状态无法完整写入本地存储（配额不足）：本页内接力正常，但刷新后需重跑本阶段；建议清理旧产物后重试。", "err");
         return true;
     }catch(e){ console.warn("[mf-batch] begin failed", e); return false; }
 }
@@ -9692,7 +9704,7 @@ if(document.readyState === "loading"){
 <script src="./mf-compute-bridge.js?v=2497f32046"></script>
 <script src="./xh-console-btn.js?v=81773b1b6c"></script>
 <script src="./xh-voice.js?v=68afd49c87"></script>
-<script src="./mf-batch.js?v=e4c0a76848"></script>
-<script src="./mf-stage.js?v=14b91725cb"></script>
+<script src="./mf-batch.js?v=1d5d8acecf"></script>
+<script src="./mf-stage.js?v=fb690d52c6"></script>
 </body>
 </html>

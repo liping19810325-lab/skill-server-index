@@ -509,7 +509,9 @@
        fullAiText 只指向最后一批，直接归档会让下游只拿到最后几集/最后几条资产。 */
     var batchCov = null;
     if ((stage === 2 || stage === 3) && window.mfBatchFinal && window.mfBatchFinal.text) {
-      if (window.mfBatchFinal.text.length > text.length) text = window.mfBatchFinal.text;
+      /* ★ v29.30（150 集压力测试）：分批合并稿是本阶段唯一权威产物，不再与最后一批比长度；
+         模型写短了也必须归档全剧合并稿，否则下游又缩水成最后一批。 */
+      text = window.mfBatchFinal.text;
       batchCov = window.mfBatchFinal.coverage || null;
       if (batchCov) dot(batchCov.ok ? "" : "stop");
     }

@@ -389,20 +389,40 @@
   }
 
   /* ---------- 状态管理（手动/自动化共用） ---------- */
-  var state = { plan: null, cursor: 0, parts: [], skillKey: '', stage: 0, budget: 0, runs: 0 };
-  function save() {
-    var s = storage(); if (!s) return false;
-    try { s.setItem(KEY, JSON.stringify({ plan: state.plan, cursor: state.cursor, skillKey: state.skillKey,
-      stage: state.stage, budget: state.budget, runs: state.runs })); return true; } catch (e) { return false; }
+  var state = { plan: null, cursor: 0, parts: [], skillKey: '', stage: 0, budget: 0, runs: 0,
+    saveFailed: false, partsPersisted: true };
+  function payload(withParts) {
+    return JSON.stringify({ plan: state.plan, cursor: state.cursor, skillKey: state.skillKey,
+      stage: state.stage, budget: state.budget, runs: state.runs,
+      parts: withParts ? state.parts : [], partsPersisted: withParts });
   }
-  function load() {
+  /* ★ v29.30（150 集压力测试）：只存 plan/cursor 不存 parts 时，刷新后已交付批次产物全丢，
+     覆盖闸门误判缺项并触发重复补齐批。故 parts 随状态一起持久化；
+     配额不足时降级为「只存计划」，由 storageStatus() 明确上报，不静默吞掉。 */
+  function save() {
+    var s = storage(); if (!s) { state.saveFailed = true; state.partsPersisted = false; return false; }
+    try { s.setItem(KEY, payload(true)); state.saveFailed = false; state.partsPersisted = true; return true; }
+    catch (e) { /* v29.30: 全量超配额时降级为只存计划，内存接力照常继续 */ }
+    try { s.setItem(KEY, payload(false)); state.saveFailed = true; state.partsPersisted = false; return true; }
+    catch (e2) { state.saveFailed = true; state.partsPersisted = false; return false; }
+  }
+  function storageStatus() { return { ok: !state.saveFailed, failed: state.saveFailed,
+    partsPersisted: state.partsPersisted, key: KEY }; }
+  function load(o) {
     var s = storage(); if (!s) return false;
     try {
       var d = JSON.parse(s.getItem(KEY) || 'null');
       if (!d || !d.plan || !d.plan.batches || !d.plan.batches.length) return false;
+      /* 不同阶段/技能的旧计划不能复用到新素材（换技能时的素材串味） */
+      if (o && o.stage && +d.stage !== +o.stage) return false;
+      if (o && o.skillKey && String(d.skillKey || '') !== String(o.skillKey)) return false;
+      /* 降级保存时丢过 parts：刷新后不能假装已交付过，交给创作台重跑本阶段 */
+      if (d.partsPersisted === false && +d.cursor > 0) { reset(); return false; }
       state.plan = d.plan; state.cursor = clamp(d.cursor || 0, 0, d.plan.batches.length);
+      state.parts = Array.isArray(d.parts) ? d.parts.filter(function (x) { return typeof x === 'string'; }) : [];
       state.skillKey = d.skillKey || ''; state.stage = d.stage || 0;
       state.budget = d.budget || 0; state.runs = d.runs || 0;
+      state.saveFailed = false; state.partsPersisted = true;
       return true;
     } catch (e) { return false; }
   }
@@ -411,11 +431,13 @@
     state.plan = plan(o); state.cursor = 0; state.parts = [];
     state.skillKey = o.skillKey || state.plan.skillKey;
     state.stage = state.plan.stage; state.budget = state.plan.budget; state.runs = 0;
+    state.saveFailed = false; state.partsPersisted = true;
     if (state.plan.batches.length > MAX_BATCHES) state.plan.batches.length = MAX_BATCHES;
     save();
     return state.plan;
   }
-  function reset() { state = { plan: null, cursor: 0, parts: [], skillKey: '', stage: 0, budget: 0, runs: 0 };
+  function reset() { state = { plan: null, cursor: 0, parts: [], skillKey: '', stage: 0, budget: 0, runs: 0,
+    saveFailed: false, partsPersisted: true };
     var s = storage(); if (s) { try { s.removeItem(KEY); } catch (e) { /* v29.29: 存储不可用时状态仍已在内存清空 */ } } }
   function active() { return !!(state.plan && state.plan.batches && state.plan.batches.length); }
   function current() { return active() ? state.plan.batches[state.cursor] || null : null; }
@@ -427,7 +449,8 @@
   function materialFor() { var b = current(); return b ? b.material : ''; }
   function progress() { return { cursor: state.cursor, total: active() ? state.plan.batches.length : 0,
     stage: state.stage, mode: active() ? state.plan.mode : '', budget: state.budget,
-    units: active() ? state.plan.totalUnits : 0, runs: state.runs }; }
+    skillKey: state.skillKey, parts: state.parts.length, saveFailed: state.saveFailed,
+    partsPersisted: state.partsPersisted, units: active() ? state.plan.totalUnits : 0, runs: state.runs }; }
   /* 只在「本轮吐字正常完成」时由创作台调用；返回下一批或 null */
   function advance(text) {
     if (!active()) return null;
@@ -447,7 +470,8 @@
     dynamicBudget: dynamicBudget, plan: plan, parseDeliveryMark: parseDeliveryMark,
     mergeArtifacts: mergeArtifacts, checkCoverage: checkCoverage,
     missingItems: missingItems, appendRepair: appendRepair,
-    begin: begin, reset: reset, load: load, save: save, active: active, current: current,
+    begin: begin, reset: reset, load: load, save: save, storageStatus: storageStatus,
+    active: active, current: current,
     shouldContinue: shouldContinue, directive: directive, materialFor: materialFor,
     progress: progress, advance: advance, merged: merged, coverage: coverage, snapshot: snapshot,
     MAX_BATCHES: MAX_BATCHES, KEY: KEY };
