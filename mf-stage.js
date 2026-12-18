@@ -93,7 +93,20 @@
     var m = { __mfStage: 1, from: 'child', type: type, stage: stage, runId: runId };
     if (payload) for (var k in payload) m[k] = payload[k];
     if (bus) { try { bus.postMessage(m); } catch (e) {} }
-    try { localStorage.setItem('mf_auto_bus_msg', JSON.stringify(m)); } catch (e) {}
+    /* ★ v29.28：stage_done 现在会带全剧合并稿（可达 700KB），若 localStorage 兜底通道
+       再写一份全文，会与 mf_stage_artifacts 里的同一份叠加挤压 5MB 配额。
+       大正文只走 BroadcastChannel / opener postMessage；兜底通道写「不带正文」的副本，
+       总控台的 storage 监听仍能推进 onStageDone，素材一律从同源产物索引取。 */
+    try {
+      var busStr = JSON.stringify(m);
+      if (m.type === 'stage_done' && busStr.length > 512000) {
+        var lean = {};
+        for (var key in m) if (key !== 'text') lean[key] = m[key];
+        lean.textInIndex = true;
+        busStr = JSON.stringify(lean);
+      }
+      localStorage.setItem('mf_auto_bus_msg', busStr);
+    } catch (e) {}
     /* ★ v29.25：opener 通道是最可靠的回传路径（同源后仍优先），其余两条为冗余。
        ready/stage_done/compute/stage_error 全靠它回总控台，不再依赖同源总线。 */
     if (parentWin) { try { parentWin.postMessage(m, "*"); } catch (e) {} }
@@ -115,6 +128,36 @@
   function artAll() {
     try { return JSON.parse(localStorage.getItem(ART_KEY) || '{}') || {}; } catch (e) { return {}; }
   }
+  /* ★ v29.28 全剧覆盖度检查：归档/取用两端共用。
+     从《剧名》第N集标题行抽集号，判定首集是否从 1 起、中间是否缺集。
+     旧版只取「最新一条 script 产物」，而阶段①每批续写都是独立 AI 消息，最后一轮
+     （如 97–100 集）被当成全剧传给阶段②③，用户看到的就是"只有最后一集"。
+     无集标题的短素材/测试桩不做拦截（count=0 视为不可判定）。 */
+  function scriptCoverage(t) {
+    var s = String(t || ''), seen = {}, list = [], m;
+    var re = /《[^》\n]{1,40}》第\s*(\d+)\s*集/g;
+    while ((m = re.exec(s)) !== null) {
+      var n = parseInt(m[1], 10);
+      if (n >= 1 && n <= 1000 && !seen[n]) { seen[n] = 1; list.push(n); }
+    }
+    if (!list.length) return { count: 0, first: 0, last: 0, missing: [], ok: true, unknown: true };
+    list.sort(function (a, b) { return a - b; });
+    var first = list[0], last = list[list.length - 1], missing = [];
+    for (var i = first; i <= last; i++) if (!seen[i]) missing.push(i);
+    return { count: list.length, first: first, last: last, missing: missing,
+      ok: (first === 1 && missing.length === 0), unknown: false };
+  }
+  /* ★ v29.28：阶段①归档必须用合并后的全剧正文，而不是 fullAiText（只指向最后一条 AI 消息）。
+     与用户下载 TXT 完全同口径：buildMergedScriptText(collectCreativeOutputs())。
+     老页面/自定义技能取不到这两个函数时返回 ""，调用方回落原文本，零影响。 */
+  function mergedScriptText() {
+    var t = callPage('(function(){try{'
+      + 'if(typeof buildMergedScriptText!=="function"||typeof collectCreativeOutputs!=="function")return "";'
+      + 'return String(buildMergedScriptText(collectCreativeOutputs())||"");'
+      + '}catch(e){return "";}})()');
+    return String(t || '');
+  }
+  var lastCoverage = null;
   function artPut(stageNo, text) {
     if (!runId || !text) return null;
     var kind = ART_KIND[stageNo];
@@ -123,7 +166,13 @@
     try {
       var all = artAll();
       if (!all[runId]) all[runId] = [];
-      var arr = all[runId]; arr.push(rec);
+      var arr = all[runId];
+      /* ★ v29.28：合并稿已包含此前各批，script 类只留最新一条，
+         否则每个 run 反复存 700KB 全文会瞬间撑爆 localStorage 5MB 配额。 */
+      if (kind === 'script') {
+        for (var j = arr.length - 1; j >= 0; j--) if (arr[j] && arr[j].kind === 'script') arr.splice(j, 1);
+      }
+      arr.push(rec);
       if (arr.length > 40) arr.splice(0, arr.length - 40);
       var ks = Object.keys(all);
       if (ks.length > 8) {
@@ -134,10 +183,14 @@
         for (var i = 0; i < ks.length - 8; i++) delete all[ks[i]];
       }
       localStorage.setItem(ART_KEY, JSON.stringify(all));
-    } catch (e) {}
+    } catch (e) {
+      /* ★ v29.28：配额/序列化失败必须让调用方知道，不能像旧版那样静默吞掉后
+         仍返回 rec、日志显示"已归档"，下游却读不到任何剧本。 */
+      return null;
+    }
     return rec;
   }
-  /* 取本轮指定类型的最新产物；剧名冲突视为无产物（宁可停，也不载入错剧本） */
+  /* 取本轮指定类型的最新产物；剧名冲突 / 剧本不完整都视为无产物（宁可停，也不载入错剧本） */
   function artPick(kind) {
     var arr = artAll()[runId] || [], best = null;
     for (var i = 0; i < arr.length; i++) {
@@ -147,12 +200,24 @@
     }
     if (!best) return null;
     if (expectDrama && best.drama && best.drama !== expectDrama) return null;
+    /* ★ v29.28 完整性校验：合并稿必须第 1 集起、集号连续，否则判为"只归档了最后一批" */
+    if (kind === 'script') {
+      var cv = scriptCoverage(best.text);
+      if (!cv.ok) { lastCoverage = cv; return null; }
+    }
+    lastCoverage = null;
     return best;
   }
   function artFail(kindLabel) {
-    hint('⚠ 未找到本轮的' + kindLabel + '产物' + (expectDrama ? '（《' + expectDrama + '》）' : '')
+    var cv = lastCoverage;
+    var extra = (cv && cv.count)
+      ? '（归档稿从第 ' + cv.first + ' 集起 / 共 ' + cv.count + ' 集'
+        + (cv.missing.length ? '，缺 ' + cv.missing.slice(0, 8).join('、') + ' 集' : '')
+        + '，不是全剧合并稿）' : '';
+    hint('⚠ 未找到本轮完整的' + kindLabel + '产物' + (expectDrama ? '（《' + expectDrama + '》）' : '') + extra
       + '：请回阶段①重新生成，或检查任务是否串台');
-    signal('stage_error', { reason: 'material_missing', need: kindLabel });
+    signal('stage_error', { reason: (cv && cv.count) ? 'material_incomplete' : 'material_missing',
+      need: kindLabel, coverage: cv });
   }
 
   /* 调用原网页词法作用域里的函数：顶层 classic 脚本声明，window.eval 可见 */
@@ -420,15 +485,28 @@
     if (!text.trim()) {
       try { text = String(callPage('typeof lastAiMsg==="function" && lastAiMsg() ? msgFullText(lastAiMsg()) : ""') || ""); } catch (e) {}
     }
+    /* ★ v29.28：阶段①归档的全剧正文必须是合并稿，与用户「下载产物 TXT」同口径。
+       fullAiText 只指向最后一条 AI 消息（分批续写每轮都重置），旧版拿它归档导致阶段②③
+       只看到最后一批剧本（用户实测：美术资产只出 3 个场景、来源全是 100-x）。
+       只在合并稿更长时替换，老页面/自定义技能取不到合并函数时保持原行为。 */
+    if (stage === 1) {
+      var merged = mergedScriptText();
+      if (merged.length > text.length) text = merged;
+    }
     /* ★ v29.13：先按本阶段类型归档（①剧本类②生图提示词类③生视频提示词类），再开下一阶段窗。
        这样新窗自举时就能从同源索引按 runId+kind 取到本轮剧本，绕开 stage_done 回传时序。 */
     if (text.trim()) {
       var rec = artPut(stage, text);
       if (rec) console.log('[mf-stage] artifact archived:', rec.kind, 'drama=', rec.drama, 'chars=', rec.text.length);
+      else {
+        hint("⚠ 本轮产物归档失败（本地存储配额）：下一阶段可能拿不到完整剧本，请清理旧产物后重试");
+        signal("stage_error", { reason: "artifact_quota", need: "本地存储配额" });
+      }
     }
     var opened = openNextInGesture();
     hint("阶段" + stage + " 已确认 · 进入下一阶段" + (opened ? "" : "（请在总控台手动打开）"));
-    signal("stage_done", { stage: stage, text: text, chars: text.length, openedNext: !!opened });
+    signal("stage_done", { stage: stage, text: text, chars: text.length,
+      coverage: (stage === 1 ? scriptCoverage(text) : null), openedNext: !!opened });
   }
 
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
@@ -666,8 +744,18 @@
       hint("⚠ 上阶段产物为空，阶段" + stage + "缺少素材；请回总控台检查阶段①是否完成");
       return;
     }
+    var cv = scriptCoverage(payload);
     attachTxt(fileName, payload);
-    prepareInstruction(skillKey, instruction, stage === 2, fileName);
+    /* ★ v29.28：素材已是全剧合并稿，明确告知模型覆盖集数，杜绝"只按末尾几集建台账"。
+       长输出写不满时按各自技能自带的分批交付标记逐批补齐，不得静默压缩台账条数。
+       无集标题的短素材（如测试桩/自定义技能）不加这段，保持原有指令一字不变。 */
+    var batchNote = (cv.count > 1)
+      ? "\n\n【全剧素材说明｜创作台补充】本次载入的是阶段①完成的全部剧本合并稿，共 " + cv.count
+        + " 集（第 " + cv.first + "–" + cv.last + " 集）。资产 / 分镜台账必须以全部集数逐场扫描的并集为准，"
+        + "严禁只依据末尾几集或最后一集建台账，也不得只给几个代表资产；"
+        + "单次输出写不满时按当前技能规定的分批交付标记逐批补齐，不得缩减台账条数或写「待续」。"
+      : "";
+    prepareInstruction(skillKey, instruction + batchNote, stage === 2, fileName);
   }
 
   /* ★ 核心③：轮询生成状态 + 失败保护（失败时不自动确认续写） */

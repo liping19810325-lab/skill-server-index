@@ -10,6 +10,7 @@ const suites = [
   'stage-semi.test.js',
   'stage-machine.test.js',
   'quality-rewind.test.js',
+  'material-full-script.test.js',
   'proxy-guard.test.js',
   'html-syntax.test.js',
   'cache.test.js',

@@ -3820,23 +3820,37 @@ var StageConductor=(function(){
   var ART_LABEL={script:'剧本类',asset_prompt:'生图提示词类',video_prompt:'生视频提示词类'};
   function artAll(){try{return JSON.parse(localStorage.getItem(ART_KEY)||'{}')||{};}catch(e){return {};}}
   function artDrama(t){var m=String(t||'').match(/《([^》\n]{2,40})》/);return m?m[1]:'';}
+  /* ★ v29.28 全剧覆盖度检查（与 mf-stage.js 同口径）：防止「阶段①分批续写的最后一批」
+     被当成全剧传给阶段②③。无集标题的短素材不拦截。 */
+  function scriptCoverage(t){
+    var s=String(t||''),seen={},list=[],m,re=/《[^》\n]{1,40}》第\s*(\d+)\s*集/g;
+    while((m=re.exec(s))!==null){var n=parseInt(m[1],10);if(n>=1&&n<=1000&&!seen[n]){seen[n]=1;list.push(n);}}
+    if(!list.length)return {count:0,first:0,last:0,missing:[],ok:true,unknown:true};
+    list.sort(function(a,b){return a-b;});
+    var first=list[0],last=list[list.length-1],missing=[];
+    for(var i=first;i<=last;i++)if(!seen[i])missing.push(i);
+    return {count:list.length,first:first,last:last,missing:missing,ok:(first===1&&missing.length===0),unknown:false};
+  }
   function artPut(runId,stage,text){
     if(!runId||!stage||!text)return null;
     var kind=ART_KIND[stage];if(!kind)return null; /* 阶段④⑤无文本产物 */
     var rec={kind:kind,stage:stage,text:String(text),ts:Date.now(),drama:artDrama(text)};
     try{
       var all=artAll();if(!all[runId])all[runId]=[];
-      var arr=all[runId];arr.push(rec);if(arr.length>40)arr.splice(0,arr.length-40);
+      var arr=all[runId];
+      /* ★ v29.28：合并稿已含此前各批，script 类只留最新一条，避免全文反复入索引撑爆配额 */
+      if(kind==='script'){for(var j=arr.length-1;j>=0;j--)if(arr[j]&&arr[j].kind==='script')arr.splice(j,1);}
+      arr.push(rec);if(arr.length>40)arr.splice(0,arr.length-40);
       /* 只留最近 8 个任务，防止 localStorage 膨胀 */
       var ks=Object.keys(all);
       if(ks.length>8){ks.sort(function(a,b){var x=all[a],y=all[b];
         return ((x[x.length-1]||{}).ts||0)-((y[y.length-1]||{}).ts||0);});
         for(var i=0;i<ks.length-8;i++)delete all[ks[i]];}
       localStorage.setItem(ART_KEY,JSON.stringify(all));
-    }catch(e){}
+    }catch(e){return null;}  /* ★ v29.28：配额失败必须让调用方知道，不再假装归档成功 */
     return rec;
   }
-  /* 取本轮指定类型的最新产物；剧名冲突视为无产物（宁可停，也不载入旧剧本） */
+  /* 取本轮指定类型的最新产物；剧名冲突 / 剧本不完整视为无产物（宁可停，也不载入旧剧本） */
   function artPick(runId,kind,sinceTs,expectDrama){
     var all=artAll(),arr=all[runId]||[],best=null;
     for(var i=0;i<arr.length;i++){
@@ -3846,11 +3860,13 @@ var StageConductor=(function(){
     }
     if(!best)return null;
     if(expectDrama&&best.drama&&best.drama!==expectDrama)return null;
+    if(kind==='script'&&!scriptCoverage(best.text).ok)return null;  /* ★ v29.28 完整性校验 */
     return best;
   }
   function pickScript(){return artPick(S.runId,'script',S.startTs,artDrama(S.prompt||''));}
   function failMaterial(msg){
-    pushLog('ART','产物校验失败：'+msg+' · 已停止，未载入任何旧素材','bad');
+    /* ★ v29.28：失败原因补上「剧本不是全剧合并稿」这一常见情形，便于用户一眼定位 */
+    pushLog('ART','产物校验失败：'+msg+'（也可能剧本不是从第1集起的连续全剧合并稿） · 已停止，未载入任何旧素材','bad');
     var sh=$('stageHint');if(sh)sh.textContent='⚠ '+msg;
     toast(msg);
     try{broadcast({type:'stage_error',reason:'material'});}catch(e){}
@@ -4025,9 +4041,14 @@ var StageConductor=(function(){
           /* ★ v29.13：按阶段分类归档（①剧本类②生图提示词类③生视频提示词类），
              带时间戳与剧名；下游只按 runId+kind+本轮时间取，不再读裸 S.artifacts[1]。 */
           var rec=artPut(S.runId,d.stage,String(d.text));
+          var cv=(d.stage===1)?scriptCoverage(String(d.text)):null;
           if(rec)pushLog('ART','产物已归档：'+(rec.drama?'《'+rec.drama+'》 ':'')
             +({script:'剧本类',asset_prompt:'生图提示词类',video_prompt:'生视频提示词类'}[rec.kind]||rec.kind)
-            +' · '+String(d.text).length+' 字','ok');
+            +' · '+String(d.text).length+' 字'
+            +(cv&&cv.count?' · 覆盖 '+cv.count+' 集（第 '+cv.first+'–'+cv.last+' 集）':'')
+            +(cv&&!cv.ok?' · ⚠ 不是从第1集起的连续完整稿':'')
+            +(cv&&cv.missing.length?'（缺 '+cv.missing.slice(0,8).join('、')+' 集）':''),'ok');
+          else pushLog('ART','产物归档失败：本地存储配额不足，索引未写入','bad');
         }
         /* ★ v20：创作台在用户手势内已自己开了下一阶段网页，记下来，
            gotoNext 时不再重复开窗（重复窗会串台/抢跑）。 */
