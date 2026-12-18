@@ -1,0 +1,388 @@
+/* v29.29：全剧分批编排回归（手动 + 自动化共用链路）
+   --------------------------------------------------
+   真实加载 mf-batch.js，并从 index.html / mf-stage.js 抽取钩子代码在 vm 沙箱执行；
+   覆盖：台账机械扫描、双侧预算、批次计划、交付标记解析、产物合并去重、
+   完整性校验、状态机接力、手动自动两条入口、真实 100 集剧本文档（若存在）。 */
+'use strict';
+const fs = require('fs');
+const vm = require('vm');
+const H = require('./harness');
+const B = require('../mf-batch.js');
+const html = H.file('index.html');
+const stageJs = H.file('mf-stage.js');
+
+function fnSrc(name, src) {
+  const s = src || html;
+  const i = s.indexOf('function ' + name + '(');
+  if (i < 0) throw new Error('找不到函数 ' + name);
+  return s.slice(i, s.indexOf('{', i)) + H.braceBlock(s, s.indexOf('{', i));
+}
+function script(n, a, b) {
+  if (n < 0 || b < 0 || b <= n) throw new Error('抽取失败');
+  return a.slice(n, b);
+}
+/* 合成全剧稿：12 集、每集 3 场、人物/地点/道具可枚举 */
+function synthetic(eps) {
+  let s = '【大纲与设定】\n剧本正文：\n';
+  for (let i = 1; i <= eps; i++) {
+    s += `《魔都往事》第${i}集：标题${i}\n`;
+    for (let j = 1; j <= 3; j++) {
+      s += `${i}-${j} 地点${i}_${j}·清晨·内景\n人物：刘大东、人物${i}号\n`
+        + `【场景设计】：地点${i}_${j}的空间描述。\n`
+        + `【道具设计】：道具${i}_${j}——材质描述；铜钥匙——旧铜色。\n`
+        + `△ 刘大东拿起道具${i}_${j}。\n刘大东（低声）：这是第${i}集。\n`;
+    }
+    s += `【第${i}集完】\n\n`;
+  }
+  return s;
+}
+const DOC = synthetic(12);
+const REAL = '/Users/yipingli/Documents/魔都往事-漫剧剧本_2026-12-18-07-28-13.txt';
+const hasReal = fs.existsSync(REAL);
+const realText = hasReal ? fs.readFileSync(REAL, 'utf8') : '';
+
+H.section('切集与机械台账（分母必须是确定性的）');
+{
+  const e = B.splitEpisodes(DOC);
+  H.eq('集数', e.length, 12);
+  H.eq('首集', e[0].n, 1);
+  H.eq('末集', e[11].n, 12);
+  H.ok('每集独立正文', e[5].text.indexOf('《魔都往事》第6集：') === 0 && e[5].text.indexOf('第5集') < 0);
+  const L = B.scanLedger(DOC);
+  H.eq('唯一地点', L.scenes.length, 36);
+  H.eq('人物称呼', L.characters.length, 13);
+  H.eq('可识别道具', L.props.length, 37);
+  H.eq('场景设计块', L.sceneBlocks.length, 36);
+  H.eq('场次头', L.episodes.length, 12);
+  const A = B.assetLedger(DOC, 'c');
+  H.eq('c 五类', A.kinds.join(','), '人物,四视图,场景,大远景,道具');
+  H.eq('c 台账合计', A.total, 13 + 13 + 36 + 36 + 37);
+  H.eq('人物总数', A.totals['人物'], 13);
+  H.eq('四视图与人物等数', A.totals['四视图'], A.totals['人物']);
+  H.eq('大远景与场景等数', A.totals['大远景'], A.totals['场景']);
+  const E = B.assetLedger(DOC, 'e');
+  H.eq('e 无四视图', E.kinds.indexOf('四视图'), -1);
+  H.eq('e 台账合计', E.total, 122);
+  H.ok('每条资产带来源', A.items.every(x => !!x.src && Array.isArray(x.episodes)));
+}
+
+H.section('动态预算：输入侧与输出侧同时不越界');
+{
+  H.eq('ctx 足够时取模型上限', B.dynamicBudget({ ctxLimit: 131072, promptTokens: 40000, maxOutput: 32768, reserve: 6048 }), 32768);
+  H.eq('ctx 紧时按剩余额度收缩', B.dynamicBudget({ ctxLimit: 65536, promptTokens: 50000, maxOutput: 32768, reserve: 2048 }), 13488);
+  H.eq('下限 1024', B.dynamicBudget({ ctxLimit: 8192, promptTokens: 100000, maxOutput: 32768, reserve: 2048 }), 1024);
+  H.ok('粗估 token 单调', B.estTokens('abc') < B.estTokens('abcdef'));
+  H.eq('空文本', B.estTokens(''), 0);
+}
+
+H.section('批次计划：asset / group 两种模式');
+{
+  const p2 = B.plan({ stage: 2, text: DOC, budget: 8192, ctxLimit: 65536, overheadTokens: 8000, skillKey: 'c' });
+  H.eq('asset 模式', p2.mode, 'asset');
+  H.eq('asset 台账单位', p2.totalUnits, B.assetLedger(DOC, 'c').total);
+  H.eq('批次覆盖全部资产', p2.batches.reduce((a, b) => a + b.items.length, 0), p2.totalUnits);
+  H.ok('批次编号连续', p2.batches.every((b, i) => b.i === i + 1));
+  H.ok('每批 estTokens 不超 ctx', p2.batches.every(b => b.estTokens <= 65536));
+  H.ok('每批 maxTokens 不大于全局预算', p2.batches.every(b => b.maxTokens <= 8192));
+  H.ok('每批素材受额度约束', p2.batches.every(b => b.material.length <= Math.max(1500, p2.materialChars) + 8));
+  H.ok('每批指令写明台账分母', p2.batches.every(b => /全剧台账各类总数/.test(b.directive)));
+  H.ok('每批清单含分母写法', p2.batches.every(b => /本批清单/.test(b.directive) && /\d+\/\d+/.test(b.material)));
+  H.ok('素材限长生效', p2.batches.every(b => b.material.length <= Math.max(1500, p2.materialChars) + 8));
+
+  const p3 = B.plan({ stage: 3, text: DOC, budget: 8192, ctxLimit: 65536, overheadTokens: 8000, skillKey: 'b' });
+  H.eq('group 模式', p3.mode, 'group');
+  H.eq('group 覆盖全部集', p3.batches.reduce((a, b) => a + b.episodes.length, 0), 12);
+  H.ok('每批集号连续不重叠', p3.batches.every((b, i) => i === 0 || b.from === p3.batches[i - 1].to + 1));
+  H.ok('每批 estTokens 不超 ctx', p3.batches.every(b => b.estTokens <= 65536));
+  H.ok('指令写明集数≠组数', p3.batches.every(b => /集数 ≠ 组数/.test(b.directive)));
+
+  const small = B.plan({ stage: 2, text: DOC, budget: 4096, ctxLimit: 16384, overheadTokens: 4000 });
+  const big = B.plan({ stage: 2, text: DOC, budget: 65536, ctxLimit: 1048576, overheadTokens: 40000 });
+  H.ok('小上下文自动增批', small.batches.length > big.batches.length);
+  H.ok('小上下文每批更窄', small.perBatch < big.perBatch);
+  H.eq('预算来源保留', big.budget, 65536);
+  H.eq('ctx 来源保留', big.ctxLimit, 1048576);
+}
+
+H.section('交付标记解析（诊断用，不作进度权威）');
+{
+  const m = B.parseDeliveryMark('▌场景 04/08\n...\n【本批交付：人物 1–5 / 共 5；场景 1–4 / 共 8；剩余场景 5–8、大远景 5–8、道具 1–6 未交付】');
+  H.ok('识别标记', !!m);
+  H.eq('人物分母', m.kinds['人物'].total, 5);
+  H.eq('场景分母', m.kinds['场景'].total, 8);
+  H.eq('场景已交付到', m.kinds['场景'].to, 4);
+  H.eq('未交付标记', m.hasPending, true);
+  H.eq('无追问字样', m.forbidden, false);
+  const g = B.parseDeliveryMark('【本批交付：第 3 集 组 5–9 / 全片第 12–16 组；共 90 组；剩余第 17–90 组未交付】');
+  H.eq('组级集号', g.episode, 3);
+  H.eq('组总数', g.totalGroups, 90);
+  H.eq('无标记返回 null', B.parseDeliveryMark('普通正文'), null);
+  H.eq('待续字样被抓出', B.parseDeliveryMark('【本批交付：待续，是否继续】').forbidden, true);
+}
+
+H.section('产物合并去重与完整性校验');
+{
+  const A = B.assetLedger(DOC, 'c');
+  const parts = [];
+  for (let i = 0; i < A.items.length; i += 20) {
+    parts.push(A.items.slice(i, i + 20).map(x =>
+      `▌${x.kind} ${String(x.seq).padStart(2, '0')}/${String(A.totals[x.kind]).padStart(2, '0')} ｜ ${x.name}\nscene: 场景\nsubject: 主体\ndetails: 细节\nconstraints: 约束\n生成参数：--ar 16:9\n参考图：无`).join('\n\n'));
+  }
+  const M = B.mergeArtifacts(parts, 'asset');
+  H.eq('合并条数等于台账', M.total, A.total);
+  H.eq('无重复', M.dropped, 0);
+  H.ok('按类型与序号排序', M.blocks[0].seq === 1);
+  const cov = B.checkCoverage({ mode: 'asset', ledger: { totals: A.totals, total: A.total } }, M);
+  H.eq('覆盖校验通过', cov.ok, true);
+  H.eq('实得', cov.got, A.total);
+  H.eq('应有', cov.want, A.total);
+  /* 缺条 / 重复 / 断号 / 交付标记噪声 */
+  const miss = B.mergeArtifacts(parts.slice(0, parts.length - 1), 'asset');
+  const cov2 = B.checkCoverage({ mode: 'asset', ledger: { totals: A.totals, total: A.total } }, miss);
+  H.eq('缺条被判不通过', cov2.ok, false);
+  H.ok('缺条给明类别', cov2.missing.length > 0);
+  const dup = B.mergeArtifacts([parts[0], parts[0]], 'asset');
+  H.eq('重复被丢弃', dup.dropped, parts[0].split('▌').length - 1);
+  const noise = B.mergeArtifacts(['🔄 提示行\n' + parts[0] + '\n【本批交付：场景 1–4 / 共 8；剩余 5–8 未交付】'], 'asset');
+  H.ok('噪声与交付标记不进产物', noise.text.indexOf('【本批交付') < 0 && noise.text.indexOf('🔄') < 0);
+  const brok = B.mergeArtifacts(['▌人物 01/13 ｜ A\nscene: x', '▌人物 03/13 ｜ C\nscene: y'], 'asset');
+  H.ok('序号断裂被检出', B.checkCoverage({ mode: 'asset', ledger: { totals: { '人物': 13 }, total: 13 } }, brok).broken.length > 0);
+  /* v29.29 实测修复：group 标记行「组 12/396」的分母不能被当成序号 */
+  const G = B.mergeArtifacts(['【组 1/396｜第1集 场1 镜1】\n提示词：A', '【组 12/396｜第3集 场2 镜4】\n提示词：B'], 'group');
+  H.eq('group 合并块数', G.total, 2);
+  H.eq('group 第1块序号', G.blocks[0].seq, 1);
+  H.eq('group 第2块序号=12', G.blocks[1].seq, 12);
+  H.eq('group 分母保留', G.blocks[1].total, 396);
+  const gseq = B.mergeArtifacts([Array.from({ length: 20 }, (_, i) => `【组 ${i + 1}/20｜第1集】\n提示词：x`).join('\n\n')], 'group');
+  H.ok('group 序号连续', gseq.blocks.every((b, i) => b.seq === i + 1));
+}
+
+H.section('状态机：确定性游标接力（不信模型自报）');
+{
+  B.reset();
+  H.eq('初始未编排', B.active(), false);
+  const p = B.begin({ stage: 2, text: DOC, budget: 8192, ctxLimit: 65536, overheadTokens: 8000, skillKey: 'c' });
+  H.eq('已编排', B.active(), true);
+  H.eq('游标起始', B.progress().cursor, 0);
+  H.eq('批数', B.progress().total, p.batches.length);
+  H.ok('有本批指令', B.directive().indexOf('本批清单') >= 0 || B.directive().indexOf('全剧分批交付') >= 0);
+  H.ok('本批素材受额度约束', B.materialFor().length <= Math.max(1500, p.materialChars) + 8);
+  const total = p.batches.length;
+  let n = 0;
+  while (B.shouldContinue()) {
+    const cur = B.current();
+    const text = cur.items.map(x =>
+      `▌${x.kind} ${String(x.seq).padStart(2, '0')}/${String(cur.totals[x.kind]).padStart(2, '0')} ｜ ${x.name}\nscene: 场景\nsubject: 主体\ndetails: 细节\nconstraints: 约束\n生成参数：--ar 16:9\n参考图：无`).join('\n\n');
+    B.advance(text);
+    n++;
+    if (n > 300) throw new Error('接力未收敛');
+  }
+  H.eq('跑完所有批次', n, total);
+  H.eq('游标到末', B.progress().cursor, total);
+  H.eq('不再接力', B.shouldContinue(), false);
+  const C = B.coverage();
+  H.eq('合并覆盖通过', C.ok, true);
+  H.eq('合并产物条数', C.got, p.totalUnits);
+  H.ok('合并正文非空', B.merged().text.length > 1000);
+  B.reset();
+  H.eq('reset 后清空', B.active(), false);
+}
+
+H.section('漏项自动补齐批次（真实模型会少出条目）');
+{
+  B.reset();
+  const p = B.begin({ stage: 2, text: DOC, budget: 8192, ctxLimit: 65536, overheadTokens: 8000, skillKey: 'c' });
+  const A = B.assetLedger(DOC, 'c');
+  /* 模拟：每批都忠实出词，但故意漏掉全台账里的 3 条 */
+  const skip = new Set([A.items[3], A.items[20], A.items[40]].map(x => x.kind + ':' + x.seq));
+  const emit = b => b.items.filter(x => b.repair || !skip.has(x.kind + ':' + x.seq)).map(x =>
+    `▌${x.kind} ${String(x.seq).padStart(2, '0')}/${String(b.totals[x.kind]).padStart(2, '0')} ｜ ${x.name}\nscene: s\nsubject: j\ndetails: d\nconstraints: c\n生成参数：--ar 16:9\n参考图：无`).join('\n\n');
+  let guard = 0;
+  while (B.shouldContinue()) { B.advance(emit(B.current())); if (++guard > 400) throw new Error('未收敛'); }
+  const cov0 = B.coverage();
+  H.eq('漏 3 条被闸门拦下', cov0.ok, false);
+  H.eq('定位到 3 个具体条目', B.missingItems().length, 3);
+  H.ok('缺失条目带类型/序号/名称', B.missingItems().every(x => x.kind && x.seq && x.name));
+  const fixed = B.appendRepair(B.missingItems());
+  H.ok('追加补齐批', !!fixed);
+  H.eq('补齐批标记', fixed.repair, true);
+  H.eq('补齐批轮次', fixed.repairRound, 1);
+  H.ok('补齐批只带缺失条目', fixed.items.length === 3);
+  H.ok('补齐批指令写明缺失清单', /缺失清单/.test(fixed.directive));
+  H.ok('补齐批不超 ctx', fixed.estTokens <= 65536);
+  H.eq('接力重新可用', B.shouldContinue(), true);
+  B.advance(emit(fixed));
+  const cov1 = B.coverage();
+  H.eq('补齐后覆盖通过', cov1.ok, true);
+  H.eq('补齐后实得=台账', cov1.got, p.totalUnits);
+  H.eq('无重复丢弃', cov1.dropped, 0);
+  /* 上限 3 轮 */
+  B.appendRepair(B.missingItems().length ? B.missingItems() : A.items.slice(0, 1));
+  B.appendRepair(A.items.slice(0, 1));
+  B.appendRepair(A.items.slice(0, 1));
+  H.eq('补齐轮次上限 3', B.appendRepair(A.items.slice(0, 1)), null);
+  B.reset();
+}
+
+H.section('创作台钩子：手动上传自动启用（沙箱抽取真实代码）');
+{
+  const src = fnSrc('mfBatchAutoBegin');
+  const run = (opt) => {
+    const logs = [];
+    const box = { console, Math, JSON, String, Number, Array, Object, RegExp, Date, parseInt,
+      isDailyChat: !!opt.daily, currentSkillKey: opt.key,
+      IMAGE_SKILL_KEYS: ['c', 'e'], tokenAutoEnabled: () => true,
+      maxTokenInput: { value: '131072' }, location: { search: '' }, URLSearchParams,
+      window: { mfBatch: opt.batch, mfComputeBudget: () => 32768 },
+      append: t => logs.push(String(t)) };
+    vm.createContext(box);
+    vm.runInContext(src + '\n' + fnSrc('mfBatchConfig'), box);
+    return { got: box.mfBatchAutoBegin(opt.files), logs, cfg: box.mfBatchConfig() };
+  };
+  const B2 = Object.assign({}, B, { begin: (o) => { boxLast = o; return B.plan(o); },
+    active: () => false, progress: () => ({ total: 3 }) });
+  let boxLast = null;
+  const r1 = run({ key: 'c', files: [{ name: '全剧.txt', content: DOC + 'x'.repeat(70000) }], batch: B2 });
+  H.eq('大稿件启用', r1.got, true);
+  H.eq('启用时 stage=2', boxLast.stage, 2);
+  H.eq('启用时带 skillKey', boxLast.skillKey, 'c');
+  H.eq('预算默认 32768', boxLast.budget, 32768);
+  H.ok('给出可见提示', r1.logs.some(t => /已启用分批编排/.test(t)));
+  const r2 = run({ key: 'b', files: [{ name: '全剧.txt', content: DOC + 'x'.repeat(70000) }], batch: B2 });
+  H.eq('分镜技能启用', r2.got, true);
+  H.eq('分镜 stage=3', boxLast.stage, 3);
+  const r3 = run({ key: 'a', files: [{ name: 'x', content: 'x'.repeat(70000) }], batch: B2 });
+  H.eq('剧本技能不启用', r3.got, false);
+  const r4 = run({ key: 'c', files: [{ name: 'x', content: '短稿' }], batch: B2 });
+  H.eq('短稿不启用', r4.got, false);
+  const r5 = run({ key: 'c', daily: true, files: [{ name: 'x', content: 'x'.repeat(70000) }], batch: B2 });
+  H.eq('日常聊天不启用', r5.got, false);
+  const r6 = run({ key: 'c', files: [{ name: 'x', content: 'x'.repeat(70000) }],
+    batch: Object.assign({}, B2, { active: () => true }) });
+  H.eq('已有计划不重复启用', r6.got, false);
+  H.eq('mfBatchConfig 预算', r1.cfg.budget, 32768);
+  H.eq('mfBatchConfig 默认 ctx', r1.cfg.ctxLimit, 131072);
+  H.eq('mfBatchConfig 技能开销', r1.cfg.overheadTokens, 40000);
+}
+
+H.section('创作台钩子：素材注入只带本批 + 批次指令在所有强指令之后');
+{
+  const marker = '    const attachedFiles = fileStore.filter(x => x.checked);';
+  const start = html.indexOf(marker);
+  const end = html.indexOf('    if (userCmd) combinedContent', start);
+  const injectSrc = script(start, html, end);
+  /* 批次指令注入点单独抽一行（避免定长截断造成半截语法） */
+  const dline = (html.match(/^    if \(mfBatchOn\) combinedContent \+= .*$/m) || [])[0];
+  if (!dline) throw new Error('找不到批次指令注入行');
+  const run = (opt) => {
+    const box = { console, String, Array, Object, isDailyChat: false,
+      fileStore: [{ checked: true, name: '全剧.txt', content: opt.full }],
+      mfBatchAutoBegin: () => false,
+      window: { mfBatch: { active: () => true, current: () => ({ material: opt.material, directive: opt.directive }),
+        materialFor: () => opt.material, directive: () => opt.directive } } };
+    vm.createContext(box);
+    vm.runInContext('function go(){' + injectSrc + '\nglobalThis.__cc = combinedContent;\nreturn combinedContent;}\n'
+      + 'function tail(){var combinedContent = globalThis.__cc; var mfBatchOn = true;\n' + dline + '\nreturn combinedContent;}', box);
+    return { head: box.go(), tail: box.tail() };
+  };
+  const r = run({ full: 'FULL_SCRIPT_MARKER'.repeat(100), material: 'BATCH_MATERIAL', directive: 'BATCH_DIRECTIVE' });
+  H.ok('注入本批素材', r.head.indexOf('BATCH_MATERIAL') >= 0);
+  H.ok('不注入全剧全文', r.head.indexOf('FULL_SCRIPT_MARKER') < 0);
+  H.ok('标注本批切片', r.head.indexOf('（本批切片）') >= 0);
+  H.ok('批次指令追加在后', r.tail.indexOf('BATCH_DIRECTIVE') >= 0);
+}
+
+H.section('创作台钩子：输出预算优先本批动态预算并显式告知接管');
+{
+  const start = html.indexOf('    if(typeof window.mfComputeBudget==="function" || (window.mfBatch && window.mfBatch.active())){');
+  const end = html.indexOf('    try {\n        const mfPost', start);
+  const src = script(start, html, end);
+  const run = (cur) => {
+    const logs = [];
+    const box = { console, Math, Number, String,
+      window: { mfBatch: { active: () => !!cur, current: () => cur }, mfComputeBudget: () => 32768 },
+      bodyObj: {}, append: t => logs.push(String(t)) };
+    vm.createContext(box);
+    vm.runInContext('function go(){' + src + '\n}', box);
+    box.go();
+    return { body: box.bodyObj, logs };
+  };
+  const a = run({ i: 7, maxTokens: 24576 });
+  H.eq('用本批动态预算', a.body.max_tokens, 24576);
+  H.ok('提示接管语义', a.logs.some(t => /自适应/.test(t) && /不生效/.test(t)));
+  const b = run({ i: 2, maxTokens: 99999 });
+  H.eq('不超自动化上限', b.body.max_tokens, 32768);
+  const c = run(null);
+  H.eq('无计划时退回全局预算', c.body.max_tokens, 32768);
+}
+
+H.section('自动化钩子：watchGeneration 分批未完不弹完成卡');
+{
+  const start = stageJs.indexOf('      var batchBusy = false, batchPr = null;');
+  const end = stageJs.indexOf('      if (!generating && text.trim() && !doneSent) {', start);
+  const src = script(start, stageJs, end);
+  const run = (busy) => {
+    const box = { console, JSON, String, Math,
+      callPage: e => vm.runInContext(e, box),
+      window: { mfBatch: { active: () => true, shouldContinue: () => busy,
+        progress: () => ({ cursor: 4, total: 22 }) } },
+      hint: () => {}, doneSent: false, generating: false, text: 'some' };
+    vm.createContext(box);
+    vm.runInContext('function go(){' + src + '\nreturn "REACHED_DONE";}', box);
+    return box.go();
+  };
+  H.eq('批次进行中不判完成', run(true) === undefined, true);
+  H.eq('批次跑完可判完成', run(false), 'REACHED_DONE');
+}
+
+H.section('自动化钩子：prepareAndRun 显式启用编排且沿用同一份全剧稿');
+{
+  const start = stageJs.indexOf('    /* ★ v29.29 自动化路径：显式启用全剧分批编排');
+  const end = stageJs.indexOf('    /* ★ v29.28：素材已是全剧合并稿', start);
+  const src = script(start, stageJs, end);
+  let begun = null;
+  const box = { console, Math, JSON, String, Number, Object,
+    window: { mfBatch: { begin: o => { begun = o; return B.plan(o); } } },
+    cv: { count: 12 }, stage: 2, skillKey: 'c', payload: DOC,
+    callPage: () => ({ budget: 32768, ctxLimit: 131072, overheadTokens: 40000 }),
+    hint: () => {} };
+  /* 把局部变量改成沙箱全局，便于注入 */
+  const fixed = src.replace(/var cv = scriptCoverage\(payload\);/, '').replace(/attachTxt\(fileName, payload\);/, '');
+  vm.createContext(box);
+  vm.runInContext('var cv={count:12},stage=2,skillKey="c",payload=' + JSON.stringify(DOC) + ';\nfunction go(){' + fixed + '\n}', box);
+  box.go();
+  H.ok('自动化调用 begin', !!begun);
+  H.eq('自动化 stage', begun.stage, 2);
+  H.eq('自动化 skillKey', begun.skillKey, 'c');
+  H.eq('自动化文本是全剧稿', begun.text, DOC);
+  H.eq('自动化预算来自 mfBatchConfig', begun.budget, 32768);
+  H.eq('编排批数', B.plan(begun).batches.length > 0, true);
+}
+
+H.section('真实 100 集剧本文档：阶段②③能否排满全剧');
+if (hasReal) {
+  const L = B.scanLedger(realText);
+  H.eq('真实集数', L.episodes.length, 99);
+  H.ok('真实人物规模', L.characters.length >= 60);
+  H.ok('真实地点规模', L.scenes.length >= 50);
+  H.ok('真实道具规模', L.props.length >= 200);
+  const p2 = B.plan({ stage: 2, text: realText, budget: 32768, ctxLimit: 131072, overheadTokens: 40000, skillKey: 'c' });
+  H.eq('阶段②覆盖全部资产', p2.batches.reduce((a, b) => a + b.items.length, 0), p2.totalUnits);
+  H.ok('阶段②批次数合理(>=10)', p2.batches.length >= 10);
+  H.ok('阶段②每批不超 ctx', p2.batches.every(b => b.estTokens <= 131072));
+  H.ok('阶段②每批素材远小于全剧稿', p2.batches.every(b => b.material.length < realText.length / 5));
+  H.eq('阶段②五类台账齐全', Object.keys(p2.ledger.totals).length, 5);
+  H.eq('阶段②四视图=人物', p2.ledger.totals['四视图'], p2.ledger.totals['人物']);
+  H.eq('阶段②大远景=场景', p2.ledger.totals['大远景'], p2.ledger.totals['场景']);
+  const p3 = B.plan({ stage: 3, text: realText, budget: 32768, ctxLimit: 131072, overheadTokens: 40000, skillKey: 'b' });
+  H.eq('阶段③覆盖全部集', p3.batches.reduce((a, b) => a + b.episodes.length, 0), L.episodes.length);
+  H.ok('阶段③每批不超 ctx', p3.batches.every(b => b.estTokens <= 131072));
+  H.ok('阶段③集号连续', p3.batches.every((b, i) => i === 0 || b.from === p3.batches[i - 1].to + 1));
+  H.ok('阶段③每批素材不是全剧稿', p3.batches.every(b => b.material.length < realText.length / 5));
+  console.log(`  · 真实稿 ${realText.length} 字 / ${L.episodes.length} 集；人物 ${L.characters.length}、地点 ${L.scenes.length}、道具 ${L.props.length}`);
+  console.log(`  · 阶段② ${p2.totalUnits} 条资产 → ${p2.batches.length} 批；阶段③ ${p3.totalUnits} 集 → ${p3.batches.length} 批`);
+} else {
+  console.log('  · 真实剧本文档不在本机，跳过真实稿专项（合成稿用例已全绿）');
+}
+
+H.summary('batch-orchestration');

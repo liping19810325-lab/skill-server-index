@@ -46,6 +46,7 @@ function mkEnv(opts) {
       removeItem: k => { delete store[k]; }
     },
     document: { getElementById: () => ({ classList: { add() {}, remove() {} }, onclick: null, textContent: '', style: {} }) },
+    window: {},  /* v29.29: 分批编排钩子在自动化网页判空，桩里给空 window 保持旧行为 */
     clearInterval() {},
     ART_KEY: 'mf_stage_artifacts',
     ART_KIND: { 1: 'script', 2: 'asset_prompt', 3: 'video_prompt' },

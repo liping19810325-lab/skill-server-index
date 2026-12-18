@@ -3815,7 +3815,116 @@ function parseBatchRemainder(text){
    ★ 判定只依据窗口正文里真实出现的集标题行 + mfScriptGoal.total，
      不再信任模型自报的交付标记——模型常虚报进度或干脆不写标记。
    返回 true=已启动续写（调用方应把接力权交给续写轮，不要再 drain 队列）。 */
+/* ==================================================================
+   v29.29 全剧分批编排 · 创作台侧三个钩子（纯编排，改请求素材不动请求链路）
+   ------------------------------------------------------------------
+   1) mfBatchConfig   —— 预算/上下文/技能开销的单一取值处
+   2) mfBatchAutoBegin—— 手动上传全剧剧本时自动启用；自动化由 mf-stage.js 显式 begin
+   3) mfBatchContinue —— 每轮吐字正常结束后按确定性游标推进，不采信模型自报标记
+   ================================================================== */
+function mfBatchConfig(){
+    let budget = 32768, ctx = 131072, overhead = 40000;
+    try{ if(typeof window.mfComputeBudget === "function") budget = Number(window.mfComputeBudget()) || budget; }catch(e){ /* v29.29: 预算函数缺失时用默认值，不阻断编排 */ }
+    try{
+        const q = new URLSearchParams(location.search);
+        const qctx = Number(q.get("mfCtx"));
+        const qovRaw = q.get("mfOverhead");
+        const qov  = Number(qovRaw);
+        if(qctx >= 8192 && qctx <= 1048576) ctx = qctx;
+        else if(tokenAutoEnabled()) ctx = 131072;
+        else ctx = Math.max(32768, Number(maxTokenInput.value) || 131072);
+        /* 只在参数真的存在时覆盖，避免把默认 40000 归零导致素材额度被高估 */
+        if(qovRaw !== null && qov >= 0 && qov <= 262144) overhead = qov;
+    }catch(e){ /* v29.29: URL/存储读取失败时用默认上下文，不阻断编排 */ }
+    return { budget, ctxLimit: ctx, overheadTokens: overhead };
+}
+function mfBatchAutoBegin(attachedFiles){
+    const B = window.mfBatch;
+    if(!B || B.active() || isDailyChat || !attachedFiles || !attachedFiles.length) return false;
+    const key = currentSkillKey || "";
+    const isAsset = typeof IMAGE_SKILL_KEYS !== "undefined" && IMAGE_SKILL_KEYS.includes(key);
+    if(!isAsset && key !== "b" && key !== "d") return false;
+    /* 短素材不编排（原有一次性出词路径完全不变） */
+    const bulk = attachedFiles.map(f=>String(f.content || "")).join("\n\n");
+    if(bulk.length <= 60000) return false;
+    const cfg = mfBatchConfig();
+    try{
+        const p = B.begin(Object.assign({ stage: isAsset ? 2 : 3, text: bulk, skillKey: key }, cfg));
+        const pr = B.progress();
+        append("🧩 检测到全剧剧本（" + bulk.length + " 字 / " + p.episodeNumbers.length + " 集），已启用分批编排："
+            + p.total + " 批 · 每批约 " + p.perBatch + " " + (p.mode === "asset" ? "条资产" : "集")
+            + " · 单次预算 " + cfg.budget + " token。每批只注入本批素材，批间自动接力，无需手动点继续。", "tip");
+        return true;
+    }catch(e){ console.warn("[mf-batch] begin failed", e); return false; }
+}
+function mfBatchContinue(){
+    const B = window.mfBatch;
+    if(!B || !B.active()) return false;
+    /* 本轮产物取吐字窗口这一轮的 AI 正文；不采信【本批交付】标记作为进度 */
+    let part = "";
+    try{ part = String(fullAiText || ""); }catch(e){ /* v29.29: 取不到本轮正文时按空批处理，不推进游标 */ }
+    const before = B.current();
+    if(!part.trim()){
+        append("⚠️ 分批编排：本轮没有产出正文，已停在第 " + (before ? before.i : "?")
+            + " 批（不推进游标、不重发，避免空转）。可点「开始」重试本批。", "err");
+        return true;
+    }
+    let next = B.advance(part);
+    let pr = B.progress();
+    /* ★ 覆盖闸门闭环：模型漏出条目时，不是只提示，而是把缺失条目做成补齐批接在末尾再跑一轮。
+       真实模型实测：请求 5 条只出 4 条；靠调大 max_tokens 无法根治，必须补批。 */
+    if(!next || !B.shouldContinue()){
+        const cov = B.coverage();
+        if(!cov.ok && pr.mode === "asset"){
+            const miss = B.missingItems();
+            const fixed = B.appendRepair(miss);
+            if(fixed){
+                append("⚠️ 覆盖校验发现 " + miss.length + " 条台账条目未交付，已自动追加补齐批（第 "
+                    + (pr.total + 1) + " 批，最多 3 轮）；本阶段继续，无需手动确认…", "tip");
+                next = fixed; pr = B.progress();
+            }
+        }
+        if(!next || !B.shouldContinue()){
+            /* 交给自动化归档：阶段②③的产物必须是「全部分批合并去重后的全剧稿」，
+               不是最后一批的 fullAiText（v29.28 那次同源缩水不能在产物侧重演）。 */
+            const finalCov = B.coverage();
+            try{ window.mfBatchFinal = { text: B.merged().text, coverage: finalCov, batches: pr.total, stage: pr.stage }; }catch(e){ /* v29.29: 合并失败时保留单批产物，由覆盖校验提示 */ }
+            if(finalCov.ok){
+                append("✅ 全剧分批交付完成：" + pr.total + " 批 · " + finalCov.got + " 条，覆盖校验通过（无缺失/重复/断号）。", "tip");
+            }else{
+                append("⚠️ 分批已跑完但覆盖校验仍未通过：应有 " + finalCov.want + " / 实得 " + finalCov.got
+                    + "；" + [].concat(finalCov.missing, finalCov.duplicated, finalCov.broken).join("；")
+                    + "。补齐轮次已用尽，可在指令框写「补齐缺失条目」，或回总控台重跑本阶段。", "err");
+            }
+            B.reset();
+            return false;
+        }
+    }
+    append((next.repair ? "🛠 全剧分批：漏项补齐批 " : "🔄 全剧分批：第 ")
+        + (next.repair ? next.repairRound + "/3" : (pr.cursor + 1) + "/" + pr.total) + " 自动接力（"
+        + (pr.mode === "asset" ? "资产 " + next.from + "–" + next.to : "第 " + next.from + "–" + next.to + " 集")
+        + "），只带本批素材，无需确认…", "tip");
+    const cmd = (next.repair ? "【漏项补齐】" : "【分批接力】") + "继续交付第 " + (pr.cursor + 1) + "/" + pr.total + " 批"
+        + (pr.mode === "asset" ? "（资产 " + next.from + "–" + next.to + "）" : "（第 " + next.from + "–" + next.to + " 集）");
+    try{ userInput.value = cmd; }catch(e){ /* v29.29: 指令框不可用时不阻断队列接力 */ }
+    const expected = pr.cursor;
+    setTimeout(()=>{
+        if(!B.active() || B.progress().cursor !== expected || isGenerating()) return;
+        const late = (typeof userInput !== "undefined" && userInput) ? String(userInput.value || "").trim() : "";
+        if(late && late !== cmd){
+            append("✋ 检测到你在生成期间写了新指令，分批接力已让位、你的输入原样保留。", "tip");
+            return;
+        }
+        enqueueSendTask("");
+        setTimeout(()=>{ drainSendQueue(); }, 0);
+    }, 30);
+    return true;
+}
 function maybeAutoContinue(completedNormally, extraNote){
+    /* ★ v29.29：分批编排优先于剧本续写；阶段②③的手动/自动化两条路径都从这里进入 */
+    if(completedNormally && window.mfBatch && window.mfBatch.active()){
+        try{ return mfBatchContinue(); }catch(e){ console.warn("[mf-batch] continue failed", e); }
+    }
     if(!completedNormally || currentSkillKey !== "a") return false;
     /* 目标集数：优先用户明确要求的锚点；没有锚点时退回旧交付标记（兼容老会话/直接调函数的场景） */
     let goal = mfScriptGoal;
@@ -7966,8 +8075,17 @@ async function sendMessage(autoSourceText) {
         }
     }
     const attachedFiles = fileStore.filter(x => x.checked);
+    /* ★ v29.29 全剧分批编排（手动/自动化共用，详见 mf-batch.js）：
+       附加剧本过大且当前是美术/分镜技能时，先按机械台账编排批次，之后每轮只注入本批素材。
+       这一步同时解开「输入墙（全剧稿塞进单次请求）」与「输出墙（单次装不下全剧资产）」。 */
+    if(typeof mfBatchAutoBegin === "function") mfBatchAutoBegin(attachedFiles);
+    const mfBatchOn = !!(window.mfBatch && window.mfBatch.active() && window.mfBatch.current());
     let combinedContent = "";
-    if (attachedFiles.length > 0) {
+    if (mfBatchOn) {
+        combinedContent += (isDailyChat ? "【附加文件】\n" : "【附加剧本素材】\n")
+            + "--- 文件：" + (attachedFiles[0] ? attachedFiles[0].name : "全剧剧本") + "（本批切片） ---\n"
+            + window.mfBatch.materialFor() + "\n\n";
+    } else if (attachedFiles.length > 0) {
         combinedContent += isDailyChat ? "【附加文件】\n" : "【附加剧本素材】\n";
         for (const f of attachedFiles) {
             combinedContent += `--- 文件：${f.name} ---\n${f.content}\n\n`;
@@ -8026,14 +8144,19 @@ async function sendMessage(autoSourceText) {
             }
         }
     } else if (currentSkillKey === "b" || currentSkillKey === "d") {
-        const epReq = parseScriptEpisodeRequest(userCmd);
-        combinedContent += (combinedContent ? "\n\n" : "") + storyboardEpisodeDirective(epReq);
+        if(!mfBatchOn){
+            const epReq = parseScriptEpisodeRequest(userCmd);
+            combinedContent += (combinedContent ? "\n\n" : "") + storyboardEpisodeDirective(epReq);
+        }
         /* 每组主体定义 / 素材清单完整性：无条件追加，与集数无关，防止「同上一组」导致单独复制的提示词残缺 */
         combinedContent += "\n\n" + storyboardIntegrityDirective(currentSkillKey);
     } else if (IMAGE_SKILL_KEYS.includes(currentSkillKey)) {
-        /* 全剧资产覆盖：无条件追加，与是否带图/预选画风无关，防止漏资产 */
-        combinedContent += (combinedContent ? "\n\n" : "") + assetCoverageDirective(currentSkillKey);
+        /* 全剧资产覆盖：分批编排时由批次指令接管（本批清单即唯一对照源），
+           避免"逐字通读全剧 / 一次性交付完整提示词"与分批口径打架。 */
+        if(!mfBatchOn) combinedContent += (combinedContent ? "\n\n" : "") + assetCoverageDirective(currentSkillKey);
     }
+    /* ★ v29.29：批次指令放在所有强指令之后，明确本批范围与接力口径 */
+    if (mfBatchOn) combinedContent += (combinedContent ? "\n\n" : "") + window.mfBatch.directive();
     /* 画幅锁定强指令：只对剧本(a)与生视频(b/d)注入，美术(c/e)不注入（美术按资产类型固定规格，不受画幅牵制） */
     if (aspectNeedsInject(currentSkillKey)) {
         const aspectTxt = aspectDirective();
@@ -8302,11 +8425,26 @@ async function sendMessage(autoSourceText) {
        三种算力共用这一段：本机/第三方API/漫流算力都是 OpenAI 兼容 max_tokens，
        给自动化单次生成设一个有界上限，跑完自然停，防止 Strata 断连不停时无限占用。
        不改请求发给谁、不改地址/Key，只追加这一个标准字段。 */
-    if(typeof window.mfComputeBudget==="function"){
+    if(typeof window.mfComputeBudget==="function" || (window.mfBatch && window.mfBatch.active())){
         try{
-            var _autoBudget = window.mfComputeBudget();
-            if(_autoBudget > 0) bodyObj.max_tokens = _autoBudget;
-        }catch(e){}
+            var _autoBudget = 0, _src = "";
+            /* ★ v29.29：分批编排时优先用「本批动态预算」= min(全局预算, n_ctx−本批prompt−余量)，
+               两侧都不越界；没有批次计划时退回原来的自动化单次有界预算。 */
+            var _bcur = (window.mfBatch && window.mfBatch.active()) ? window.mfBatch.current() : null;
+            if(_bcur && _bcur.maxTokens > 0){ _autoBudget = _bcur.maxTokens; _src = "分批第" + _bcur.i + "批动态预算"; }
+            if(typeof window.mfComputeBudget==="function"){
+                var _g = Number(window.mfComputeBudget());
+                if(_g > 0){ _autoBudget = _autoBudget > 0 ? Math.min(_autoBudget, _g) : _g; _src += (_src ? " + " : "") + "自动化上限"; }
+            }
+            if(_autoBudget > 0){
+                bodyObj.max_tokens = _autoBudget;
+                if(!window.__mfBudgetShown){
+                    window.__mfBudgetShown = true;
+                    try{ append("⚙️ 自动化输出预算已接管：" + _autoBudget + " token（" + _src
+                        + "）。本机「自适应 / 输出 token 上限」在自动化网页不生效；全剧规模由分批编排承担，不再靠放大单次上限。", "tip"); }catch(e){ /* v29.29: 提示区不可用时仍照常下发预算 */ }
+                }
+            }
+        }catch(e){ /* v29.29: 预算计算异常时保留 bodyObj 原有 max_tokens，不阻断请求 */ }
     }
     try {
         const mfPost = (url, body) => fetch(mfProxyUrl(url), {
@@ -9554,6 +9692,7 @@ if(document.readyState === "loading"){
 <script src="./mf-compute-bridge.js?v=2497f32046"></script>
 <script src="./xh-console-btn.js?v=81773b1b6c"></script>
 <script src="./xh-voice.js?v=68afd49c87"></script>
-<script src="./mf-stage.js?v=3b1d615c0c"></script>
+<script src="./mf-batch.js?v=e4c0a76848"></script>
+<script src="./mf-stage.js?v=14b91725cb"></script>
 </body>
 </html>

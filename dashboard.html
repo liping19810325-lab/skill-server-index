@@ -3819,6 +3819,19 @@ var StageConductor=(function(){
   var ART_KIND={1:'script',2:'asset_prompt',3:'video_prompt'};
   var ART_LABEL={script:'剧本类',asset_prompt:'生图提示词类',video_prompt:'生视频提示词类'};
   function artAll(){try{return JSON.parse(localStorage.getItem(ART_KEY)||'{}')||{};}catch(e){return {};}}
+  /* v29.29 分批预算配置：单一取值处，供 frameSrc 下发与发查使用 */
+  function stageBudget(){
+    var v=0;
+    try{ v=parseInt(new URLSearchParams(location.search).get('mfBudget')||'0',10); }catch(e){ /* v29.29: 无 URL 参数时退回本地配置 */ }
+    if(!(v>=1024&&v<=1048576)){ try{ v=parseInt(localStorage.getItem('mf_stage_budget')||'0',10); }catch(e){ /* v29.29: 本地配置不可读时用默认 32768 */ } }
+    return (v>=1024&&v<=1048576)?v:32768;
+  }
+  function stageCtx(){
+    var v=0;
+    try{ v=parseInt(new URLSearchParams(location.search).get('mfCtx')||'0',10); }catch(e){ /* v29.29: 无 URL 参数时退回本地配置 */ }
+    if(!(v>=8192&&v<=1048576)){ try{ v=parseInt(localStorage.getItem('mf_stage_ctx')||'0',10); }catch(e){ /* v29.29: 本地配置不可读时用默认 131072 */ } }
+    return (v>=8192&&v<=1048576)?v:131072;
+  }
   function artDrama(t){var m=String(t||'').match(/《([^》\n]{2,40})》/);return m?m[1]:'';}
   /* ★ v29.28 全剧覆盖度检查（与 mf-stage.js 同口径）：防止「阶段①分批续写的最后一批」
      被当成全剧传给阶段②③。无集标题的短素材不拦截。 */
@@ -4264,11 +4277,17 @@ var StageConductor=(function(){
        前端同源后即使不走中转，Strata 也能因 CORS 命中而正常停止。 */
     var relay='';try{relay=String((webCfg&&webCfg.search&&webCfg.search.service)||'').trim().replace(/\/+$/,'');}catch(e){}
     /* ★ v29.23.s3：半自动弹窗同样不再下发 mfCid，身份走同源 localStorage */
+    /* ★ v29.29 方案1：把「每批输出预算 / 上下文上限 / 技能开销」下发到阶段网页。
+       来源：总控台 URL ?mfBudget=，或 localStorage.mf_stage_budget；默认保持 32768 有界护栏。
+       规模问题由全剧分批编排承担，不靠放大这个数字。 */
     var u=base+'?mfStage='+s.n+'&mfRun='+encodeURIComponent(S.runId)
       +'&mfFrom=xinghe&mfApi='+encodeURIComponent(SITE_ORIGIN)
       +'&mfBase='+encodeURIComponent(apiRoot)
       +'&mfConsole='+encodeURIComponent(SITE_ORIGIN)
       +'&mfCompute='+encodeURIComponent(S.compute||inferCompute())
+      +'&mfBudget='+encodeURIComponent(stageBudget())
+      +'&mfCtx='+encodeURIComponent(stageCtx())
+      +'&mfOverhead=40000'
       /* ★ v29.13：把本轮剧名下发给创作台，用于载入剧本前的剧名一致性校验 */
       +'&mfDrama='+encodeURIComponent(artDrama(S.prompt||''))
       /* ★ 模式隔离：半自动每阶段是「新建网页」，必须带 mfnew=1 让创作台自清上一页

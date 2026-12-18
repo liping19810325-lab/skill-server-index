@@ -63,11 +63,23 @@
      作用：自动化单次生成有界，跑完自然停，避免 Strata 断连不停时无限占用算力。
      返回值：本轮 max_tokens 上限；创作台只在本值 > 0 时才写入 body。 */
   window.mfComputeBudget = function (stageNo) {
-    /* 按阶段给保守上限：①②③都是长文本，给足但设界（远小于 n_ctx，跑完即停）；
-       总控台可在 URL 加 mfBudget=数字 覆盖（不填走默认）。 */
-    var urlCap = parseInt(new URLSearchParams(location.search).get("mfBudget") || "0", 10);
+    /* v29.29：stageNo 现在真正生效（调用点未传时从 URL 的 mfStage 推断）。
+       仍保持「有界停机」护栏：不靠把数字放大到几十万去装全剧，规模由分批编排解决。
+       总控台可在 URL 加 mfBudget=数字 覆盖（不填走默认 32768）。 */
+    var q = new URLSearchParams(location.search);
+    var st = parseInt(stageNo, 10) || parseInt(q.get("mfStage") || "0", 10) || 0;
+    var urlCap = parseInt(q.get("mfBudget") || "0", 10);
     if (urlCap >= 1024 && urlCap <= 1048576) return urlCap;
+    if (st === 2 || st === 3) return 32768;   /* 阶段②③：每批预算，批数由台账决定 */
     return 32768;
+  };
+  /* 预算来源可见性：供创作台提示/发查使用，避免「自适应被静默覆盖」的假象 */
+  window.mfBudgetDetail = function () {
+    var q = new URLSearchParams(location.search);
+    var urlCap = parseInt(q.get("mfBudget") || "0", 10);
+    return { value: window.mfComputeBudget(), source: (urlCap >= 1024 && urlCap <= 1048576) ? '总控台 mfBudget' : '自动化默认',
+      ctx: parseInt(q.get("mfCtx") || "0", 10) || 131072,
+      overhead: parseInt(q.get("mfOverhead") || "0", 10) || 40000 };
   };
 
   /* ★ B 方案：本机算力走中转 SSE，让「停止」能真正掐断 Strata。
@@ -493,6 +505,14 @@
       var merged = mergedScriptText();
       if (merged.length > text.length) text = merged;
     }
+    /* ★ v29.29：阶段②③跑完全剧分批编排后，归档/回传一律用「全部分批合并去重后的全剧稿」。
+       fullAiText 只指向最后一批，直接归档会让下游只拿到最后几集/最后几条资产。 */
+    var batchCov = null;
+    if ((stage === 2 || stage === 3) && window.mfBatchFinal && window.mfBatchFinal.text) {
+      if (window.mfBatchFinal.text.length > text.length) text = window.mfBatchFinal.text;
+      batchCov = window.mfBatchFinal.coverage || null;
+      if (batchCov) dot(batchCov.ok ? "" : "stop");
+    }
     /* ★ v29.13：先按本阶段类型归档（①剧本类②生图提示词类③生视频提示词类），再开下一阶段窗。
        这样新窗自举时就能从同源索引按 runId+kind 取到本轮剧本，绕开 stage_done 回传时序。 */
     if (text.trim()) {
@@ -506,7 +526,8 @@
     var opened = openNextInGesture();
     hint("阶段" + stage + " 已确认 · 进入下一阶段" + (opened ? "" : "（请在总控台手动打开）"));
     signal("stage_done", { stage: stage, text: text, chars: text.length,
-      coverage: (stage === 1 ? scriptCoverage(text) : null), openedNext: !!opened });
+      coverage: (stage === 1 ? scriptCoverage(text) : null),
+      batchCoverage: batchCov, openedNext: !!opened });
   }
 
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
@@ -746,6 +767,24 @@
     }
     var cv = scriptCoverage(payload);
     attachTxt(fileName, payload);
+    /* ★ v29.29 自动化路径：显式启用全剧分批编排（与手动上传走同一个 mfBatch）。
+       fileStore 里仍保留全剧 TXT 供查看/下载，但每轮 sendMessage 只注入本批素材。 */
+    var batchPlanned = false;
+    if (window.mfBatch && cv.count > 1) {
+      try {
+        var _cfg = callPage('typeof mfBatchConfig==="function" ? mfBatchConfig() : null') || {};
+        var _bp = window.mfBatch.begin({ stage: stage, text: payload, skillKey: String(skillKey || ""),
+          budget: _cfg.budget, ctxLimit: _cfg.ctxLimit, overheadTokens: _cfg.overheadTokens });
+        batchPlanned = !!(_bp && _bp.batches && _bp.batches.length);
+        if (batchPlanned) {
+          window.mfBatchFinal = null;
+          hint("阶段" + stage + " 全剧分批编排：" + _bp.batches.length + " 批 · 台账 "
+            + _bp.totalUnits + " " + (_bp.mode === "asset" ? "条资产" : "集") + " · 每批 " + _bp.perBatch
+            + " · 单次预算 " + _cfg.budget + " token");
+          console.log('[mf-stage] batch plan:', _bp.mode, _bp.batches.length, 'batches,', _bp.totalUnits, 'units');
+        }
+      } catch (e) { console.warn('[mf-stage] batch begin failed', e); }
+    }
     /* ★ v29.28：素材已是全剧合并稿，明确告知模型覆盖集数，杜绝"只按末尾几集建台账"。
        长输出写不满时按各自技能自带的分批交付标记逐批补齐，不得静默压缩台账条数。
        无集标题的短素材（如测试桩/自定义技能）不加这段，保持原有指令一字不变。 */
@@ -753,7 +792,8 @@
       ? "\n\n【全剧素材说明｜创作台补充】本次载入的是阶段①完成的全部剧本合并稿，共 " + cv.count
         + " 集（第 " + cv.first + "–" + cv.last + " 集）。资产 / 分镜台账必须以全部集数逐场扫描的并集为准，"
         + "严禁只依据末尾几集或最后一集建台账，也不得只给几个代表资产；"
-        + "单次输出写不满时按当前技能规定的分批交付标记逐批补齐，不得缩减台账条数或写「待续」。"
+        + (batchPlanned ? "本阶段已启用全剧分批编排，逐批只交付本批清单，批间由创作台自动接力；不得缩减台账条数或写「待续」。"
+                        : "单次输出写不满时按当前技能规定的分批交付标记逐批补齐，不得缩减台账条数或写「待续」。")
       : "";
     prepareInstruction(skillKey, instruction + batchNote, stage === 2, fileName);
   }
@@ -806,6 +846,17 @@
       var userPaused = false;
       try { userPaused = !!callPage('typeof mfStagePausedByUser==="boolean" && mfStagePausedByUser'); } catch (e) {}
       if (userPaused) { hint("已暂停 · 点创作台「开始」断点续写完，才会弹阶段完成确认"); return; }
+      /* ★ v29.29 全剧分批编排：批次未跑完时绝不弹「阶段完成」卡、绝不归档半份产物。
+         创作台侧按确定性游标自动接力，这里只持续监控并在提示里显示进度。 */
+      var batchBusy = false, batchPr = null;
+      try { batchPr = callPage('window.mfBatch && window.mfBatch.active() ? window.mfBatch.progress() : null');
+            batchPr = batchPr ? JSON.parse(JSON.stringify(batchPr)) : null; } catch (e) { /* v29.29: 进度读取失败按未编排处理 */ }
+      try { batchBusy = !!callPage('!!(window.mfBatch && window.mfBatch.active() && window.mfBatch.shouldContinue())'); } catch (e) { /* v29.29: 同上，不阻断完成监控 */ }
+      if (batchBusy) {
+        hint("全剧分批进行中 · 第 " + ((batchPr && batchPr.cursor) + 1) + "/" + (batchPr && batchPr.total)
+          + " 批 · 每批只带本批素材，批间自动接力，全部完成后才进入下一阶段");
+        return;
+      }
       if (!generating && text.trim() && !doneSent) {
         doneSent = true;
         clearInterval(watchTimer); watchTimer = null;
