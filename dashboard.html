@@ -1146,6 +1146,16 @@ var SITE_ORIGIN=location.origin;
       try{fetch('/api/client-error',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({message:String(e.message||''),stack:String((e.error&&e.error.stack)||''),
           url:location.href,level:'error'})});}catch(_){}
+      /* ★ v29.32（方案 C2）：未捕获错误时显示纯内联样式的恢复条（不依赖任何 CSS/JS 组件，
+         黑屏往往正是样式/脚本挂掉），点一下即可刷新，避免用户面对纯黑页面无计可施。 */
+      try{
+        if(!document.getElementById('mfBootRecovery')){
+          var d=document.createElement('div');d.id='mfBootRecovery';
+          d.style.cssText='position:fixed;left:0;right:0;bottom:0;z-index:2147483647;padding:12px 16px;background:#1a2433;color:#e6f0fa;font:13px/1.5 -apple-system,sans-serif;text-align:center;border-top:1px solid #345';
+          d.innerHTML='页面渲染遇到问题，产物都在、未丢失。<a href="javascript:location.reload()" style="color:#6cf;text-decoration:underline;margin-left:8px">点此刷新恢复</a>';
+          (document.body||document.documentElement).appendChild(d);
+        }
+      }catch(_){ /* v29.32: 恢复条本身失败也不得影响错误上报 */ }
     });
     window.addEventListener('unhandledrejection',function(e){
       try{fetch('/api/client-error',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -2068,6 +2078,7 @@ function buildSphere(){
 }
 
 function resizeGlobe(){
+  if(!gcv||!gctx)return;   /* v29.32：canvas 上下文创建失败时跳过，避免 boot 早期抛错整页黑 */
   var box=$('globeBox');
   W=box.clientWidth;H=box.clientHeight;
   gcv.width=Math.max(1,W*DPR);gcv.height=Math.max(1,H*DPR);
@@ -2084,7 +2095,9 @@ function project(p,cx,cy,R,tilt){
 }
 
 function drawGlobe(){
+  if(!gctx)return;   /* v29.32：上下文不可用直接停帧，避免动画循环反复抛错 */
   if(!W||!H)resizeGlobe();
+  if(!gctx)return;
   gctx.clearRect(0,0,W,H);
   var cx=W/2,cy=H/2,R=Math.min(W*0.30,H*0.44),tilt=0.42;
   ang+=0.0032;
@@ -2196,12 +2209,14 @@ function bump(){throughput+=1;}
 /* ================= 曲线 ================= */
 var tcv=$('trend'),tctx=tcv.getContext('2d');
 function resizeTrend(){
+  if(!tcv||!tctx)return;   /* v29.32：canvas 上下文创建失败时跳过 */
   var b=$('trendBox');
   tcv.width=Math.max(1,b.clientWidth*DPR);
   tcv.height=Math.max(1,b.clientHeight*DPR);
   tctx.setTransform(DPR,0,0,DPR,0,0);
 }
 function drawTrend(){
+  if(!tcv||!tctx)return;   /* v29.32：上下文不可用直接返回 */
   var w=tcv.width/DPR,h=tcv.height/DPR;
   tctx.clearRect(0,0,w,h);
   var padL=24,padT=16,padB=10;
@@ -3764,10 +3779,15 @@ $('swzSkip').onclick=function(){closeSetupWizard();};
 
 /* ================= 启动 ================= */
 function boot(){
-  UX.init();
-  buildSphere();resizeGlobe();resizeTrend();drawTrend();
-  requestAnimationFrame(drawGlobe);
-  $('clock').textContent=hhmmss(new Date());
+  /* ★ v29.32（方案 C2）：渲染/装饰部分与核心逻辑隔离。资源紧张时 canvas/WebGL/动画帧可能抛错，
+     旧版 boot 裸调用、任一早期渲染抛错就中断整条链 → 内容全不渲染、只剩 body 深色背景 = 整页黑。
+     现在渲染部分单独 try，失败只跳过装饰，connect/loadConfig 等核心照常执行。 */
+  try{
+    UX.init();
+    buildSphere();resizeGlobe();resizeTrend();drawTrend();
+    requestAnimationFrame(drawGlobe);
+  }catch(err){ console.warn('[boot] 装饰渲染跳过：',err); }
+  try{ $('clock').textContent=hhmmss(new Date()); }catch(err){}
   restorePromptDraft();
   renderCounts();
   connect();

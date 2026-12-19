@@ -3386,8 +3386,13 @@ async function mfGenerateArchive(force){
         return true;
     }catch(e){
         const msg = (e && e.message) ? e.message : String(e);
-        append("⚠️ 归档摘要生成失败："+msg+"。剧本生成不受影响，可稍后点【立即生成摘要】重试。", "err");
-        alert("归档摘要生成失败："+msg+"\n\n不影响剧本继续生成，可稍后点【立即生成摘要】重试。");
+        /* ★ v29.32（方案 C1）：失败不再弹 alert 打断写作（模态框在长剧资源紧张时尤其有害），
+           改为写入归档状态栏角标提示 + 普通日志。剧本生成不受影响，用户可点【立即生成摘要】重试。 */
+        append("⚠️ 归档摘要生成失败："+msg+"。剧本生成不受影响，可点右侧【立即生成摘要】重试。", "tip");
+        try{
+            const st = document.getElementById("mfArchiveStatus");
+            if(st){ st.textContent = "⚠️ 归档失败（"+msg.slice(0,40)+"）· 点右侧【立即生成摘要】重试"; st.title = msg; }
+        }catch(_){}
         return false;
     }
 }
@@ -5672,13 +5677,33 @@ async function mfHistDBWrite(records){
         return true;
     }catch(e){ console.warn("历史产物写入 IndexedDB 失败：", e); return false; }
 }
-/* 统一提交历史：内存立即生效 → IndexedDB 持久化（权威）→ localStorage 尽力镜像。
+/* ★★ v29.32 · 长剧减负（方案 B）：localStorage 只是「尽力镜像」，IndexedDB 才是权威。
+   原逻辑每写一集都把全量历史 JSON.stringify 一遍写镜像：120 集时单条约 2.2MB，主线程被同步序列化
+   长时间占用 → 浏览器判「页面无响应」。但镜像写失败本就会标记 localMirrorStale=true、读取自动回退
+   内存/IndexedDB，数据不丢。因此超阈值时干脆跳过这次序列化、直接标记过期，省掉主线程重活；
+   短剧（低于阈值）行为完全不变，仍写镜像以兼容外部直接读写/迁移。 */
+const MF_MIRROR_MAX_CHARS = 300000;   /* 单条记录 30 万字 ≈ 80~100 集长剧；超过即跳过镜像同步序列化。
+                                          实测：100集约37万、120集约44万、150集约55万（含DOM膨胀）。 */
+function historyTooLargeForMirror(records){
+    if(!Array.isArray(records)) return false;
+    /* 按「单条项目记录」判断而非累加：多项目并存时只有真正的大剧记录才触发，避免误伤一堆短记录。 */
+    for(let i=0;i<records.length;i++){
+        const r = records[i]; if(!r) continue;
+        const n = (typeof r.aiResult==="string" ? r.aiResult.length : 0)
+                + (typeof r.chatHtml==="string" ? r.chatHtml.length : 0);
+        if(n > MF_MIRROR_MAX_CHARS) return true;
+    }
+    return false;
+}
+/* 统一提交历史：内存立即生效 → IndexedDB 持久化（权威）→ localStorage 尽力镜像（长剧跳过）。
    ★ 关键修复：localStorage 写失败绝不删历史记录——这正是昨天 100 集剧本丢失的根因。 */
 function commitHistoryRecords(records){
     if(!Array.isArray(records)) return false;
     historyCache = records;
     historyTouched = true;
     mfHistDBWrite(records);                                          /* 异步持久化，不阻塞生成 */
+    /* 长剧：镜像本来就会超限失败并回退，直接跳过同步序列化，避免每集卡主线程。数据全在 IndexedDB。 */
+    if(historyTooLargeForMirror(records)){ localMirrorStale = true; return true; }
     /* localStorage 镜像：写成功→镜像有效（保持原有读取行为）；写失败（超限/禁用）→标记过期，
        让 readHistoryRecords 回退到 IndexedDB/内存里的完整数据。 */
     try{
@@ -5704,10 +5729,14 @@ async function initHistoryFromDB(){
         if(records.length) mfHistDBWrite(records);
     }else{
         /* DB 有权威历史（含 localStorage 装不下的长剧）：用它，并尝试回写镜像。
-           回写成功→镜像有效；超限失败→标记过期，后续读取走内存/DB，保证刷新不丢。 */
+           回写成功→镜像有效；超限失败→标记过期，后续读取走内存/DB，保证刷新不丢。
+           ★ v29.32：长剧跳过这次全量序列化（启动即卡一下），直接标记过期回退内存/DB。 */
         historyCache = records;
-        try{ localMirrorStale = !safeStorage.set(STORAGE_KEY_HISTORY, JSON.stringify(records)); }
-        catch(e){ localMirrorStale = true; }
+        if(historyTooLargeForMirror(records)){ localMirrorStale = true; }
+        else{
+            try{ localMirrorStale = !safeStorage.set(STORAGE_KEY_HISTORY, JSON.stringify(records)); }
+            catch(e){ localMirrorStale = true; }
+        }
     }
     try{ renderHistoryBar(); }catch(e){}
 }

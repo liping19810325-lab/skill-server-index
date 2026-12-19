@@ -12,6 +12,7 @@ const suites = [
   'quality-rewind.test.js',
   'material-full-script.test.js',
   'batch-orchestration.test.js',
+  'stability-bc.test.js',
   'proxy-guard.test.js',
   'html-syntax.test.js',
   'cache.test.js',
