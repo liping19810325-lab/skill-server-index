@@ -202,7 +202,11 @@
     }
     return rec;
   }
-  /* 取本轮指定类型的最新产物；剧名冲突 / 剧本不完整都视为无产物（宁可停，也不载入错剧本） */
+  /* 取本轮指定类型的最新产物。
+     ★ v29.33：拆除「剧名一致」「集号从1起连续」两道门槛——用户既然进入阶段②③，
+       即代表已看过并认可阶段①产物；产物有问题用户自己会回头改/重做，系统不替用户把关。
+       唯一的定位依据仍是 runId + kind + ts 最新（防串台），这属于"取哪一份"而非"要不要给"。
+       剧名 best.drama 仅用于给载入文件命名，不再拦截；完整性仅用于提示文案，不再阻断。 */
   function artPick(kind) {
     var arr = artAll()[runId] || [], best = null;
     for (var i = 0; i < arr.length; i++) {
@@ -210,14 +214,9 @@
       if (!a || a.kind !== kind) continue;
       if (!best || Number(a.ts) > Number(best.ts)) best = a;
     }
-    if (!best) return null;
-    if (expectDrama && best.drama && best.drama !== expectDrama) return null;
-    /* ★ v29.28 完整性校验：合并稿必须第 1 集起、集号连续，否则判为"只归档了最后一批" */
-    if (kind === 'script') {
-      var cv = scriptCoverage(best.text);
-      if (!cv.ok) { lastCoverage = cv; return null; }
-    }
-    lastCoverage = null;
+    if (!best) { lastCoverage = null; return null; }
+    /* 不再因剧名不符 / 集号不连续而拒绝；覆盖度只作展示用，记录后照常放行 */
+    lastCoverage = (kind === 'script') ? scriptCoverage(best.text) : null;
     return best;
   }
   function artFail(kindLabel) {
@@ -574,6 +573,11 @@
     var m = s.match(/(?:^|\n)[ \t#*>]{0,4}(?:全剧)?剧本正文(?:[ \t]*[:：]?[ \t]*|$)/);
     if (!m) m = s.match(/(?:^|\n)[ \t#*>]{0,4}正文(?:[ \t]*[:：]?[ \t]*|$)/);
     if (m && m.index + m[0].length < s.length) return s.slice(m.index).trim();
+    /* ★ v29.33：阶段③只要剧本正文、不要大纲/设定/续写开场白。合并稿常无「正文」显式标记，
+       回退到「第一个集标题行」起截取：既能剥掉大纲区，也能剥掉"我从第X集开始续写"这类开场白。
+       无集标题的短素材/自定义稿保持原样（零影响）。 */
+    var em = s.match(/(?:^|\n)[ \t#*>]{0,4}《[^》\n]{1,40}》第\s*\d+\s*集[：:]/);
+    if (em && em.index > 0) return s.slice(em.index).trim();
     return s;
   }
   function attachTxt(name, text) {

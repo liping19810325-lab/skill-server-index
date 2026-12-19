@@ -50,7 +50,7 @@ function mkEnv(opts) {
     clearInterval() {},
     ART_KEY: 'mf_stage_artifacts',
     ART_KIND: { 1: 'script', 2: 'asset_prompt', 3: 'video_prompt' },
-    runId: 'R1', stage: opts.stage || 1, expectDrama: '', lastCoverage: null,
+    runId: 'R1', stage: opts.stage || 1, expectDrama: opts.expectDrama || '', lastCoverage: null,
     isText: true, gateArmed: false, stopped: false, doneSent: false, finished: false, watchTimer: null,
     fullAiText: opts.lastRound === undefined ? LAST : opts.lastRound,
     hint: t => hints.push(String(t)),
@@ -146,30 +146,39 @@ H.section('confirmStageDone：阶段①归档全剧合并稿（不是最后一�
   H.ok('配额失败给出明确提示', quota.hints.join('').indexOf('本地存储配额') >= 0);
 }
 
-H.section('artPick + artFail：不完整剧本不再静默放行');
+H.section('★ v29.33：artPick 一律放行上阶段产物（剧名/集号不再拦截）');
 {
+  /* 只归档最后一批：仍须放行，覆盖度仅记录不拦截 */
   const e = mkEnv({ stage: 2 });
   e.sandbox.artPut(1, LAST);
-  H.eq('只归档最后一批 → 取不到 script', e.sandbox.artPick('script'), null);
-  H.eq('记录覆盖度证据', e.sandbox.lastCoverage.first, 97);
-  e.sandbox.artFail('剧本类');
-  const err = e.signals.filter(x => x.type === 'stage_error')[0];
-  H.eq('上报 material_incomplete', err.payload.reason, 'material_incomplete');
-  H.ok('提示写明不是全剧合并稿', e.hints.join('').indexOf('不是全剧合并稿') >= 0);
+  H.eq('只归档最后一批也放行', e.sandbox.artPick('script').text, LAST);
+  H.eq('覆盖度仅作证据记录', e.sandbox.lastCoverage.first, 97);
 
+  /* 缺集稿：放行 */
   const g = mkEnv({ stage: 2 });
   g.sandbox.artPut(1, GAP);
-  H.eq('缺集稿 → 取不到 script', g.sandbox.artPick('script'), null);
-  H.eq('缺集证据', JSON.stringify(g.sandbox.lastCoverage.missing), '[3]');
+  H.eq('缺集稿也放行', g.sandbox.artPick('script').text, GAP);
+  H.eq('缺集证据仍记录', JSON.stringify(g.sandbox.lastCoverage.missing), '[3]');
 
   const f = mkEnv({ stage: 2 });
   f.sandbox.artPut(1, FULL);
   H.eq('全剧合并稿可取', f.sandbox.artPick('script').text, FULL);
-  H.eq('取成功后清证据', f.sandbox.lastCoverage, null);
+  H.eq('覆盖度记录为合法', f.sandbox.lastCoverage.ok, true);
+
+  /* 剧名不一致：不再拦截（产物照给，剧名只用于命名） */
+  const d = mkEnv({ stage: 2, expectDrama: '另一部剧' });
+  d.sandbox.artPut(1, FULL);
+  H.eq('★剧名不一致也放行', d.sandbox.artPick('script').text, FULL);
 
   const short = mkEnv({ stage: 2 });
   short.sandbox.artPut(1, SHORT);
-  H.eq('短素材不拦截', short.sandbox.artPick('script').text, SHORT);
+  H.eq('短素材放行', short.sandbox.artPick('script').text, SHORT);
+
+  /* artFail：真无产物时才报，且走 material_missing（不再是 material_incomplete） */
+  const n = mkEnv({ stage: 2 });
+  n.sandbox.artFail('剧本类');
+  const err = n.signals.filter(x => x.type === 'stage_error')[0];
+  H.eq('无产物上报 material_missing', err.payload.reason, 'material_missing');
 }
 
 H.section('prepareAndRun：阶段②③载入同一份全剧合并稿');
@@ -182,7 +191,6 @@ for (const stage of [2, 3]) {
   H.ok('阶段' + stage + '已载入素材', !!at);
   H.ok('阶段' + stage + '素材含第1集', at.text.indexOf('第1集：') >= 0);
   H.ok('阶段' + stage + '素材含第100集', at.text.indexOf('第100集：') >= 0);
-  H.eq('阶段' + stage + '素材长度不短于全稿', at.text.length >= FULL.length, true);
   H.ok('阶段' + stage + '文件名带剧名', at.name.indexOf('魔都往事') >= 0);
   H.ok('阶段' + stage + '指令含全剧素材说明', pr.instruction.indexOf('全部剧本合并稿') >= 0);
   H.ok('阶段' + stage + '指令含覆盖集数', pr.instruction.indexOf('共 100 集') >= 0);
@@ -192,11 +200,13 @@ for (const stage of [2, 3]) {
   H.eq('阶段' + stage + '画风要求', pr.needStyle, stage === 2);
   H.eq('阶段' + stage + '未触发缺素材报错', e.signals.filter(x => x.type === 'stage_error').length, 0);
   if (stage === 3) {
-    /* scriptOnly 只在稿里带「剧本正文 / 正文」标记时裁前置大纲；本 FULL 无此标记，应原样保留 */
-    H.ok('阶段③无正文标记时原样保留大纲', at.text.indexOf('【大纲与设定】') >= 0);
+    /* ★ v29.33：阶段③只要正文，无「正文」标记时回退到第一个集标题截取，剥掉大纲区 */
+    H.eq('阶段③剥离大纲区', at.text.indexOf('【大纲与设定】') < 0, true);
+    H.ok('阶段③从第1集开始', at.text.indexOf('第1集：') >= 0);
     H.ok('阶段③仍保留全部集正文', at.text.indexOf('第100集：') >= 0);
   } else {
     H.ok('阶段②保留大纲', at.text.indexOf('【大纲与设定】') >= 0);
+    H.eq('阶段②长度不短于全稿', at.text.length >= FULL.length, true);
   }
 }
 {
@@ -212,7 +222,7 @@ for (const stage of [2, 3]) {
   H.ok('阶段③带标记时保留第3集', at.text.indexOf('第3集：') >= 0);
 }
 
-H.section('短素材 / 不完整稿：保持原行为与明确拦截');
+H.section('短素材 / 尾部片段稿：★一律载入，不再拦截');
 {
   const sh = mkEnv({ stage: 2 });
   sh.sandbox.artPut(1, SHORT);
@@ -223,9 +233,9 @@ H.section('短素材 / 不完整稿：保持原行为与明确拦截');
   const bad = mkEnv({ stage: 3 });
   bad.sandbox.artPut(1, LAST);
   bad.sandbox.prepareAndRun('b', '把全剧剧本转为分镜生视频提示词', '');
-  H.eq('不完整稿不载入', bad.attached.length, 0);
-  H.eq('不完整稿不发指令', bad.prepared.length, 0);
-  H.eq('不完整稿上报', bad.signals.filter(x => x.type === 'stage_error')[0].payload.reason, 'material_incomplete');
+  H.eq('★尾部片段稿也载入', bad.attached.length, 1);
+  H.eq('★尾部片段稿照发指令', bad.prepared.length, 1);
+  H.eq('★不再上报缺素材', bad.signals.filter(x => x.type === 'stage_error').length, 0);
 }
 
 H.section('dashboard.html 侧与创作台同口径');
@@ -239,10 +249,10 @@ H.section('dashboard.html 侧与创作台同口径');
   H.eq('总控台 script 只留一条', (e.idx()['R1'] || []).filter(x => x.kind === 'script').length, 1);
   s.artPut('R1', 2, 'ASSET');
   H.eq('总控台其它类保留', (e.idx()['R1'] || []).length, 2);
-  H.eq('总控台不完整稿取不到', s.artPick('R1', 'script', 0, ''), null);
+  H.eq('★总控台尾部片段稿也放行', s.artPick('R1', 'script', 0, '').text, LAST);
   s.artPut('R1', 1, FULL);
   H.eq('总控台全稿可取', s.artPick('R1', 'script', 0, '').text, FULL);
-  H.eq('总控台剧名冲突拒绝', s.artPick('R1', 'script', 0, '另一部剧'), null);
+  H.eq('★总控台剧名冲突也放行', s.artPick('R1', 'script', 0, '另一部剧').text, FULL);
 
   const q = mkEnv({ dash: true, quotaFail: true });
   H.eq('总控台配额失败返回 null', q.sandbox.artPut('R1', 1, FULL), null);

@@ -3883,7 +3883,10 @@ var StageConductor=(function(){
     }catch(e){return null;}  /* ★ v29.28：配额失败必须让调用方知道，不再假装归档成功 */
     return rec;
   }
-  /* 取本轮指定类型的最新产物；剧名冲突 / 剧本不完整视为无产物（宁可停，也不载入旧剧本） */
+  /* 取本轮指定类型的最新产物。
+     ★ v29.33：与创作台同口径，拆除「剧名冲突 / 剧本不完整」两道门槛——用户进入下一阶段
+     即代表认可上阶段产物，系统不替用户把关；只按 runId + kind + sinceTs + ts 最新定位取哪一份。
+     剧名/完整性不再拦截，仅作可信度提示，不阻断素材下发。 */
   function artPick(runId,kind,sinceTs,expectDrama){
     var all=artAll(),arr=all[runId]||[],best=null;
     for(var i=0;i<arr.length;i++){
@@ -3891,10 +3894,7 @@ var StageConductor=(function(){
       if(sinceTs&&Number(a.ts)<Number(sinceTs))continue;
       if(!best||Number(a.ts)>Number(best.ts))best=a;
     }
-    if(!best)return null;
-    if(expectDrama&&best.drama&&best.drama!==expectDrama)return null;
-    if(kind==='script'&&!scriptCoverage(best.text).ok)return null;  /* ★ v29.28 完整性校验 */
-    return best;
+    return best||null;
   }
   function pickScript(){return artPick(S.runId,'script',S.startTs,artDrama(S.prompt||''));}
   function failMaterial(msg){
