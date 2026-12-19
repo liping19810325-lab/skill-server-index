@@ -751,18 +751,29 @@
     var src = String(material || "");
     if (!instruction) { hint("⚠ 未收到指令，请回总控台填写后重新提交"); return; }
     if (stage === 1) { prepareInstruction(skillKey, instruction, false, ""); return; }
-    /* ★ v29.13：阶段②③的剧本素材一律从同源产物索引按 runId + script 类 +
-       剧名一致取「生成时间最晚」的一条；不再信任传入的裸 material，更不读旧 fileStore。
-       索引由阶段① confirmStageDone 在新窗打开之前写入，不受 stage_done 回传时序影响。 */
+    /* ★ v29.13：阶段②③剧本素材优先从同源产物索引按 runId + script 类取最新一条。
+       ★ v29.34 双来源兜底：本地归档缺失（存储配额失败 / 阶段①手动上传未走 confirmStageDone 归档 /
+       runId 对不上）时，回退用总控台 preparePending 已放进 pending.material 的完整剧本——
+       它由 dashboard.pickScript() 取的就是「完整剧本（智能合并去重）」，与用户下载产物同源。
+       两处都空才 artFail。彻底落实用户「把阶段①产物给②③、不设门槛」的诉求。 */
     var picked = artPick('script');
-    if (!picked) {
+    var hasSrc = false;
+    if (picked && String(picked.text || "").trim()) {
+      src = String(picked.text);
+      hasSrc = true;
+    } else if (String(material || "").trim()) {
+      /* 本地产物索引取不到 → 用传入的完整剧本兜底，绝不因归档缺失把已传来的剧本扔掉 */
+      src = String(material);
+      hasSrc = true;
+      console.log('[mf-stage] stage' + stage + ' 本地产物缺失，回退用 pending.material（' + src.length + '字）');
+    }
+    if (!hasSrc) {
       try { localStorage.removeItem('mf_auto_pending_' + stage); } catch (e) {}
       artFail('剧本类');
       return;
     }
-    src = picked.text;
     /* 阶段②③：先把上阶段产物落到「+载入文件TXT」 */
-    var title = picked.drama || dramaTitle(src);
+    var title = (picked && picked.drama) || dramaTitle(src);
     var fileName = stage === 2
       ? ("项目1剧本" + (title ? "《" + title + "》" : "") + "-总纲剧本正文全套.txt")
       : ("项目1剧本" + (title ? "《" + title + "》" : "") + "-剧本正文.txt");

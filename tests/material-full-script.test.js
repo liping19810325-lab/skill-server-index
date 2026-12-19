@@ -222,6 +222,34 @@ for (const stage of [2, 3]) {
   H.ok('阶段③带标记时保留第3集', at.text.indexOf('第3集：') >= 0);
 }
 
+H.section('★ v29.34 双来源兜底：本地产物索引为空时用 material 完整剧本');
+for (const stage of [2, 3]) {
+  /* 现场状态：阶段①归档缺失（配额/runId/手动上传未走归档），但总控台已把完整剧本放进 material */
+  const e = mkEnv({ stage: stage });
+  /* 故意不 artPut —— 本地 mf_stage_artifacts 为空 */
+  e.sandbox.prepareAndRun(stage === 2 ? 'c' : 'b',
+    stage === 2 ? '提取全剧的人物、场景、道具的文生图提示词' : '把全剧剧本转为分镜生视频提示词',
+    FULL);
+  const at = e.attached[0], pr = e.prepared[0];
+  H.ok('阶段' + stage + '无本地产物仍载入', !!at);
+  H.ok('阶段' + stage + '兜底素材含第1集', at && at.text.indexOf('第1集：') >= 0);
+  H.ok('阶段' + stage + '兜底素材含第100集', at && at.text.indexOf('第100集：') >= 0);
+  H.ok('阶段' + stage + '兜底仍发指令', !!pr);
+  H.eq('阶段' + stage + '兜底不报缺素材', e.signals.filter(x => x.type === 'stage_error').length, 0);
+  if (stage === 3) {
+    H.eq('阶段③兜底也剥大纲', at.text.indexOf('【大纲与设定】') < 0, true);
+  } else {
+    H.ok('阶段②兜底保留大纲', at.text.indexOf('【大纲与设定】') >= 0);
+  }
+}
+{
+  /* 两端都空（无本地产物、material 也空）→ 仍要 artFail，不静默放行空文件槽 */
+  const e = mkEnv({ stage: 2 });
+  e.sandbox.prepareAndRun('c', '提取全剧的人物、场景、道具的文生图提示词', '');
+  H.eq('两来源都空不载入', e.attached.length, 0);
+  H.eq('两来源都空上报缺素材', e.signals.filter(x => x.type === 'stage_error').length, 1);
+}
+
 H.section('短素材 / 尾部片段稿：★一律载入，不再拦截');
 {
   const sh = mkEnv({ stage: 2 });
