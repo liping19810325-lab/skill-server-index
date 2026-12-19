@@ -229,15 +229,18 @@ H.section('创作台钩子：手动上传自动启用（沙箱抽取真实代码
   const src = fnSrc('mfBatchAutoBegin');
   const run = (opt) => {
     const logs = [];
+    /* ★ v29.31：不再注入 isDailyChat 全局。真实浏览器里它只是 sendMessage 内的 const，
+       mfBatchAutoBegin 必须靠传参拿到；若函数体里还把它当自由变量，这里会直接抛
+       ReferenceError —— 正是上一版本测试假绿、线上半自动却崩掉的根因。 */
     const box = { console, Math, JSON, String, Number, Array, Object, RegExp, Date, parseInt,
-      isDailyChat: !!opt.daily, currentSkillKey: opt.key,
+      currentSkillKey: opt.key,
       IMAGE_SKILL_KEYS: ['c', 'e'], tokenAutoEnabled: () => true,
       maxTokenInput: { value: '131072' }, location: { search: '' }, URLSearchParams,
       window: { mfBatch: opt.batch, mfComputeBudget: () => 32768 },
       append: t => logs.push(String(t)) };
     vm.createContext(box);
     vm.runInContext(src + '\n' + fnSrc('mfBatchConfig'), box);
-    return { got: box.mfBatchAutoBegin(opt.files), logs, cfg: box.mfBatchConfig() };
+    return { got: box.mfBatchAutoBegin(opt.files, !!opt.daily), logs, cfg: box.mfBatchConfig() };
   };
   const B2 = Object.assign({}, B, { begin: (o) => { boxLast = o; return B.plan(o); },
     active: () => false, progress: () => ({ total: 3 }) });
@@ -463,6 +466,33 @@ if (fs.existsSync(STRESS)) {
   console.log(`  · 压力稿 ${t.length} 字 / 150 集；阶段② ${s2.totalUnits} 条 → ${s2.batches.length} 批；阶段③ ${s3.batches.length} 批`);
 } else {
   console.log('  · 150 集压力稿不在本机，跳过压力稿专项');
+}
+
+H.section('回归：v29.31 半自动作用域崩溃（测试桩此前假绿）');
+{
+  /* ★ 真实浏览器里 isDailyChat 只是 sendMessage(8052) 内的 const，全局函数
+     mfBatchAutoBegin 看不到它。上一版测试桩注入了同名全局，掩盖了线上
+     「加载技能点开始即 ReferenceError、请求根本没发出」的致命 bug。 */
+  const src = fnSrc('mfBatchAutoBegin');
+  H.ok('★ 函数体不再把 isDailyChat 当自由变量',
+    !/\bisDailyChat\b/.test(src.replace(/^function mfBatchAutoBegin\([^)]*\)/, ''))
+    || /function mfBatchAutoBegin\([^)]*\bisDailyChat\b[^)]*\)/.test(src));
+  /* 调用点必须把 sendMessage 的局部 isDailyChat 显式作为第二参数传入 */
+  H.ok('★ 调用点显式传入 isDailyChat',
+    /mfBatchAutoBegin\(attachedFiles,\s*isDailyChat\)/.test(html));
+  /* 沙箱不注入全局 isDailyChat，正常路径仍不抛错（抛错即测试失败） */
+  const box = { console, Math, JSON, String, Number, Array, Object, RegExp, Date, parseInt,
+    currentSkillKey: 'c', IMAGE_SKILL_KEYS: ['c', 'e'], tokenAutoEnabled: () => true,
+    maxTokenInput: { value: '131072' }, location: { search: '' }, URLSearchParams,
+    window: { mfBatch: { active: () => false, begin: () => ({ batches: [], episodeNumbers: [] }) },
+      mfComputeBudget: () => 32768 },
+    append: () => {} };
+  vm.createContext(box);
+  vm.runInContext(src + '\n' + fnSrc('mfBatchConfig'), box);
+  let threw = false;
+  try { box.mfBatchAutoBegin([{ content: 'x'.repeat(70000) }], false); }
+  catch (e) { threw = true; }
+  H.eq('★ 无全局 isDailyChat 时不抛错', threw, false);
 }
 
 H.summary('batch-orchestration');

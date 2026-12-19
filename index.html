@@ -3838,7 +3838,11 @@ function mfBatchConfig(){
     }catch(e){ /* v29.29: URL/存储读取失败时用默认上下文，不阻断编排 */ }
     return { budget, ctxLimit: ctx, overheadTokens: overhead };
 }
-function mfBatchAutoBegin(attachedFiles){
+/* ★ v29.31：isDailyChat 由 sendMessage 显式传入。它原本是本函数里引用的自由变量，
+   但 isDailyChat 只是 sendMessage 内的 const（8052），全局函数根本看不到——
+   半自动加载技能后一点「开始」就在这里抛 ReferenceError，请求还没发出就崩了。
+   测试沙箱过去注入了同名全局才假绿。改为参数后，真实作用域与测试完全一致。 */
+function mfBatchAutoBegin(attachedFiles, isDailyChat){
     const B = window.mfBatch;
     if(!B || isDailyChat || !attachedFiles || !attachedFiles.length) return false;
     const key = currentSkillKey || "";
@@ -8090,7 +8094,7 @@ async function sendMessage(autoSourceText) {
     /* ★ v29.29 全剧分批编排（手动/自动化共用，详见 mf-batch.js）：
        附加剧本过大且当前是美术/分镜技能时，先按机械台账编排批次，之后每轮只注入本批素材。
        这一步同时解开「输入墙（全剧稿塞进单次请求）」与「输出墙（单次装不下全剧资产）」。 */
-    if(typeof mfBatchAutoBegin === "function") mfBatchAutoBegin(attachedFiles);
+    if(typeof mfBatchAutoBegin === "function") mfBatchAutoBegin(attachedFiles, isDailyChat);
     const mfBatchOn = !!(window.mfBatch && window.mfBatch.active() && window.mfBatch.current());
     let combinedContent = "";
     if (mfBatchOn) {
