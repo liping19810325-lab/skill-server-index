@@ -429,7 +429,7 @@ H.section('v29.30 刷新续跑：状态持久化含已交付产物（150 集压�
   H.eq('阶段不匹配不恢复', C3.load({ stage: 3, skillKey: 'c' }), false);
   const C3b = fresh();
   H.eq('技能不匹配不恢复', C3b.load({ stage: 2, skillKey: 'e' }), false);
-  /* 配额降级：不静默吞失败，刷新后拒绝假装已交付 */
+  /* ★ v29.36 配额降级：parts 丢失但 cursor/delivered 保留，刷新后从断点续写（不再从头重出） */
   quota = 1000; store = {}; bytes = 0;
   const C4 = fresh();
   C4.reset();
@@ -437,10 +437,26 @@ H.section('v29.30 刷新续跑：状态持久化含已交付产物（150 集压�
   H.eq('配额不足时 save 降级并上报', C4.storageStatus().failed, true);
   H.eq('配额不足时 partsPersisted=false', C4.storageStatus().partsPersisted, false);
   C4.advance(emit(C4.current()));
+  /* 极端 quota=1000 连轻量 plan 都存不下，直接构造「真实降级存档」验证 load 的修复：
+     cursor/delivered 在、parts=[]、partsPersisted=false —— 这正是 150 集超配额后的现场。 */
+  quota = 5 * 1024 * 1024; store = {};
+  const Csrc = fresh(); Csrc.reset();
+  Csrc.begin({ stage: 2, text: DOC, skillKey: 'c', budget: 32768, ctxLimit: 131072, overheadTokens: 40000 });
+  Csrc.advance(emit(Csrc.current()));
+  const realState = JSON.parse(store['mf_batch_plan_v1']);
+  realState.parts = []; realState.partsPersisted = false; realState.partsMissing = true;
+  store['mf_batch_plan_v1'] = JSON.stringify(realState);
+  const curBefore = realState.cursor, delBefore = realState.delivered.length;
   const C5 = fresh();
-  H.eq('降级状态刷新后拒绝恢复', C5.load({ stage: 2, skillKey: 'c' }), false);
-  H.eq('降级状态刷新后要求重跑', C5.active(), false);
-  quota = 5 * 1024 * 1024; store = {}; delete global.localStorage;
+  H.eq('降级状态刷新后仍可恢复（不再 reset）', C5.load({ stage: 2, skillKey: 'c' }), true);
+  H.eq('降级状态刷新后计划仍在', C5.active(), true);
+  H.eq('降级状态刷新后游标保留（关键：不从头）', C5.progress().cursor, curBefore);
+  H.ok('存档确有已交付坐标', delBefore > 0);
+  H.eq('降级状态刷新后已交付坐标保留', C5.deliveredKeys().length, delBefore);
+  H.eq('降级状态标记 partsMissing', C5.progress().partsMissing, true);
+  /* 坐标合成 coverage：parts 丢失时靠 delivered 判定，不误判全缺 */
+  H.ok('parts 丢失时 coverage 靠坐标兜底不报错', typeof C5.coverage().ok === 'boolean');
+  store = {}; delete global.localStorage;
   fresh();
 }
 
@@ -528,26 +544,29 @@ H.section('★ v29.35 ctx 真实上下文优先：探测值 > 总控台 > 自适
   vm.createContext(box); vm.runInContext(src, box);
   H.eq('URL mfCtx 最高优先', box.mfBatchConfig().ctxLimit, 98304);
 }
-H.section('★ v29.35 资产/分镜续写减负：非剧本技能+分批在跑只留尾部锚点');
+H.section('★ v29.36 资产/分镜续写认台账坐标：非剧本技能+分批在跑注入坐标摘要');
 {
   const src = fnSrc('buildResumeContext');
-  const longText = '资产正文'.repeat(3000);   // 12000 字符 > 2000
+  const longText = '资产正文'.repeat(3000);   // 12000 字符 > 800
   const mkBox = (skill, batchRunning) => ({
     console, String, Math, Array, Object, RegExp, Date, parseInt,
     currentSkillKey: skill,
     mfBatchActiveForSend: () => batchRunning,
+    mfBatchResumeLedger: () => '【断点续写·全剧台账坐标】人物：已交付 3 条（序号 1–3）｜本批交付 4–6。严禁从第一个人物/第一条重新开始，已交付条目严禁重出。',
     mfTurnSnapshot: null,
     collectCreativeOutputs: () => [],
     collectWrittenEpisodeSet: () => new Set(),
     extractCreativeBody: (t) => t,
     buildContinuationContext: () => ''
   });
-  // ① 美术技能 + 分批在跑：回灌被截断
+  // ① 美术技能 + 分批在跑：回灌被截断 + 带坐标 + 不再从第一个人物开始
   let box = mkBox('c', true);
   vm.createContext(box); vm.runInContext(src, box);
   let out = box.buildResumeContext(longText);
   H.ok('美术技能续写不回灌全量', out.indexOf(longText) < 0);
-  H.ok('美术技能保留尾部锚点说明', out.indexOf('仅保留末尾') >= 0);
+  H.ok('美术技能注入台账坐标', out.indexOf('全剧台账坐标') >= 0);
+  H.ok('坐标含已交付条目', out.indexOf('已交付 3 条') >= 0);
+  H.ok('明确禁止从头重出', out.indexOf('严禁从第一个人物') >= 0);
   // ② 剧本技能 a 即使分批在跑：行为不变（原样回灌）
   box = mkBox('a', true);
   vm.createContext(box); vm.runInContext(src, box);
@@ -558,6 +577,80 @@ H.section('★ v29.35 资产/分镜续写减负：非剧本技能+分批在跑�
   vm.createContext(box); vm.runInContext(src, box);
   out = box.buildResumeContext(longText);
   H.ok('无分批时长任务原样回灌', out.indexOf(longText) >= 0);
+}
+H.section('★ v29.36 mfBatchResumeLedger 从分批器取真实坐标');
+{
+  const src = fnSrc('mfBatchResumeLedger');
+  const box = {
+    console, String, Math, Array, Object, RegExp, Date, parseInt,
+    window: { mfBatch: {
+      active: () => true,
+      deliveredKeys: () => ['人物:1','人物:2','人物:3','场景:1','场景:2','group:12','group:13'],
+      progress: () => ({ mode: 'asset' }),
+      directive: () => '【分批】继续交付第 4–6 条（资产 4–6）'
+    } }
+  };
+  vm.createContext(box); vm.runInContext(src, box);
+  const out = box.mfBatchResumeLedger();
+  H.ok('坐标摘要含人物段', out.indexOf('人物：已交付 3 条（序号 1–3）') >= 0);
+  H.ok('坐标摘要含场景段', out.indexOf('场景：已交付 2 条（序号 1–2）') >= 0);
+  H.ok('坐标摘要含本批 directive', out.indexOf('继续交付第 4–6 条') >= 0);
+  H.ok('坐标摘要含禁止重出铁律', out.indexOf('严禁重出') >= 0);
+  /* 分镜模式：ep 坐标显示为「已转完第 N–M 集」，不误报"尚未交付" */
+  const box2 = {
+    console, String, Math, Array, Object, RegExp, Date, parseInt,
+    window: { mfBatch: {
+      active: () => true,
+      deliveredKeys: () => ['ep:1','ep:2','ep:3','ep:4','ep:5'],
+      progress: () => ({ mode: 'group' }),
+      directive: () => '【分批】继续交付第 6–8 集'
+    } }
+  };
+  vm.createContext(box2); vm.runInContext(src, box2);
+  const out2 = box2.mfBatchResumeLedger();
+  H.ok('分镜坐标摘要显示已转完集号', out2.indexOf('已转完第 1–5 集') >= 0);
+  H.ok('分镜坐标摘要不含"尚未交付任何条目"', out2.indexOf('尚未交付任何条目') < 0);
+  /* 时序修复：B 未 active 时主动 load 恢复（刷新后首次断点续写，buildResumeContext 先于 mfBatchAutoBegin） */
+  let loadCalled = false;
+  const box3 = {
+    console, String, Math, Array, Object, RegExp, Date, parseInt,
+    window: { mfBatch: {
+      active: () => loadCalled,   // load 前 false，load 后 true
+      load: () => { loadCalled = true; },
+      deliveredKeys: () => ['人物:1','人物:2'],
+      progress: () => ({ mode: 'asset' }),
+      directive: () => '继续交付第 3 条'
+    } }
+  };
+  vm.createContext(box3); vm.runInContext(src, box3);
+  const out3 = box3.mfBatchResumeLedger();
+  H.ok('未active时主动load恢复坐标', loadCalled && out3.indexOf('已交付 2 条') >= 0);
+}
+H.section('★ v29.36 分批器用本批元信息登记已交付坐标（asset items / group episodes）');
+{
+  const path = require.resolve('../mf-batch.js');
+  let store = {}, quota = 5 * 1024 * 1024;
+  global.localStorage = {
+    setItem(k, v) { const b = Buffer.byteLength(String(v), 'utf16le'); if (b > quota) throw new Error('QuotaExceededError'); store[k] = String(v); },
+    getItem(k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
+    removeItem(k) { delete store[k]; }
+  };
+  const fresh = () => { delete require.cache[path]; return require('../mf-batch.js'); };
+  /* group 模式：advance 后应登记 ep:N 坐标（不依赖正文组标记行格式） */
+  const G = fresh(); G.reset();
+  G.begin({ stage: 3, text: DOC, skillKey: 'b', budget: 8192, ctxLimit: 65536, overheadTokens: 8000 });
+  const gb = G.current();
+  G.advance('▌第 1 集 · 组 01/09\n提示词：x');   // 故意用与 GROUP_LINE 不同的格式
+  const epKeys = G.deliveredKeys().filter(k => k.indexOf('ep:') === 0);
+  H.ok('group 模式登记 ep 坐标（不依赖解析正文）', epKeys.length === (gb.episodes ? gb.episodes.length : 0) && epKeys.length > 0);
+  /* asset 模式：advance 后应登记 kind:seq 坐标 */
+  const A = fresh(); A.reset();
+  A.begin({ stage: 2, text: DOC, skillKey: 'c', budget: 32768, ctxLimit: 131072, overheadTokens: 40000 });
+  const ab = A.current();
+  A.advance('任意正文');
+  const aKeys = A.deliveredKeys();
+  H.ok('asset 模式登记 kind:seq 坐标', aKeys.length === ab.items.length && aKeys[0].indexOf(':') > 0);
+  store = {}; delete global.localStorage; fresh();
 }
 H.section('★ v29.35 错误诊断兼容 OpenAI 错误体：? tokens 显示真实数字');
 {

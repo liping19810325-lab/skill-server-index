@@ -390,10 +390,14 @@
 
   /* ---------- 状态管理（手动/自动化共用） ---------- */
   var state = { plan: null, cursor: 0, parts: [], skillKey: '', stage: 0, budget: 0, runs: 0,
-    saveFailed: false, partsPersisted: true };
+    saveFailed: false, partsPersisted: true, delivered: [], partsMissing: false };
+  /* ★ v29.36：delivered = 已交付坐标清单（如 "人物:3"/"group:12"），极轻量（350 条≈3.5KB），
+     永远随状态落盘。它是断点续写的权威锚点：即便 parts 正文因 localStorage 配额丢失，
+     刷新后仍能从 cursor + delivered 精确续接，不会退回第 1 批从第一个人物重出。 */
   function payload(withParts) {
     return JSON.stringify({ plan: state.plan, cursor: state.cursor, skillKey: state.skillKey,
       stage: state.stage, budget: state.budget, runs: state.runs,
+      delivered: state.delivered || [], partsMissing: !!state.partsMissing,
       parts: withParts ? state.parts : [], partsPersisted: withParts });
   }
   /* ★ v29.30（150 集压力测试）：只存 plan/cursor 不存 parts 时，刷新后已交付批次产物全丢，
@@ -416,12 +420,15 @@
       /* 不同阶段/技能的旧计划不能复用到新素材（换技能时的素材串味） */
       if (o && o.stage && +d.stage !== +o.stage) return false;
       if (o && o.skillKey && String(d.skillKey || '') !== String(o.skillKey)) return false;
-      /* 降级保存时丢过 parts：刷新后不能假装已交付过，交给创作台重跑本阶段 */
-      if (d.partsPersisted === false && +d.cursor > 0) { reset(); return false; }
+      /* ★ v29.36（断点续写修复）：旧逻辑「降级丢过 parts 就 reset」是 150 集从头重出的元凶——
+         parts 正文超配额被丢，但 cursor/delivered 仍在，完全足够从断点续接。现在只标记
+         partsMissing（供覆盖校验兜底），保留 cursor 与 delivered，绝不因正文丢失而清零进度。 */
       state.plan = d.plan; state.cursor = clamp(d.cursor || 0, 0, d.plan.batches.length);
       state.parts = Array.isArray(d.parts) ? d.parts.filter(function (x) { return typeof x === 'string'; }) : [];
       state.skillKey = d.skillKey || ''; state.stage = d.stage || 0;
       state.budget = d.budget || 0; state.runs = d.runs || 0;
+      state.delivered = Array.isArray(d.delivered) ? d.delivered.filter(function (x) { return typeof x === 'string'; }) : [];
+      state.partsMissing = !!d.partsMissing || d.partsPersisted === false;
       state.saveFailed = false; state.partsPersisted = true;
       return true;
     } catch (e) { return false; }
@@ -431,13 +438,14 @@
     state.plan = plan(o); state.cursor = 0; state.parts = [];
     state.skillKey = o.skillKey || state.plan.skillKey;
     state.stage = state.plan.stage; state.budget = state.plan.budget; state.runs = 0;
+    state.delivered = []; state.partsMissing = false;
     state.saveFailed = false; state.partsPersisted = true;
     if (state.plan.batches.length > MAX_BATCHES) state.plan.batches.length = MAX_BATCHES;
     save();
     return state.plan;
   }
   function reset() { state = { plan: null, cursor: 0, parts: [], skillKey: '', stage: 0, budget: 0, runs: 0,
-    saveFailed: false, partsPersisted: true };
+    saveFailed: false, partsPersisted: true, delivered: [], partsMissing: false };
     var s = storage(); if (s) { try { s.removeItem(KEY); } catch (e) { /* v29.29: 存储不可用时状态仍已在内存清空 */ } } }
   function active() { return !!(state.plan && state.plan.batches && state.plan.batches.length); }
   function current() { return active() ? state.plan.batches[state.cursor] || null : null; }
@@ -450,20 +458,56 @@
   function progress() { return { cursor: state.cursor, total: active() ? state.plan.batches.length : 0,
     stage: state.stage, mode: active() ? state.plan.mode : '', budget: state.budget,
     skillKey: state.skillKey, parts: state.parts.length, saveFailed: state.saveFailed,
-    partsPersisted: state.partsPersisted, units: active() ? state.plan.totalUnits : 0, runs: state.runs }; }
+    partsPersisted: state.partsPersisted, partsMissing: !!state.partsMissing,
+    delivered: (state.delivered || []).length,
+    units: active() ? state.plan.totalUnits : 0, runs: state.runs }; }
+  /* ★ v29.36：登记「已交付坐标」——优先用本批确定性元信息，不解析模型正文
+     （分镜技能组标记行格式 ▌第N集·组01/09 与 GROUP_LINE 口径不同，解析不可靠）。
+     asset 模式取 b.items 的 "人物:3"/"场景:2"；group 模式取 b.episodes 的 "ep:12"。
+     这样即便 parts 正文因配额丢失，delivered 仍精确记录交付到哪一条/哪一集，供续写与覆盖校验使用。 */
+  function registerDelivered(b, text) {
+    if (!b || !String(text || '').trim()) return;
+    var keys = [];
+    if (b.mode === 'asset' && Array.isArray(b.items)) {
+      keys = b.items.map(function (x) { return x.kind + ':' + x.seq; });
+    } else if (Array.isArray(b.episodes)) {
+      keys = b.episodes.map(function (n) { return 'ep:' + n; });
+    } else if (b.from != null && b.to != null) {
+      for (var n = b.from; n <= b.to; n++) keys.push('ep:' + n);
+    }
+    keys.forEach(function (k) { if (state.delivered.indexOf(k) < 0) state.delivered.push(k); });
+  }
   /* 只在「本轮吐字正常完成」时由创作台调用；返回下一批或 null */
   function advance(text) {
     if (!active()) return null;
     var b = current();
-    if (b && String(text || '').trim()) state.parts.push(String(text));
+    if (b && String(text || '').trim()) { state.parts.push(String(text)); registerDelivered(b, text); }
     state.cursor++; state.runs++;
     save();
     return current();
   }
   function merged() { return mergeArtifacts(state.parts, state.plan ? state.plan.mode : 'asset'); }
-  function coverage() { return checkCoverage(state.plan, merged()); }
+  /* ★ v29.36：parts 正文丢失（配额降级）时，用 delivered 坐标合成占位块，让覆盖校验
+     按「已交付条目」判定而非误判全缺——否则会误触发补齐批、把已交付资产重出一遍。 */
+  function coverage() {
+    var M = merged();
+    if (state.partsMissing && (state.delivered || []).length) {
+      var mode = state.plan ? state.plan.mode : 'asset';
+      var phantom = state.delivered.map(function (key) {
+        var p = String(key).split(':');
+        return { key: key, kind: p[0], seq: +p[1], total: 0, head: '', body: [], phantom: true };
+      });
+      /* 直接合成 blocks 结构，交由 checkCoverage 按 kind/seq 判定，不依赖正文标记行 */
+      var M2 = { blocks: phantom, total: phantom.length, dropped: 0,
+        kinds: phantom.reduce(function (a, b) { a[b.kind] = (a[b.kind] || 0) + 1; return a; }, {}), text: '' };
+      return checkCoverage(state.plan, M2);
+    }
+    return checkCoverage(state.plan, M);
+  }
+  function deliveredKeys() { return (state.delivered || []).slice(); }
   function snapshot() { return { plan: state.plan, cursor: state.cursor, parts: state.parts.slice(),
-    skillKey: state.skillKey, stage: state.stage, budget: state.budget, runs: state.runs }; }
+    skillKey: state.skillKey, stage: state.stage, budget: state.budget, runs: state.runs,
+    delivered: deliveredKeys(), partsMissing: !!state.partsMissing }; }
 
   return { TOKEN_PER_CHAR: TOKEN_PER_CHAR, SAFETY: SAFETY, ASSET_TOKENS: ASSET_TOKENS,
     estTokens: estTokens, splitEpisodes: splitEpisodes, scanLedger: scanLedger, assetLedger: assetLedger,
@@ -474,5 +518,6 @@
     active: active, current: current,
     shouldContinue: shouldContinue, directive: directive, materialFor: materialFor,
     progress: progress, advance: advance, merged: merged, coverage: coverage, snapshot: snapshot,
+    deliveredKeys: deliveredKeys, registerDelivered: registerDelivered,
     MAX_BATCHES: MAX_BATCHES, KEY: KEY };
 });

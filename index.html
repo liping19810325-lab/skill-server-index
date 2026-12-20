@@ -4084,6 +4084,44 @@ function resumeDirective(){
         + "4) 从中断处一直写到本次任务自然收尾（该有的正文/提示词组数一条不少）；受单次输出长度限制写不完时，"
         + "写到哪算哪，系统会自动从断点再次接续，你不必也不能写任何批次状态行或「待续/是否继续」追问。";
 }
+/* ★ v29.36：资产/分镜技能的断点续写坐标摘要（确定性锚点）。
+   旧逻辑把半截稿尾部灌给模型、又只说「接最后一个字」，模型没有「已交付到哪一条」的权威坐标，
+   于是从第一个人物重出。这里从分批器取 deliveredKeys（已交付 kind:seq 清单）+ 当前批 directive，
+   明确告诉模型：哪些已交付严禁重出、本批从第几条接着出。手动与自动化共用（自动化最终也走 p.resume）。 */
+function mfBatchResumeLedger(){
+    try{
+        const B = window.mfBatch;
+        /* p.resume 分支在 sendMessage 之前就调用本函数，此时分批状态可能还没经 mfBatchAutoBegin 恢复
+           （刷新后首次断点续写）。这里主动 load 一次（幂等，阶段/技能不匹配会自动拒绝），确保坐标可读。 */
+        if(B && !B.active() && typeof B.load === "function"){
+            /* 不带参数调用：B.load 恢复任意阶段/技能的活动计划；阶段/技能校验由随后
+               sendMessage 内的 mfBatchAutoBegin 负责（不匹配它会 reset 重建），这里只求坐标可读。 */
+            try{ B.load(); }catch(e){ /* v29.36: 存档不可读时按无坐标处理，不阻断续写 */ }
+        }
+        if(!B || !B.active()) return "";
+        const keys = (typeof B.deliveredKeys === "function") ? B.deliveredKeys() : [];
+        const pr = (typeof B.progress === "function") ? B.progress() : {};
+        const byKind = {};
+        keys.forEach(function(k){
+            const a = String(k).split(":"), kind = a[0], seq = +a[1];
+            if(!byKind[kind]) byKind[kind] = [];
+            if(Number.isFinite(seq)) byKind[kind].push(seq);
+        });
+        const lines = Object.keys(byKind).map(function(kind){
+            const seqs = byKind[kind].slice().sort(function(a,b){ return a-b; });
+            if(kind === "ep") return "  · 分镜生视频：已转完第 " + seqs[0] + "–" + seqs[seqs.length-1] + " 集（共 " + seqs.length + " 集）";
+            return "  · " + kind + "：已交付 " + seqs.length + " 条（序号 " + seqs[0] + "–" + seqs[seqs.length-1] + "）";
+        });
+        const dir = (typeof B.directive === "function") ? B.directive() : "";
+        return "【断点续写·全剧台账坐标（确定性锚点，最高优先级）】\n"
+            + "以下条目已交付给用户，严禁重出、严禁从第一个人物/第一条重新开始：\n"
+            + (lines.join("\n") || "  · （本阶段尚未交付任何条目，请从台账第 1 条开始）")
+            + "\n\n【本批应当交付的范围（从这里接着出）】\n"
+            + (dir || "（以当前技能与本批素材为准，只出本批清单）")
+            + "\n\n执行铁律：只从本批范围的第一条未交付条目开始出，序号与分母沿用全剧台账；"
+            + "已交付条目一个字都不要重写，也不要写「待续/是否继续」。";
+    }catch(e){ return ""; }
+}
 function buildResumeContext(partialText){
     const p = String(partialText || "").trim();
     /* ★ 轮次快照：断点续传不只是"剧本续写"，也可能是首轮规划（总纲/大纲/设定）在思考中/首字前就断了。
@@ -4113,18 +4151,21 @@ function buildResumeContext(partialText){
             + "—— 窗口内已交付的规划内容（若有，供沿用，不要矛盾）——\n"
             + (anchor || "（窗口内暂无已交付的规划内容，完全以本轮原始指令为准）");
     }
-    /* ★ v29.35：资产/分镜技能（c/e/b/d）断点续写减负。
-       阶段②③产物按台账逐批交付，已吐的半截稿（可能几十万字资产/分镜提示词）回灌给模型
-       既无必要（本批清单由分批 directive 提供），又会直接撑爆模型上下文——正是这次 150 集
-       续写撞上下文超限的直接推手。这里对"非剧本技能 + 分批在跑"只保留尾部锚点；
+    /* ★ v29.36（断点续写修复，取代 v29.35 的纯尾部截断）：
+       资产/分镜技能（c/e/b/d）断点续写时，v29.35 只留尾部 2000 字——消除了超限，但模型拿不到
+       「已交付到哪一条」的坐标，于是从第一个人物重出。现在改为注入 mfBatchResumeLedger() 的
+       确定性台账坐标（已交付 kind:seq + 本批 directive），尾部锚点缩短到 800 字仅作文风接笔。
        剧本技能 a 与无分批的短任务一律走原样，行为零变化。 */
     let resumeBody = p;
     const isArtSkill = currentSkillKey && currentSkillKey !== "a";
     const batchRunning = mfBatchActiveForSend();
-    if(isArtSkill && batchRunning && p.length > 2000){
-        const tailChars = 2000;
-        resumeBody = "（前段已按全剧台账交付，此处仅保留末尾 " + tailChars + " 字作为接笔锚点；"
-            + "本批范围以【全剧分批交付】清单为准，严禁重出已交付条目。）\n…" + p.slice(-tailChars);
+    if(isArtSkill && batchRunning){
+        const ledger = mfBatchResumeLedger();
+        const tailChars = 800;
+        const tail = p.length > tailChars ? p.slice(-tailChars) : p;
+        resumeBody = (ledger || "【断点续写·分批坐标读取失败，请以中断前正文末尾为准，严禁从头重出】")
+            + "\n\n—— 中断前已生成内容末尾（仅作文风/画幅接笔，不作为重出依据，已交付条目严禁重复）——\n"
+            + (tail ? "…" + tail : "（本轮尚未吐出正文，请直接按上方本批清单从指定条目开始出）");
     }
     return "【本剧已写部分（断点续写上文，沿用原剧名/设定/画幅，不要重出、不要改）】\n"
         + (anchor || "（未取得结构化上文，请以「中断前已生成内容」为准并严格沿用其设定；若其中也无剧名/设定，先问用户，不要自创）")
@@ -9817,7 +9858,7 @@ if(document.readyState === "loading"){
 <script src="./mf-compute-bridge.js?v=2497f32046"></script>
 <script src="./xh-console-btn.js?v=81773b1b6c"></script>
 <script src="./xh-voice.js?v=68afd49c87"></script>
-<script src="./mf-batch.js?v=1d5d8acecf"></script>
+<script src="./mf-batch.js?v=12e9e18c63"></script>
 <script src="./mf-stage.js?v=c005475d48"></script>
 </body>
 </html>
