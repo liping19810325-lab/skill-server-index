@@ -742,4 +742,45 @@ H.section('★ v29.37 下载"原文为准"闸门：提纯漏集一律退回原�
   H.ok('当前这一轮文案已移除', html.indexOf('当前这一轮') < 0);
 }
 
+/* ===== ★ v29.39：生成阶段漏写（吐字窗口缺集）——缺口优先回补 =====
+   根因：maybeAutoContinue 曾传"已写最大集+1"下限，writtenSet 有90缺84-89时下一批算成91-98，
+   中间缺口永久不回补。修复：去掉下限，nextContinuationRange 从 goal.from 找第一个未写集。 */
+H.section('★ v29.39 缺口优先回补');
+const gapBox = {}; vm.createContext(gapBox);
+vm.runInContext(fnSrc('nextContinuationRange') + '\n' + fnSrc('scanEpisodeNumbers'), gapBox);
+const gapGoal = { from:1, total:150, batch:8 };
+
+/* 场景：窗口原文缺84-89，但 writtenSet 里有90（模型跳号/自报） */
+const writtenWithGap = new Set();
+for(let n=1;n<=83;n++) writtenWithGap.add(n);
+writtenWithGap.add(90);
+const gMax = Math.max.apply(null, Array.from(writtenWithGap)); // 90
+const gapRange = gapBox.nextContinuationRange(gapGoal, writtenWithGap);            // 修复后：不传下限
+const oldRange = gapBox.nextContinuationRange(gapGoal, writtenWithGap, gMax+1);     // 旧行为：传下限
+H.eq('旧行为下一批起点=91（复现漏写bug）', oldRange.from, 91);
+H.eq('修复后下一批起点=84（缺口优先回补）', gapRange.from, 84);
+H.eq('修复后本批连续取到89（遇90停）', gapRange.to, 89);
+H.ok('修复后覆盖全部6个缺失集', [84,85,86,87,88,89].every(n=>n>=gapRange.from && n<=gapRange.to));
+
+/* 补完缺口后，下一轮从91续写（writtenSet 变成1-90） */
+const afterBackfill = new Set(writtenWithGap);
+for(let n=84;n<=89;n++) afterBackfill.add(n);
+const nextRange = gapBox.nextContinuationRange(gapGoal, afterBackfill);
+H.eq('补完缺口后下一批从91续写', nextRange.from, 91);
+
+/* 正常连续稿：补缺口逻辑不误触发（写到83，下一批仍84） */
+const contiguous = new Set();
+for(let n=1;n<=83;n++) contiguous.add(n);
+H.eq('连续稿下一批仍是84（无误判）', gapBox.nextContinuationRange(gapGoal, contiguous).from, 84);
+
+/* minStart 参数仍兼容：显式传入时仍可实现"只往后写" */
+H.eq('显式minStart仍生效（兼容性）', gapBox.nextContinuationRange(gapGoal, writtenWithGap, 91).from, 91);
+
+/* 源码级断言：maybeAutoContinue 不再传 floorMax+1 下限 */
+H.ok('maybeAutoContinue 不再传已写最大集+1下限',
+  !/nextContinuationRange\(goal,\s*written,\s*floorMax\s*\+\s*1\)/.test(html));
+H.ok('maybeAutoContinue 用无下限调用',
+  html.indexOf('const range = nextContinuationRange(goal, written);') >= 0);
+H.ok('补齐判定改为起点非紧邻即补缺口', html.indexOf('const isBackfill = range.from !== writtenMax + 1;') >= 0);
+
 H.summary('batch-orchestration');

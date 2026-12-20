@@ -3126,11 +3126,12 @@ function parseScriptGoalFromCommand(cmd){
 function nextContinuationRange(goal, writtenSet, minStart){
     if(!goal || !writtenSet) return null;
     const maxTotal = Math.min(goal.total, 500);
-    /* ★ minStart（可选「起点下限」）：仅自动续写通道传入=已写最大集+1，实现"只往后写、不回补中间缺口"。
-       老 bug：某集标题漏扫（如第1集）→ writtenSet 缺它 → nextContinuationRange 从 goal.from=1 找缺口，
-       写满17集后倒回去补"第1集"、覆盖原稿且人物设定全变。传了 minStart 后起点不得早于该下限，
-       中间缺口一律不自动回补（要补哪一集，用户明确发指令即可——那条路径不经过本函数的这个实参）。
-       ★ 不传此参数时行为与改动前完全一致：中断确认稿 / 查重确认稿 / 上下文超限降级三个调用点照旧。 */
+    /* minStart（可选「起点下限」）：v29.39 起自动续写主路径不再传它，默认从 goal.from 找缺口，
+       ★ 中间漏写集（模型跳号造成，如写到90但缺84-89）会被优先回补。
+       历史背景：曾传"已写最大集+1"来防"某集标题漏扫→倒回覆盖原稿"，但代价是中间缺口永久化，
+       实测 writtenSet={1-83,90} 时下一批算成 91-98、84-89 永远补不回。v29.39 移除该下限。
+       本参数保留仅为兼容：中断确认稿 / 查重确认稿 / 上下文超限降级三个调用点本就不传，行为不变；
+       若将来有调用点确需"只往后写"，仍可显式传入 minStart。 */
     const scanFrom = (typeof minStart === "number" && minStart > goal.from) ? minStart : goal.from;
     let start = 0;
     for(let n=scanFrom; n<=maxTotal; n++){ if(!writtenSet.has(n)){ start=n; break; } }
@@ -3968,16 +3969,17 @@ function maybeAutoContinue(completedNormally, extraNote){
         mfScriptGoal = goal;
     }
     const written = collectWrittenEpisodeSet();
-    /* ★ 只往后写：起点下限=已写最大集+1，杜绝回补中间缺口（倒回第1集覆盖原稿的元凶）。
-       这个下限【只在本函数（唯一自动续写发起处）启用】，不影响下列明确指令路径：
-         · 用户明确"从第N集重写"——由 parseScriptGoalFromCommand 在 sendMessage 首轮直达生成，
-           且本函数开头 currentSkillKey!=="a"/isAutoContinue 等守卫、下方 typedNow 检测都会让它让位；
-         · 查重/死循环后的换线重写——走 mfRewindPlan 独立路径，holdAfterRewind 时本函数根本不被调用（见8397）。
-       另外三个 nextContinuationRange 调用点（中断确认稿/查重确认稿/超限降级）都不传下限，行为不变。 */
-    const floorMax = written.size ? Math.max.apply(null, Array.from(written)) : 0;
-    const range = nextContinuationRange(goal, written, floorMax + 1);
+    /* ★ v29.39 缺口优先回补：不再传"已写最大集+1"下限。
+       旧版下限导致模型一旦跳号（如写到90但窗口原文缺84-89），中间缺口永久不被自动补齐——
+       因为 writtenSet 里有90，floorMax+1=91，nextContinuationRange 从91起，84-89 再也轮不到。
+       现在不传 minStart，nextContinuationRange 从 goal.from 起找第一个未写集，缺口会被优先回补。
+       防倒回覆盖原稿的三层保护仍在：① 手动编辑稿优先（collectWrittenEpisodeSet 计入手动稿、合并去重时 manual 优先）；
+       ② 已写集号只要被扫到就不会重复写（缺口集合按 writtenSet 精确计算）；
+       ③ 用户明确"从第N集重写"/"换线重写"走独立路径，本函数开头守卫与 typedNow 检测都会让位。
+       另：三个 nextContinuationRange 调用点（中断确认稿/查重确认稿/超限降级）本就不传下限，行为不变。 */
+    const range = nextContinuationRange(goal, written);
     if(!range){
-        /* 目标已全部写出：正常收尾（或已写到最大集、中间缺口不再回补） */
+        /* 目标已全部写出：正常收尾（缺口已全部回补，range 为 null 说明 1..total 无未写集） */
         mfAutoContinue = null; mfScriptGoal = null;
         append("🎉 全剧 " + goal.total + " 集已按正文核对写满，自动续写完成。", "tip");
         return false;
@@ -4002,8 +4004,11 @@ function maybeAutoContinue(completedNormally, extraNote){
         return false;
     }
     const writtenMax = writtenMaxNow;
+    /* v29.39：补齐判定改为"起点不是紧跟已写最大集之后"即视为补缺口——
+       既覆盖"最大集之后跳号"（range.from>writtenMax+1），也覆盖"最大集之前漏写"（range.from<=writtenMax，如缺84-89但已到90）。 */
+    const isBackfill = range.from !== writtenMax + 1;
     append("🔄 正文实际写到第 " + writtenMax + " 集 / 目标 " + goal.total + " 集，"
-        + (range.from > writtenMax + 1 ? "检测到缺集，补齐" : "自动续写")
+        + (isBackfill ? "检测到缺集，补齐" : "自动续写")
         + "第 " + range.from + "–" + range.to + " 集（第 " + rounds + " 批）…", "tip");
     /* 用全窗口的创作正文构造续写上文（不只是本批 fullAiText），确保前 30 集的剧名/设定/大纲都在；
        只抓大纲/设定/正文，排除模型解释与报错。 */
