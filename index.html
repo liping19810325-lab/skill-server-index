@@ -4800,6 +4800,26 @@ function mfScanEpisodeNosLoose(text){
     while((m = re.exec(s))){ const n = parseInt(m[1],10); if(Number.isFinite(n)) set.add(n); }
     return set;
 }
+/* ★ v29.42：判断一条消息是否含指定集号的内容（宽松口径，专供查重重写打废弃标记）。
+   旧稿可能是 markdown 加粗 / 【AI】：前缀 / 井号标题 / 长剧名 / 续写无标题段，
+   严格的 parseScriptBlocks 认不出 → 旧稿不被标灰 → 白色且参与下载 → 又混入作废内容。
+   这里用宽松集号 + 场次号行(N-M)兜底；仅在"有正文场景标记"时才认，避免把大纲/分集大纲误标。 */
+function mfMsgCoversEpisode(text, eps){
+    const s = String(text || "");
+    if(!s.trim()) return false;
+    const hasBodyMark = /(?:^|\n)[ \t]*\d+\s*[-－—]\s*\d+\s|[△▲]|【场景设计】|【人物状态】|【道具设计】/.test(s);
+    if(!hasBodyMark) return false;   /* 大纲/分集大纲无正文场景标记 → 不参与废弃标记 */
+    const titles = mfScanEpisodeNosLoose(s);
+    for(const ep of eps){ if(titles.has(ep)) return true; }
+    /* 续写无标题段：用场次号行 "N-M" 归属到该集 */
+    const sceneRe = /^[ \t]*(\d+)\s*[-－—]\s*\d+/gm;
+    let m;
+    while((m = sceneRe.exec(s))){ const ep = parseInt(m[1],10); if(eps.indexOf(ep) >= 0) return true; }
+    /* 严格口径兜底（覆盖宽松正则的极少数漏网，仍要求正文场景标记已在上面校验） */
+    const p = parseScriptBlocks(s);
+    if(p && p.episodes){ for(const ep of eps){ if(p.episodes.has(ep)) return true; } }
+    return false;
+}
 /* 窗口原文拼接：按生成顺序合并所有 AI 输出，只剔批次交接行，绝不改一个字。 */
 function mfConcatRawOutputs(outputs){
     return (outputs||[]).map(o=>stripBatchTransitionLines(typeof o === "string" ? o : o.text)).filter(x=>x && x.trim()).join("\n\n");
@@ -6134,6 +6154,9 @@ function mfHistoryProduct(rec){
         box.querySelectorAll(".msg.ai").forEach((n,i)=>{
             const t = String(n.innerText || n.textContent || "").replace(/^【AI】[：:]\s*/, "").trim();
             if(!t) return;
+            /* ★ v29.42：废弃稿(mf-superseded)不进 raw 基准——它的集号与新稿相同，
+               若计入 raw 会让缺集闸门误判"fresh 漏集"而退回 raw，把作废旧稿重新带回下载。 */
+            if(n.classList && n.classList.contains("mf-superseded")) return;
             allOuts.push(t);
             try{ if(mfClassifyMsg(n).valid) validOuts.push(t); }catch(e){ validOuts.push(t); }
         });
@@ -9102,8 +9125,9 @@ async function sendMessage(autoSourceText) {
                     for(let i=nodes.length-1;i>=0;i--){
                         const n = nodes[i];
                         if(n === aiMsgDom) continue;
-                        const p = parseScriptBlocks(msgFullText(n));
-                        if(p && p.episodes && p.episodes.has(fixEp)){
+                        /* ★ v29.42：宽松口径认旧稿（markdown/前缀/井号/续写无标题段都能识别），
+                           避免旧稿漏标后保持白色、下载时又混入作废内容 */
+                        if(mfMsgCoversEpisode(msgFullText(n), [fixEp])){
                             n.classList.add("mf-superseded");
                             n.setAttribute("data-mf-fix-ep", String(fixEp));
                             break;
@@ -9128,11 +9152,11 @@ async function sendMessage(autoSourceText) {
                     for(let i=nodes.length-1;i>=0;i--){
                         const n = nodes[i];
                         if(n === aiMsgDom) continue;
-                        const p = parseScriptBlocks(msgFullText(n));
-                        if(!p || !p.episodes) continue;
-                        let has = false;
-                        for(let ep=rewindPlan.from; ep<=rewindPlan.to; ep++){ if(p.episodes.has(ep)){ has=true; break; } }
-                        if(has){
+                        /* ★ v29.42：宽松口径认旧稿（markdown/前缀/井号/续写无标题段都能识别），
+                           避免旧稿漏标后保持白色、下载时又混入作废内容 */
+                        const eps = [];
+                        for(let ep=rewindPlan.from; ep<=rewindPlan.to; ep++) eps.push(ep);
+                        if(mfMsgCoversEpisode(msgFullText(n), eps)){
                             n.classList.add("mf-superseded");
                             n.setAttribute("data-mf-rewind", rewindPlan.from+"-"+rewindPlan.to);
                             touched.push(n);

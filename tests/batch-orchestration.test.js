@@ -831,4 +831,30 @@ H.eq('分集大纲（加粗第N集行）→有效', classify('msg ai','【分集
 H.eq('半截稿仍判无效（有场景标记无完结）', classify('msg ai','《剧》第5集：未完成\n5-1 场景\n△ 没写完'), 'partial');
 H.eq('纯正文半截（仅△无集完）→无效', classify('msg ai','《剧》第5集：x\n△ 动作没写完'), 'partial');
 
+/* ★ v29.42：查重重写打废弃标记——宽松口径认旧稿，避免旧稿漏标后白色混入下载 */
+H.section('v29.42 查重重写废弃稿宽松识别');
+(function(){
+  const cBox = {}; require('vm').createContext(cBox);
+  require('vm').runInContext(
+    ['msgFullText','mfScanEpisodeNosLoose','parseScriptBlocks','mfMsgCoversEpisode','mfClassifyMsg']
+      .map(n=>fnSrc(n)).join('\n'),
+    cBox
+  );
+  const covers = (text,eps)=> cBox.mfMsgCoversEpisode(text,eps);
+  H.ok('裸标题旧稿→可标废弃', covers('《剧》第5集：旧\n5-1 场景\n△ 复读',[5]));
+  H.ok('markdown加粗旧稿→可标废弃', covers('**《剧》第5集：旧\n5-1 场景\n△ 复读',[5]));
+  H.ok('【AI】前缀旧稿→可标废弃', covers('【AI】：《剧》第5集：旧\n5-1 场景\n△ 复读',[5]));
+  H.ok('长剧名旧稿→可标废弃', covers('《魔都往事：宁要浦西一平方不要浦东一套房》第5集：旧\n5-1 场景\n△ 复读',[5]));
+  H.ok('井号标题旧稿→可标废弃', covers('## 《剧》第5集：旧\n5-1 场景\n△ 复读',[5]));
+  H.ok('续写无标题旧稿（场次号归属）→可标废弃', covers('5-2 场景\n△ 复读接第5集后半',[5]));
+  H.ok('总纲不被误标为废弃稿', !covers('【总纲】三季规划',[5,6]));
+  H.ok('分集大纲不被误标为废弃稿', !covers('【分集大纲】\n第5集：进厂\n第6集：淘宝',[5,6]));
+  const oldNode = mockNode('msg ai mf-superseded','《剧》第5集：旧\n5-1 场景\n△ 复读');
+  H.eq('废弃稿判无效→下载白名单排除', cBox.mfClassifyMsg(oldNode).reason, 'superseded');
+  /* 源码级断言：两处打标记都改用宽松口径；历史重建排除废弃稿作闸门基准 */
+  H.ok('单集重写打标记用宽松口径', html.indexOf('if(mfMsgCoversEpisode(msgFullText(n), [fixEp])){') >= 0);
+  H.ok('换线重写打标记用宽松口径', html.indexOf('if(mfMsgCoversEpisode(msgFullText(n), eps)){') >= 0);
+  H.ok('历史重建排除废弃稿作闸门基准', html.indexOf('if(n.classList && n.classList.contains("mf-superseded")) return;') >= 0);
+})();
+
 H.summary('batch-orchestration');
