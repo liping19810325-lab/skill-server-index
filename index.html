@@ -398,6 +398,10 @@
            旧的半截正文仍留在窗口作历史，但合并下载时按集号取最后生成的一版（完整版）。 */
         .msg.ai.mf-superseded { opacity: .55; }
         .msg.ai.mf-superseded::before { content: "♻️ 此稿的第 " attr(data-mf-fix-ep) " 集已由后面的完整版替换（下方新稿为准）"; display: block; font-size: 11px; color: var(--green); margin-bottom: 4px; }
+        /* ★ v29.40 内容有效性机制：无效内容（提示/用户输入/半截稿/废弃稿/纯解释）亮度减半，
+           有效正文（总纲/大纲/设定/分集大纲/剧本正文）保持正常白色。显示与下载共用 mfClassifyMsg 判定。 */
+        .msg.mf-dim { opacity: .5; }
+        .msg.mf-dim::after { content: attr(data-mf-dim-label); display: block; font-size: 10.5px; color: var(--muted); margin-top: 3px; opacity: .8; }
         /* 离线助手的可点追问按钮 */
         .kb-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
         .kb-chip { border: 1px solid var(--blue); background: transparent; color: #93c5fd; border-radius: 999px; padding: 6px 13px; font-size: 12.5px; line-height: 1.5; cursor: pointer; transition: background .15s, color .15s; }
@@ -1964,6 +1968,7 @@ function saveChatPreview(){
         try{ n.setAttribute("data-manual-edited", "1"); }catch(e){}
         try{ setBaseMsg(n, true); }catch(e){}
     }
+    try{ mfRefreshMsgDim(); }catch(e){ /* v29.40：重算失败不阻断编辑写回 */ }
     syncEditedHistory(before, after);
     resetPreviewEditor();
     modalTextEl.textContent = after;
@@ -2556,6 +2561,11 @@ function append(text, type = "tip") {
     div.className = `msg ${type}`;
     div.innerText = text;
     chatBox.appendChild(div);
+    /* v29.40：新消息即时判定有效性（tip/user/err 立即变灰），只判这一个节点，避免全量重算 */
+    try{
+        const c = mfClassifyMsg(div);
+        if(!c.valid){ div.classList.add("mf-dim"); div.setAttribute("data-mf-dim-label", c.label || ""); }
+    }catch(e){ /* 判定失败不影响消息正常显示 */ }
     chatScrollBottom();   /* 跟随时才滚底；用户上滑查看历史时保持其位置 */
     scheduleLiveSave();
     return div;
@@ -2652,6 +2662,7 @@ function restoreLiveSession(){
         if(typeof s.chatHtml === "string") chatBox.innerHTML = s.chatHtml;
         /* 老现场里已有的复读报告/确认稿是纯文本 DOM：恢复时补一次证据标题高亮（函数幂等） */
         try{ chatBox.querySelectorAll(".msg.tip").forEach(n=>mfHighlightLoopEvidence(n)); }catch(e){}
+        try{ mfRefreshMsgDim(); }catch(e){ /* v29.40：重算失败不阻断现场恢复 */ }
         fullAiText = typeof s.fullAiText === "string" ? s.fullAiText : "";
         mfDailyAiText = typeof s.mfDailyAiText === "string" ? s.mfDailyAiText : "";
         /* 续写锚点随现场恢复：刷新后自动续写链不中断（结构做基本校验，异常值退回 null）。 */
@@ -4677,6 +4688,71 @@ function collectCreativeOutputs(){
     });
     return out;
 }
+/* ===== v29.40 · 内容有效性统一判定（显示变灰 + 下载白名单共用）=====
+   一条消息"有效"= 正确创作内容：总纲/大纲/设定/分集大纲/剧本正文（且剧本集须写完整）。
+   无效包括：各种提示(tip/err)、用户输入(user)、被替换的废弃稿(mf-superseded)、
+   半截稿(含集标题但缺【第N集完】)、纯解释/报错文字(无集号无大纲关键词)。
+   判定基于当前正文内容、可随时重算——半截稿补完后自动恢复有效、变回白色、纳入下载。
+   返回 { valid:Boolean, reason:String, label:String }。 */
+function mfClassifyMsg(dom){
+    if(!dom || !dom.classList) return { valid:false, reason:"nodom", label:"" };
+    const cls = dom.classList;
+    /* 非 AI 消息：用户输入 / 提示 / 错误 → 一律无效 */
+    if(!cls.contains("ai")){
+        if(cls.contains("user")) return { valid:false, reason:"user", label:"💬 用户输入 · 不参与合并与下载" };
+        if(cls.contains("err"))  return { valid:false, reason:"notice", label:"ℹ️ 系统消息 · 不参与合并与下载" };
+        return { valid:false, reason:"notice", label:"ℹ️ 系统提示 · 不参与合并与下载" };
+    }
+    /* 被新稿替换的废弃稿 → 无效 */
+    if(cls.contains("mf-superseded")) return { valid:false, reason:"superseded", label:"♻️ 已被后面的新稿替换 · 不参与合并与下载" };
+    const raw = msgFullText(dom).trim();
+    if(!raw) return { valid:false, reason:"empty", label:"（空消息）" };
+    /* 纯解释/报错文字：既无宽松集号、又无大纲/设定关键词、且命中解释腔 → 无效。
+       ★ v29.40 用宽松判定，绝不因 markdown 加粗/长剧名/【AI】：前缀把正确正文误判为无效（v29.37 教训）。 */
+    const nos = Array.from(mfScanEpisodeNosLoose(raw));
+    const hasOutline = /总纲|大纲|设定|世界观|人物|分集|核心规则|爆款定位|主线三幕|题材定位|画幅|故事背景/.test(raw);
+    if(!nos.length && !hasOutline){
+        return { valid:false, reason:"noncreative", label:"ℹ️ 说明/提示文字 · 不参与合并与下载" };
+    }
+    /* 半截稿：宽松扫描到集标题，但存在某集缺【第N集完】→ 无效（补完即恢复） */
+    if(nos.length){
+        const endRe = /【第\s*(\d+)\s*集完】/g;
+        const ended = new Set(); let m;
+        while((m = endRe.exec(raw))) ended.add(parseInt(m[1],10));
+        const missing = nos.filter(n=>!ended.has(n));
+        if(missing.length){
+            return { valid:false, reason:"partial", label:"⏳ 未写完（第 "+missing.join("、")+" 集缺【第N集完】）· 不参与合并与下载" };
+        }
+    }
+    /* 大纲/设定/完整正文 → 有效 */
+    return { valid:true, reason:"ok", label:"" };
+}
+/* 从当前窗口收集"有效正文"输出（白名单）。结构与 collectAllAiOutputs 一致，供下载/合并使用。 */
+function mfCollectValidOutputs(){
+    const out = [];
+    const nodes = chatBox.querySelectorAll(".msg.ai");
+    nodes.forEach((n,i)=>{
+        const c = mfClassifyMsg(n);
+        if(!c.valid) return;
+        const t = msgFullText(n).trim();
+        if(t) out.push({ text:t, manual:n.getAttribute("data-manual-edited")==="1", order:i });
+    });
+    return out;
+}
+/* 重算全窗口消息的有效性显示（加/去 .mf-dim 与原因标签）。幂等，可反复调用。 */
+function mfRefreshMsgDim(){
+    if(!chatBox) return;
+    chatBox.querySelectorAll(".msg").forEach(n=>{
+        const c = mfClassifyMsg(n);
+        if(c.valid){
+            n.classList.remove("mf-dim");
+            n.removeAttribute("data-mf-dim-label");
+        }else{
+            n.classList.add("mf-dim");
+            n.setAttribute("data-mf-dim-label", c.label || "");
+        }
+    });
+}
 function stripBatchTransitionLines(text){
     return String(text||"").split(/\r?\n/).filter(line=>! /^\s*【本批交付[:：]/.test(line)).join("\n");
 }
@@ -4952,7 +5028,10 @@ function resolveDownloadText(){
         scope = checked ? checked.value : "all";
     }
     if(scope === "current") return pendingDownload.text;
-    const outputs = collectAllAiOutputs();
+    /* ★ v29.40：下载只取"有效正文"（窗口里白色字的内容）——提示/用户输入/半截稿/废弃稿/纯解释一律排除，
+       与显示变灰判定共用 mfClassifyMsg。若有效输出为空（极端：全是提示），退回全部原文兜底，绝不空下载。 */
+    const validOutputs = mfCollectValidOutputs();
+    const outputs = validOutputs.length ? validOutputs : collectAllAiOutputs();
     /* ★ v29.37：「全部产物（全剧）」= 窗口原文全量拼接，含总纲/大纲/设定/分集大纲/正文。
        绝不被阶段筛选拦截（旧 bug：剧本技能下 all 被 staged 提纯成只剩正文）。
        仅当用户明确"部分勾选"阶段（非全选）时才尊重阶段筛选。 */
@@ -5664,18 +5743,20 @@ function mfRecordMatchesProject(rec, fp){
 }
 /* 该项目要写进产物的"完整干净正文"：剧本用智能合并去重，其它技能合并全部 AI 输出。 */
 function mfProjectProductText(){
+    /* ★ v29.40：历史产物只存"有效正文"（白色字）——废弃稿/半截稿/提示/用户输入一律不存。
+       用有效原文作闸门基准：提纯若丢集，退回的也是有效原文，绝不把垃圾或缺集稿存进历史。 */
+    let validOuts = [];
+    try{ validOuts = mfCollectValidOutputs(); }catch(e){ /* v29.40：收集失败退回全部原文 */ }
+    const outs = validOuts.length ? validOuts : collectAllAiOutputs();   /* 极端空集兜底 */
     try{
-        const outs = collectAllAiOutputs();   /* ★ v29.37：完整原文作闸门基准 */
         if(currentSkillKey === "a"){
             const creative = collectCreativeOutputs();
-            /* ★ v29.37：提纯结果若丢集，mfMergedWithGate 自动退回原文，不再把缺集稿存进历史 */
             const merged = mfMergedWithGate(creative.length ? creative : outs, true, outs);
             if(merged && merged.trim()) return merged;
         }
     }catch(e){}
     try{
-        const outs = collectAllAiOutputs();
-        const joined = mfConcatRawOutputs(outs);   /* ★ v29.37：原文拼接 */
+        const joined = mfConcatRawOutputs(outs);
         if(joined.trim()) return joined;
     }catch(e){}
     return String(fullAiText || "");
@@ -6039,17 +6120,25 @@ function currentPreviewHistoryRecord(){
    返回 {text, repaired}。 */
 function mfHistoryProduct(rec){
     const stored = String(rec && typeof rec.aiResult === "string" ? rec.aiResult : "");
-    let raw = "";
+    let raw = "", fresh = "";
     try{
         const box = document.createElement("div");
         box.innerHTML = String(rec && rec.chatHtml || "");
-        const outs = [];
+        /* v29.40：重建 DOM 后按"当前有效性"重新判定——废弃稿/半截稿/提示一律排除。
+           先收集全部原文(raw)用于缺集闸门，再收集有效原文(fresh)作为首选产物。 */
+        const allOuts = [], validOuts = [];
         box.querySelectorAll(".msg.ai").forEach((n,i)=>{
             const t = String(n.innerText || n.textContent || "").replace(/^【AI】[：:]\s*/, "").trim();
-            if(t) outs.push(t);
+            if(!t) return;
+            allOuts.push(t);
+            try{ if(mfClassifyMsg(n).valid) validOuts.push(t); }catch(e){ validOuts.push(t); }
         });
-        raw = mfConcatRawOutputs(outs);
+        raw = mfConcatRawOutputs(allOuts);
+        fresh = mfConcatRawOutputs(validOuts);
     }catch(e){ /* DOM 重建失败（沙箱环境无 DOM）时退回已存 aiResult，不阻断读取 */ }
+    /* v29.40 优先返回"有效原文"；若它没弄丢原文里的集（闸门通过），用它——历史产物从此也只含正确内容。
+       若有效原文漏集（判定误伤）→ 退回完整原文(raw)，再不行退回 stored，绝不缺集。 */
+    if(fresh && !mfPurifyLostEpisodes(raw, fresh)) return { text:fresh, repaired:(fresh !== stored) };
     if(raw && mfPurifyLostEpisodes(raw, stored)) return { text:raw, repaired:true };
     return { text:stored, repaired:false };
 }
@@ -6058,6 +6147,7 @@ function loadHistoryRecordToChat(){
     if(!rec) return;
     if(!confirm("载入这条历史产物会清空当前聊天框，确认？")) return;
     chatBox.innerHTML = rec.chatHtml || "";
+    try{ mfRefreshMsgDim(); }catch(e){ /* v29.40：重算失败不阻断历史载入 */ }
     fullAiText = mfHistoryProduct(rec).text;   /* ★ v29.37：旧记录缺集时用 chatHtml 原文补齐 */
     refreshBaseRef();   /* 载入历史后基准指向该历史稿的最后一条 AI 回复 */
     currentSkillName = rec.skillName || "";
@@ -8878,6 +8968,9 @@ async function sendMessage(autoSourceText) {
         /* 立即把"生成已结束"落盘（同步，不等 scheduleLiveSave 的 250ms 防抖）：
            否则用户在结束后极短时间内刷新，会读到旧的 generating=true 而误触发续写。 */
         try{ saveLiveSession(); }catch(e){}
+        /* v29.40：本轮吐字结束后重算全窗口有效性显示（半截稿补完自动变白、变灰稿随新稿替换更新）。
+           放在 finally 里覆盖正常/停止/异常/断点续写所有路径；此前 saveLiveSession 已落盘。 */
+        try{ mfRefreshMsgDim(); }catch(e){ /* v29.40：重算失败不阻断吐字收尾 */ }
         const roundText = useDailyText ? mfDailyAiText : fullAiText;
         const completed = !!(roundText && roundText.trim());
         // 正常结束、用户点停止、请求异常三种情况都把已生成的产物写入历史（只写一次）

@@ -783,4 +783,44 @@ H.ok('maybeAutoContinue 用无下限调用',
   html.indexOf('const range = nextContinuationRange(goal, written);') >= 0);
 H.ok('补齐判定改为起点非紧邻即补缺口', html.indexOf('const isBackfill = range.from !== writtenMax + 1;') >= 0);
 
+/* ===== ★ v29.40：内容有效性机制（显示变灰 + 下载白名单共用 mfClassifyMsg）=====
+   有效=总纲/大纲/设定/分集大纲/完整正文；无效=提示/用户输入/半截稿/废弃稿/纯解释。 */
+H.section('★ v29.40 内容有效性机制');
+function constSrc(name){
+  const i = html.indexOf('const ' + name + ' =');
+  if(i < 0) throw new Error('找不到常量 ' + name);
+  return html.slice(i, html.indexOf(';', i) + 1);
+}
+const vBox = {}; vm.createContext(vBox);
+vm.runInContext(
+  [constSrc('SCRIPT_BODY_ANCHOR'), constSrc('NON_CREATIVE_RE')].join('\n') + '\n'
+  + ['msgFullText','mfScanEpisodeNosLoose','stripBatchTransitionLines','extractCreativeBody','mfClassifyMsg']
+      .map(n=>fnSrc(n)).join('\n'),
+  vBox
+);
+function mockNode(cls, text){
+  const set = new Set(String(cls||'').split(/\s+/).filter(Boolean));
+  return { classList:{ contains:(c)=>set.has(c) }, innerText:text, getAttribute:()=>null };
+}
+const classify = (cls,text)=> vBox.mfClassifyMsg(mockNode(cls,text)).reason;
+H.eq('用户输入→无效', classify('msg user','【用户】：继续写'), 'user');
+H.eq('系统提示→无效', classify('msg tip','🔄 自动续写第84-89集'), 'notice');
+H.eq('错误→无效', classify('msg err','❌ network error'), 'notice');
+H.eq('废弃稿→无效', classify('msg ai mf-superseded','《剧》第5集：旧\n△ 旧'), 'superseded');
+H.eq('纯解释→无效', classify('msg ai','好的，我将为你构建通用模板'), 'noncreative');
+H.eq('半截稿→无效（缺【第N集完】）', classify('msg ai','《剧》第5集：未完成\n5-1 场景\n△ 没写完'), 'partial');
+H.eq('完整正文→有效', classify('msg ai','《剧》第5集：完成\n5-1 场景\n△ 动作\n【第5集完】'), 'ok');
+H.eq('大纲→有效', classify('msg ai','【总纲】三季规划\n【大纲】主角翻身'), 'ok');
+H.eq('加粗长剧名正文→有效（不误判）', classify('msg ai','**《超长剧名测试》第5集：漂移\n△ 动作\n【第5集完】'), 'ok');
+H.eq('【AI】：前缀正文→有效（不误判）', classify('msg ai','【AI】：《剧》第5集：前缀\n△ 动作\n【第5集完】'), 'ok');
+/* 半截稿补完：同一节点追加【第N集完】后自动恢复有效 */
+H.eq('半截稿补完后→恢复有效', classify('msg ai','《剧》第5集：未完成\n5-1 场景\n△ 写完\n【第5集完】'), 'ok');
+/* 源码级断言：下载链路统一用有效收集 */
+H.ok('resolveDownloadText 用有效收集', html.indexOf('const validOutputs = mfCollectValidOutputs();') >= 0);
+H.ok('历史产物存有效正文', html.indexOf('validOuts = mfCollectValidOutputs();') >= 0);
+H.ok('历史读取重判有效性', html.indexOf('if(mfClassifyMsg(n).valid) validOuts.push(t);') >= 0);
+H.ok('显示重算挂到吐字结束', html.indexOf('try{ mfRefreshMsgDim(); }catch(e){ /* v29.40：重算失败不阻断吐字收尾 */ }') >= 0);
+H.ok('新消息即时判定变灰', html.indexOf('const c = mfClassifyMsg(div);') >= 0);
+H.ok('CSS .mf-dim 亮度减半', html.indexOf('.msg.mf-dim { opacity: .5; }') >= 0);
+
 H.summary('batch-orchestration');
