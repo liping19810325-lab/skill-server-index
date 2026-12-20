@@ -823,4 +823,12 @@ H.ok('显示重算挂到吐字结束', html.indexOf('try{ mfRefreshMsgDim(); }ca
 H.ok('新消息即时判定变灰', html.indexOf('const c = mfClassifyMsg(div);') >= 0);
 H.ok('CSS .mf-dim 亮度减半', html.indexOf('.msg.mf-dim { opacity: .5; }') >= 0);
 
+/* ★ v29.41：分集大纲整段是"第N集：简介"，无正文场景标记，不得判半截稿变灰 */
+H.section('v29.41 分集大纲不误判半截稿');
+H.eq('分集大纲（裸第N集行）→有效', classify('msg ai','【分集大纲】\n第1集：进厂\n第2集：旧货市场\n第3集：第一桶金'), 'ok');
+H.eq('分集大纲（书名号第N集行）→有效', classify('msg ai','【分集大纲】\n《魔都往事》第1集：进厂\n《魔都往事》第2集：淘宝'), 'ok');
+H.eq('分集大纲（加粗第N集行）→有效', classify('msg ai','【分集大纲】\n**第1集：进厂\n**第2集：淘宝'), 'ok');
+H.eq('半截稿仍判无效（有场景标记无完结）', classify('msg ai','《剧》第5集：未完成\n5-1 场景\n△ 没写完'), 'partial');
+H.eq('纯正文半截（仅△无集完）→无效', classify('msg ai','《剧》第5集：x\n△ 动作没写完'), 'partial');
+
 H.summary('batch-orchestration');

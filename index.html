@@ -4714,8 +4714,12 @@ function mfClassifyMsg(dom){
     if(!nos.length && !hasOutline){
         return { valid:false, reason:"noncreative", label:"ℹ️ 说明/提示文字 · 不参与合并与下载" };
     }
-    /* 半截稿：宽松扫描到集标题，但存在某集缺【第N集完】→ 无效（补完即恢复） */
-    if(nos.length){
+    /* 半截稿：宽松扫描到集标题，但存在某集缺【第N集完】→ 无效（补完即恢复）。
+       ★ v29.41：分集大纲整段都是"第N集：一句话简介"，会被宽松集号扫描误当正文集标题，
+       若无正文场景标记则一律视为有效的大纲内容，不判半截稿；
+       只有含正文场景标记（场景号行 / △动作 / 【场景设计】/【人物状态】/【道具设计】）才判半截稿。 */
+    const hasBodyMark = /(?:^|\n)[ \t]*\d+\s*[-－—]\s*\d+\s|[△▲]|【场景设计】|【人物状态】|【道具设计】/.test(raw);
+    if(nos.length && hasBodyMark){
         const endRe = /【第\s*(\d+)\s*集完】/g;
         const ended = new Set(); let m;
         while((m = endRe.exec(raw))) ended.add(parseInt(m[1],10));
