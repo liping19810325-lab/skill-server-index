@@ -82,23 +82,27 @@ for (const [f, host, purl] of mains) {
   H.eq(f + ' · 别名转发结果(api.openai.com)', c[host]('api.openai.com'), true);
 }
 
-H.section('归档副本口径（仅记录基线，不做失败判定）');
+H.section('归档副本口径（v29.38 已同步为主站一致薄别名）');
+/* 副本曾落后主站 17 个版本、内嵌旧口径 helper（差异基线 5）；
+   v29.38 起三页 HTML 与全部 JS 与根目录逐字节同步，副本也走 mf-proxy-url.js 薄别名。
+   这里改为校验副本同样正确转发到公共模块，口径与主站零差异。 */
 const archived = [
-  ['xinghe-console/web/creative/index.html', 'mfIsProxyHost'],
-  ['xinghe-console/web/creative/canvas.html', 'cvIsProxyHost'],
-  ['xinghe-console/web/creative/editor.html', 'edIsProxyHost']
+  ['xinghe-console/web/creative/index.html', 'mfIsProxyHost', 'mfProxyUrl'],
+  ['xinghe-console/web/creative/canvas.html', 'cvIsProxyHost', 'cvProxyUrl'],
+  ['xinghe-console/web/creative/editor.html', 'edIsProxyHost', 'edProxyUrl']
 ];
-for (const [f, fn] of archived) {
-  const html = H.file(f);
-  const i = html.indexOf('function ' + fn + '(h){');
-  if (i < 0) { console.log('  ! ' + f + ' 找不到内联 helper，请复核'); continue; }
-  const body = H.braceBlock(html, html.indexOf('{', i));
-  const c = { location: { href: 'https://www.manflows.com/' }, URL, encodeURIComponent };
+for (const [f, host, purl] of archived) {
+  const s = H.file(f);
+  H.ok(f + ' 引入公共模块(带哈希串)',
+    /<script src="\.\/mf-proxy-url\.js\?v=[0-9a-f]{10}"><\/script>/.test(s));
+  H.ok(f + ' 保留 ' + host + ' 薄别名',
+    s.includes('function ' + host + '(h){ return window.MFProxyUrl.isProxyHost(h); }'));
+  H.ok(f + ' 保留 ' + purl + ' 薄别名',
+    s.includes('function ' + purl + '(u){ return window.MFProxyUrl.proxyUrl(u); }'));
+  const c = { window: mc, location: mc.location, URL, encodeURIComponent };
   vm.createContext(c);
-  vm.runInContext('function ' + fn + '(h)' + body + '\nthis.__f=' + fn + ';', c);
-  let diff = 0;
-  for (const [h, want] of hosts) if (c.__f(h) !== want) diff++;
-  console.log('  · 归档副本 ' + f + ' 口径差异=' + diff + '（基线 5，建议2收口时再对齐）');
-  if (diff !== 5) console.log('  ! 副本口径基线发生变化，请复核');
+  const i = s.indexOf('function ' + host + '(h){');
+  vm.runInContext(s.slice(i, s.indexOf('\n', i)), c);
+  H.eq(f + ' · 别名转发结果(api.openai.com)', c[host]('api.openai.com'), true);
 }
 H.summary('proxy-guard');

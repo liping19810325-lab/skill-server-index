@@ -5,7 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0,maximum-scale=1.0,user-scalable=no">
     <title>漫流 Manflows - AI漫剧编导创作台</title>
     <link rel="icon" type="image/png" href="./logo.png">
-    <style>
+    <script src="./mf-compute-mode.js?v=9a8b2a2c37"></script>
+    <script src="./mf-proxy-url.js?v=30677bdbef"></script>
+<style>
         /* ===== 与 canvas.html 共用的视觉体系：同一色板、同一字体族、扁平无阴影 ===== */
         :root{
             --bg:#0f1117; --card:#171a23; --panel:#1f232e; --border:#242834; --border2:#2f3440;
@@ -386,6 +388,8 @@
         .msg .mf-ev-a { color: #93c5fd; }      /* 先出现的一处：蓝 */
         .msg .mf-ev-b { color: #fca5a5; }      /* 后出现的一处：红 */
         .msg .mf-ev-x { color: #fcd34d; }      /* 历史/其它证据：琥珀 */
+        /* 确认稿里推荐选项整行高亮：绿底+左边框+加粗。用 span 包裹不改 innerText，不污染产物抓取 */
+        .msg .mf-rec-line { display:block; background:var(--panel); border-left:3px solid var(--green); border-radius:0 6px 6px 0; padding:2px 8px; margin:3px 0; font-weight:700; color:var(--green); }
         /* 修改基准：双击吐字窗口某条 AI 回复即设为「后续修改所依据的原稿」，左侧色条 + 顶部标签标示 */
         .msg.ai.ai-base { border-left: 3px solid var(--blue); background: var(--panel); border-radius: 0 8px 8px 0; padding: 8px 12px; position: relative; }
         .msg.ai.ai-base::before { content: "📌 修改基准 · 后续指令将在此稿基础上修改"; display: block; font-size: 11px; color: var(--blue); margin-bottom: 4px; }
@@ -540,6 +544,10 @@
                 <div class="local-hint fold-hint" id="manflowHint" style="display:none">
                     <span>ℹ️ <b>漫流算力（默认）正在接入中</b>：预置模型、扫码充值、积分与扣费系统即将开放，开放后不用配置、扫码充值即可直接使用。当前请切换到「本机算力」或「第三方API」。</span>
                 </div>
+                <div class="param-item" id="mfManflowModelRow" style="display:none">
+                    <label>模型名称（选填 · 漫流算力开放后使用）：</label>
+                    <input type="text" id="mfManflowModel" placeholder="与本机算力共用同一份模型名；填过或同步来的会自动记忆">
+                </div>
                 <div class="param-item" id="localModelRow">
                     <label>本地模型名称（可选）：</label>
                     <input type="text" id="localModel" placeholder="留空 = local；部分服务需填真实模型名">
@@ -561,6 +569,7 @@
                     <div class="mf-private-body">
                         <div class="mf-private-row"><label for="mfStrataBase">Strata BaseURL（必填）</label><input type="text" id="mfStrataBase" spellcheck="false" placeholder="https://your-domain.example/strata"></div>
                         <div class="mf-private-row"><label for="mfStrataKey">Strata API Key（选填）</label><input type="password" id="mfStrataKey" spellcheck="false" placeholder="留空则不发送 Authorization 头"></div>
+                        <div class="mf-private-row"><label for="mfPrivateModel">模型名称（选填）</label><input type="text" id="mfPrivateModel" spellcheck="false" placeholder="留空 = local；填 Strata / llama-server 真实加载的模型名"></div>
                         <div class="mf-private-row"><label for="mfComfyBase">ComfyUI BaseURL（必填）</label><input type="text" id="mfComfyBase" spellcheck="false" placeholder="https://your-domain.example/comfyui"></div>
                         <div class="mf-private-row"><label for="mfComfyToken">ComfyUI Access Token（选填）</label><input type="password" id="mfComfyToken" spellcheck="false" placeholder="留空则不发送 Authorization 头"></div>
                         <div class="mf-private-actions">
@@ -588,7 +597,7 @@
                         <button type="button" class="local-conn-btn" id="autoDetectBtn" title="保存上方手填地址，并扫描常见端口自动接通本机正在运行的大模型服务">⚡ 自动接通</button>
                     </div>
                     <div class="local-conn-row mf-llama-key-row">
-                        <label for="mfLlamaKey">Llama-server API Key（选填）</label>
+                        <label for="mfLlamaKey">API Key（选填）</label>
                         <input type="password" id="mfLlamaKey" spellcheck="false" placeholder="留空则不携带 Bearer 鉴权头">
                         <button type="button" class="local-conn-btn" id="mfClearLlamaBtn" title="清空上方服务地址与 Llama-server API Key（不影响已保存的本机地址清单）">清空配置</button>
                     </div>
@@ -787,7 +796,6 @@
             <div class="download-scope-title">下载范围（本对话窗口内的 AI 产物）</div>
             <label class="dl-scope-opt"><input type="radio" name="dlScope" value="all" checked><span><b>全部产物（全剧）</b><small id="dlScopeAllHint">按生成顺序合并窗口内所有 AI 回复，自动剔除批次交接行</small></span></label>
             <label class="dl-scope-opt" id="dlScopeMergedLabel"><input type="radio" name="dlScope" value="merged"><span><b>完整剧本（智能合并去重）</b><small id="dlScopeMergedHint">大纲 + 各集按集号排列；同一集多次修改只保留最新版本（仅剧本有效）</small></span></label>
-            <label class="dl-scope-opt"><input type="radio" name="dlScope" value="current"><span><b>当前这一轮</b><small>只下载最后一条生成结果（等同旧版行为）</small></span></label>
         </div>
         <div class="download-stages" id="downloadStagesBox">
             <div class="download-stages-title">选择要下载的阶段（剧本助手 · 可多选）</div>
@@ -1205,6 +1213,9 @@ let mfResumeDom = null;
    旧的半截稿（buildMergedScriptText 取最后生成的一版），旧消息用伪元素标记「已替换」
    （伪元素不进 innerText，不会污染下载产物）。补完即停，不自动续写后续集。 */
 let mfFixEpisodeTarget = 0;
+/* 半截句确认稿选①「重写这一集 + 继续写后面集」：本轮走 isFixEpisode 重写这一集，
+   但不同于普通"补完即停"——补完替换后要放行自动续写、接着写后面的集。完成回调里消费一次。 */
+let mfQualityFixContinue = false;
 /* A方案：用户点「暂停」后置位，本轮断点续写补完半截后读它决定是否「停下等明确指令」
    （不清零则默认照旧自动续写下一批，保证刷新/网络中断的断点续写行为不变）。
    finally 里消费一次；用户重新点停止/清空/走跳过半截时清零。 */
@@ -1340,6 +1351,20 @@ const delApiProfileBtn = document.getElementById("delApiProfileBtn");
 const inpLocalModel = document.getElementById("localModel");
 const localModelRow = document.getElementById("localModelRow");
 let localModelName = safeStorage.get("manflows_local_model") || "";
+/* 模型名统一赋值入口：内存 + localStorage + 上方/私有区两个输入框三处同步。
+   无论来自手动填写、总控台同步、本机探测还是桥接校正，都走这里，杜绝某处漏改导致模型名丢失。 */
+function mfSetLocalModel(v){
+    const s = String(v == null ? "" : v).trim();
+    localModelName = s;
+    try{ safeStorage.set("manflows_local_model", s); }catch(e){}
+    if(inpLocalModel && inpLocalModel.value !== s) inpLocalModel.value = s;
+    const pm = document.getElementById("mfPrivateModel");
+    if(pm && pm.value !== s) pm.value = s;
+    /* v29.10：漫流算力占位档的模型名框也镜像同一份值，切模式/同步后一致 */
+    const mm = document.getElementById("mfManflowModel");
+    if(mm && mm.value !== s) mm.value = s;
+    return s;
+}
 
 const HELP_HTML = `
 <h2>漫流AI漫剧创作台 使用帮助</h2>
@@ -1373,7 +1398,7 @@ const HELP_HTML = `
 <li>在左栏【算力总控】选择算力模式（默认「漫流算力」，当前可先用「本机算力」或「第三方API」）；<b>三个网页的算力档位各自独立</b>：创作台、导演画布、AI 剪辑台可以同时选用不同算力并行工作，在任一网页切档位都不会改动另外两个网页（同一网页的多个标签页仍同步）。导演画布内部仍是<b>两处联动</b>：画布左侧【算力总控】与生成节点里的「生成引擎」任意一处切换，另一处立即跟随；画布切总控时会把当前画布已有生成节点一起切（生成中的节点不打断，跑完后再由用户切换），在生成节点里单独改引擎只改那一个节点、新建生成节点默认跟随画布总控。<b>上下文窗口 token（32K / 64K / 128K / 256K / 1M）只对「本机算力」生效</b>；选「漫流算力」或「第三方API」时该栏自动改为「上下文长度：跟随所选模型（自适应）」，不再发送 max_tokens，由模型与服务商按自身上限决定（这类模型上下文普遍 256K 以上甚至 1M），切回本机算力会恢复并保留你上次设定的数字；</li>
 <li>可上传 TXT 剧本文件并勾选，会一并喂给AI（docx 请先另存为 txt）；</li>
 <li>输入创作指令，点击开始生成；</li>
-<li>点【下载产物 TXT】可<b>选择下载范围</b>：<b>全部产物（全剧）</b>把窗口内所有 AI 回复按生成顺序合并（自动剔除批次交接行，默认项）；<b>完整剧本（智能合并去重）</b>把大纲与各集按集号排列，<b>你手动编辑修改过的大纲与集数绝对优先</b>、不被后续批次的旧稿覆盖（仅剧本有效）；<b>当前这一轮</b>只下最后一条（旧版行为）。手动改过角色名等设定后，续写与后续各集都会按你改后的设定执行。历史产物里的「下载 TXT」仍是单条；<b>在吐字窗口任意位置双击鼠标可预览产物正文，点【✎ 编辑】在线修改、点【💾 保存】写回窗口，并同步最近一条历史产物（下载、送到画布、载入历史都用改后的文字）</b>；</li>
+<li>点【下载产物 TXT】可<b>选择下载范围</b>：<b>全部产物（全剧）</b>把窗口内所有 AI 回复按生成顺序合并（自动剔除批次交接行，默认项）；<b>完整剧本（智能合并去重）</b>把总纲/大纲/设定/分集大纲与各集正文按集号排列，<b>你手动编辑修改过的大纲与集数绝对优先</b>、不被后续批次的旧稿覆盖（仅剧本有效）。手动改过角色名等设定后，续写与后续各集都会按你改后的设定执行。历史产物里的「下载 TXT」仍是单条；<b>在吐字窗口任意位置双击鼠标可预览产物正文，点【✎ 编辑】在线修改、点【💾 保存】写回窗口，并同步最近一条历史产物（下载、送到画布、载入历史都用改后的文字）</b>；</li>
 <li>页面顶部的【历史产物1 / 2 / 3 / 更多历史产物】是本机浏览器缓存的历史项目：点按钮即可预览，弹窗内可载入当前对话或下载 TXT；生成完毕后自动缓存，最多保留 30 条，<b>不再提供一键清空全部历史的按钮</b>（容易误操作），要删除请到【更多历史产物】下拉里逐条点红色 ×。所有内容只存在你的浏览器里，不会上传。<b>历史产物按「项目」记录，而不是按每一轮生成</b>：一个剧本、一份美术资产提示词、一份生视频提示词各算一个产物；同一部剧分批写、继续写、反复修改互动，都会<b>持续更新同一条产物</b>（该条保存这个项目的全部输入、输出与互动，下载 TXT 一条即得完整项目正文，方便进一步处理），只有你<b>新开项目</b>（【新建对话】/【清空本页】/换成另一部剧或另一个技能）才会新建一条。<b>想恢复上次完整会话，点【历史产物1】（最新一条）→ 预览弹窗里【载入当前对话】即可，载入后继续写仍更新这一条。</b><b>【更多历史产物】下拉里每条右侧有 ✎ 改名与红色 × 删除</b>：改名后可自定义好记的名字（顶部快捷按钮、列表与预览标题同步显示），删除前会确认、只删这一条；用法与导演画布「更多画布」一致。</li>
 <li>点【⇢ 送到画布】会先弹出「现有画布 / 新建画布」两个选项，选好后再送到对应画布，点「取消 / 关闭」则不送达。<b>吐字生成中该按钮会置灰，点击会提示等生成完毕、不会送出半段内容</b>。选「现有画布」＝送到画布页当前打开（或上次使用）的那份画布；选「新建画布」＝新开画布页并自动新建一份画布，把产物作为提示词节点放进去。</li>
 </ol>
@@ -1530,6 +1555,8 @@ function applyComputeModePanels(){
     const isApi     = computeMode === "api";
     const isManflow = computeMode === "manflow";
     if(localModelRow) localModelRow.style.display = isLocal ? "flex" : "none";
+    const mfManflowRow = document.getElementById("mfManflowModelRow");
+    if(mfManflowRow) mfManflowRow.style.display = isManflow ? "flex" : "none";
     const vlState = document.getElementById("visionLoadState");
     if(vlState) vlState.style.display = isLocal ? "flex" : "none";
     const hint = document.getElementById("localComputeHint");
@@ -1588,14 +1615,22 @@ function mfInitComputeSync(){
         try{
             const nb = safeStorage.get(STORAGE_KEY_LOCAL_BASE) || "";
             const baseEl = mfEl("localBaseInput");
-            if(nb && baseEl) baseEl.value = nb;
+            if(baseEl) baseEl.value = nb;   /* v29.9：空值也要回填，清掉总控台已清空的旧地址 */
+            /* v29.9：API Key 同步回填（之前漏了，导致总控台填的 Key 同步不到本机框） */
+            try{
+                const nk = safeStorage.get(STORAGE_KEY_LLAMA_KEY) || "";
+                const keyEl = document.getElementById("mfLlamaKey");
+                if(keyEl) keyEl.value = nk;
+            }catch(e){}
             const nm = safeStorage.get("manflows_local_model") || "";
-            if(nm && inpLocalModel){ inpLocalModel.value = nm; localModelName = nm; }
+            mfSetLocalModel(nm);   /* v29.9：空值也写回，清掉旧模型名 */
             if(typeof loadApiProfiles === "function") loadApiProfiles();   /* 内部会重建 apiProfiles / currentProfileId 并回填输入框 */
-            /* 算力中心默认档位同步：手动页跟随总控台；自动化弹窗旧逻辑一律忽略(由 URL mfCompute 决定)，
-               这是"点了立即同步也不切档"的根因。★ v29.20：用户点「立即同步」detail.force=true 时，
-               即使自动化弹窗也应用总控台档位；页面自动同步(force=false)保持原样，不打断流水线。 */
-            const hint = safeStorage.get("mf_console_compute_hint") || "";
+            /* 算力中心默认档位同步：
+               - 手动页：跟随总控台档位（原逻辑）；
+               - 自动化弹窗：旧逻辑一律忽略(由 URL mfCompute 决定)——这正是"点了立即同步也不切档"的根因。
+                 ★ v29.20：用户明确点「立即同步」时 detail.force=true，此时即使自动化弹窗也应用总控台档位，
+                 让用户在弹窗里能主动纠正算力；页面自动同步(force=false)仍保持原样，不打断流水线。 */
+            const hint = (window.MFComputeMode ? MFComputeMode.get() : safeStorage.get("mf_console_compute_hint") || "");
             const isAuto = (()=>{ try{ return !!new URLSearchParams(location.search).get("mfStage"); }catch(e){ return false; } })();
             const forced = !!(evt && evt.detail && evt.detail.force);
             if(hint && (!isAuto || forced) && typeof mfApplyExternalComputeMode === "function") mfApplyExternalComputeMode(hint);
@@ -2691,7 +2726,7 @@ function clearCurrentPage(){
     /* #15：清空本页=等同新建对话，断点续写态也必须清干净，否则清空后点「开始」会被旧续写锚点接管。
        （sendQueue 已由上方 stopGenerate() 清空；画幅是面板物理按钮的全局态，按最高优先级保留不动。） */
     mfResumeMode = false; mfResumeDom = null; mfResumeUserNote = "";
-    mfResumeHoldAfter = false; mfFixEpisodeTarget = 0; mfRewindPlan = null; mfLastUploadLoopDet = null;
+    mfResumeHoldAfter = false; mfFixEpisodeTarget = 0; mfQualityFixContinue = false; mfRewindPlan = null; mfLastUploadLoopDet = null;
     mfSkillPendingCmd = null;   /* 清空本页=放弃「先输后加载」的挂起指令 */
     mfProjectId = "";   /* 清空即开新项目：下次生成会新建一条历史产物，不覆盖旧项目 */
     mfArchives = []; mfRenderArchiveUI();   /* 归档列表随项目走：新项目不带旧剧的摘要 */
@@ -3350,8 +3385,13 @@ async function mfGenerateArchive(force){
         return true;
     }catch(e){
         const msg = (e && e.message) ? e.message : String(e);
-        append("⚠️ 归档摘要生成失败："+msg+"。剧本生成不受影响，可稍后点【立即生成摘要】重试。", "err");
-        alert("归档摘要生成失败："+msg+"\n\n不影响剧本继续生成，可稍后点【立即生成摘要】重试。");
+        /* ★ v29.32（方案 C1）：失败不再弹 alert 打断写作（模态框在长剧资源紧张时尤其有害），
+           改为写入归档状态栏角标提示 + 普通日志。剧本生成不受影响，用户可点【立即生成摘要】重试。 */
+        append("⚠️ 归档摘要生成失败："+msg+"。剧本生成不受影响，可点右侧【立即生成摘要】重试。", "tip");
+        try{
+            const st = document.getElementById("mfArchiveStatus");
+            if(st){ st.textContent = "⚠️ 归档失败（"+msg.slice(0,40)+"）· 点右侧【立即生成摘要】重试"; st.title = msg; }
+        }catch(_){}
         return false;
     }
 }
@@ -3779,7 +3819,145 @@ function parseBatchRemainder(text){
    ★ 判定只依据窗口正文里真实出现的集标题行 + mfScriptGoal.total，
      不再信任模型自报的交付标记——模型常虚报进度或干脆不写标记。
    返回 true=已启动续写（调用方应把接力权交给续写轮，不要再 drain 队列）。 */
+/* ==================================================================
+   v29.29 全剧分批编排 · 创作台侧三个钩子（纯编排，改请求素材不动请求链路）
+   ------------------------------------------------------------------
+   1) mfBatchConfig   —— 预算/上下文/技能开销的单一取值处
+   2) mfBatchAutoBegin—— 手动上传全剧剧本时自动启用；自动化由 mf-stage.js 显式 begin
+   3) mfBatchContinue —— 每轮吐字正常结束后按确定性游标推进，不采信模型自报标记
+   ================================================================== */
+function mfBatchConfig(){
+    let budget = 32768, ctx = 131072, overhead = 40000;
+    try{ if(typeof window.mfComputeBudget === "function") budget = Number(window.mfComputeBudget()) || budget; }catch(e){ /* v29.29: 预算函数缺失时用默认值，不阻断编排 */ }
+    try{
+        const q = new URLSearchParams(location.search);
+        const qctx = Number(q.get("mfCtx"));
+        const qovRaw = q.get("mfOverhead");
+        const qov  = Number(qovRaw);
+        if(qctx >= 8192 && qctx <= 1048576) ctx = qctx;
+        else{
+            /* ★ v29.35：按真实上下文排产。优先级：本机探测值 > 总控台下发 > 手动上限 > 默认 128K。
+               探测值由 mfDetectCtx() 异步写入；总控台 mfCtx 由 dashboard 下发（无 UI 时退回 0）。
+               任一级无效即降级到下一级，旧行为（token 自适应=131072）作为最后兜底不变。 */
+            const detected = Number(window.mfDetectedCtx || (typeof safeStorage.get==="function" ? safeStorage.get("mf_detected_ctx") : 0)) || 0;
+            const consoleCtx = Number(safeStorage.get("mf_stage_ctx")) || 0;
+            if(detected >= 8192 && detected <= 1048576) ctx = detected;
+            else if(consoleCtx >= 8192 && consoleCtx <= 1048576) ctx = consoleCtx;
+            else if(tokenAutoEnabled()) ctx = 131072;
+            else ctx = Math.max(32768, Number(maxTokenInput.value) || 131072);
+        }
+        /* 只在参数真的存在时覆盖，避免把默认 40000 归零导致素材额度被高估 */
+        if(qovRaw !== null && qov >= 0 && qov <= 262144) overhead = qov;
+    }catch(e){ /* v29.29: URL/存储读取失败时用默认上下文，不阻断编排 */ }
+    return { budget, ctxLimit: ctx, overheadTokens: overhead };
+}
+/* ★ v29.31：isDailyChat 由 sendMessage 显式传入。它原本是本函数里引用的自由变量，
+   但 isDailyChat 只是 sendMessage 内的 const（8052），全局函数根本看不到——
+   半自动加载技能后一点「开始」就在这里抛 ReferenceError，请求还没发出就崩了。
+   测试沙箱过去注入了同名全局才假绿。改为参数后，真实作用域与测试完全一致。 */
+function mfBatchAutoBegin(attachedFiles, isDailyChat){
+    const B = window.mfBatch;
+    if(!B || isDailyChat || !attachedFiles || !attachedFiles.length) return false;
+    const key = currentSkillKey || "";
+    const isAsset = typeof IMAGE_SKILL_KEYS !== "undefined" && IMAGE_SKILL_KEYS.includes(key);
+    if(!isAsset && key !== "b" && key !== "d") return false;
+    const wantStage = isAsset ? 2 : 3;
+    /* 短素材不编排（原有一次性出词路径完全不变） */
+    const bulk = attachedFiles.map(f=>String(f.content || "")).join("\n\n");
+    if(bulk.length <= 60000) return false;
+    /* ★ v29.30（150 集压力测试）：刷新后先恢复同阶段/同技能的计划，才能接着已交付批次继续；
+       阶段或技能变了必须清掉旧计划，否则本批素材/指令会串到新技能上。 */
+    if(!B.active()){
+        try{ B.load({ stage: wantStage, skillKey: key }); }catch(e){ /* v29.30: 旧状态不可读时按新计划重建 */ }
+    }
+    if(B.active()){
+        const pr = B.progress();
+        if(pr.stage !== wantStage || (pr.skillKey && pr.skillKey !== key) || !B.shouldContinue()) B.reset();
+        else return false;   /* 同阶段同技能且仍在接力中，沿用活动计划 */
+    }
+    const cfg = mfBatchConfig();
+    try{
+        const p = B.begin(Object.assign({ stage: wantStage, text: bulk, skillKey: key }, cfg));
+        append("🧩 检测到全剧剧本（" + bulk.length + " 字 / " + p.episodeNumbers.length + " 集），已启用分批编排："
+            + p.batches.length + " 批 · 每批约 " + p.perBatch + " " + (p.mode === "asset" ? "条资产" : "集")
+            + " · 单次预算 " + cfg.budget + " token。每批只注入本批素材，批间自动接力，无需手动点继续。", "tip");
+        const ss = B.storageStatus ? B.storageStatus() : null;
+        if(ss && ss.failed) append("⚠️ 分批状态无法完整写入本地存储（配额不足）：本页内接力正常，但刷新后需重跑本阶段；建议清理旧产物后重试。", "err");
+        return true;
+    }catch(e){ console.warn("[mf-batch] begin failed", e); return false; }
+}
+/* v29.35：本轮是否已有活动分批计划（接力/续写轮不必再探测 ctx）。 */
+function mfBatchActiveForSend(){
+    try{ return !!(window.mfBatch && window.mfBatch.active() && window.mfBatch.shouldContinue()); }catch(e){ return false; }
+}
+function mfBatchContinue(){
+    const B = window.mfBatch;
+    if(!B || !B.active()) return false;
+    /* 本轮产物取吐字窗口这一轮的 AI 正文；不采信【本批交付】标记作为进度 */
+    let part = "";
+    try{ part = String(fullAiText || ""); }catch(e){ /* v29.29: 取不到本轮正文时按空批处理，不推进游标 */ }
+    const before = B.current();
+    if(!part.trim()){
+        append("⚠️ 分批编排：本轮没有产出正文，已停在第 " + (before ? before.i : "?")
+            + " 批（不推进游标、不重发，避免空转）。可点「开始」重试本批。", "err");
+        return true;
+    }
+    let next = B.advance(part);
+    let pr = B.progress();
+    /* ★ 覆盖闸门闭环：模型漏出条目时，不是只提示，而是把缺失条目做成补齐批接在末尾再跑一轮。
+       真实模型实测：请求 5 条只出 4 条；靠调大 max_tokens 无法根治，必须补批。 */
+    if(!next || !B.shouldContinue()){
+        const cov = B.coverage();
+        if(!cov.ok && pr.mode === "asset"){
+            const miss = B.missingItems();
+            const fixed = B.appendRepair(miss);
+            if(fixed){
+                append("⚠️ 覆盖校验发现 " + miss.length + " 条台账条目未交付，已自动追加补齐批（第 "
+                    + (pr.total + 1) + " 批，最多 3 轮）；本阶段继续，无需手动确认…", "tip");
+                next = fixed; pr = B.progress();
+            }
+        }
+        if(!next || !B.shouldContinue()){
+            /* 交给自动化归档：阶段②③的产物必须是「全部分批合并去重后的全剧稿」，
+               不是最后一批的 fullAiText（v29.28 那次同源缩水不能在产物侧重演）。 */
+            const finalCov = B.coverage();
+            try{ window.mfBatchFinal = { text: B.merged().text, coverage: finalCov, batches: pr.total, stage: pr.stage }; }catch(e){ /* v29.29: 合并失败时保留单批产物，由覆盖校验提示 */ }
+            if(finalCov.ok){
+                append("✅ 全剧分批交付完成：" + pr.total + " 批 · " + finalCov.got + " 条，覆盖校验通过（无缺失/重复/断号）。", "tip");
+            }else{
+                append("⚠️ 分批已跑完但覆盖校验仍未通过：应有 " + finalCov.want + " / 实得 " + finalCov.got
+                    + "；" + [].concat(finalCov.missing, finalCov.duplicated, finalCov.broken).join("；")
+                    + "。补齐轮次已用尽，可在指令框写「补齐缺失条目」，或回总控台重跑本阶段。", "err");
+            }
+            B.reset();
+            return false;
+        }
+    }
+    append((next.repair ? "🛠 全剧分批：漏项补齐批 " : "🔄 全剧分批：第 ")
+        + (next.repair ? next.repairRound + "/3" : (pr.cursor + 1) + "/" + pr.total) + " 自动接力（"
+        + (pr.mode === "asset" ? "资产 " + next.from + "–" + next.to : "第 " + next.from + "–" + next.to + " 集")
+        + "），只带本批素材，无需确认…", "tip");
+    const cmd = (next.repair ? "【漏项补齐】" : "【分批接力】") + "继续交付第 " + (pr.cursor + 1) + "/" + pr.total + " 批"
+        + (pr.mode === "asset" ? "（资产 " + next.from + "–" + next.to + "）" : "（第 " + next.from + "–" + next.to + " 集）");
+    try{ userInput.value = cmd; }catch(e){ /* v29.29: 指令框不可用时不阻断队列接力 */ }
+    const expected = pr.cursor;
+    setTimeout(()=>{
+        if(!B.active() || B.progress().cursor !== expected || isGenerating()) return;
+        const late = (typeof userInput !== "undefined" && userInput) ? String(userInput.value || "").trim() : "";
+        if(late && late !== cmd){
+            append("✋ 检测到你在生成期间写了新指令，分批接力已让位、你的输入原样保留。", "tip");
+            return;
+        }
+        enqueueSendTask("");
+        setTimeout(()=>{ drainSendQueue(); }, 0);
+    }, 30);
+    return true;
+}
 function maybeAutoContinue(completedNormally, extraNote){
+    /* ★ v29.29：分批编排优先于剧本续写；阶段②③的手动/自动化两条路径都从这里进入 */
+    if(completedNormally && window.mfBatch && window.mfBatch.active()){
+        try{ return mfBatchContinue(); }catch(e){ console.warn("[mf-batch] continue failed", e); }
+    }
     if(!completedNormally || currentSkillKey !== "a") return false;
     /* 目标集数：优先用户明确要求的锚点；没有锚点时退回旧交付标记（兼容老会话/直接调函数的场景） */
     let goal = mfScriptGoal;
@@ -3905,6 +4083,44 @@ function resumeDirective(){
         + "4) 从中断处一直写到本次任务自然收尾（该有的正文/提示词组数一条不少）；受单次输出长度限制写不完时，"
         + "写到哪算哪，系统会自动从断点再次接续，你不必也不能写任何批次状态行或「待续/是否继续」追问。";
 }
+/* ★ v29.36：资产/分镜技能的断点续写坐标摘要（确定性锚点）。
+   旧逻辑把半截稿尾部灌给模型、又只说「接最后一个字」，模型没有「已交付到哪一条」的权威坐标，
+   于是从第一个人物重出。这里从分批器取 deliveredKeys（已交付 kind:seq 清单）+ 当前批 directive，
+   明确告诉模型：哪些已交付严禁重出、本批从第几条接着出。手动与自动化共用（自动化最终也走 p.resume）。 */
+function mfBatchResumeLedger(){
+    try{
+        const B = window.mfBatch;
+        /* p.resume 分支在 sendMessage 之前就调用本函数，此时分批状态可能还没经 mfBatchAutoBegin 恢复
+           （刷新后首次断点续写）。这里主动 load 一次（幂等，阶段/技能不匹配会自动拒绝），确保坐标可读。 */
+        if(B && !B.active() && typeof B.load === "function"){
+            /* 不带参数调用：B.load 恢复任意阶段/技能的活动计划；阶段/技能校验由随后
+               sendMessage 内的 mfBatchAutoBegin 负责（不匹配它会 reset 重建），这里只求坐标可读。 */
+            try{ B.load(); }catch(e){ /* v29.36: 存档不可读时按无坐标处理，不阻断续写 */ }
+        }
+        if(!B || !B.active()) return "";
+        const keys = (typeof B.deliveredKeys === "function") ? B.deliveredKeys() : [];
+        const pr = (typeof B.progress === "function") ? B.progress() : {};
+        const byKind = {};
+        keys.forEach(function(k){
+            const a = String(k).split(":"), kind = a[0], seq = +a[1];
+            if(!byKind[kind]) byKind[kind] = [];
+            if(Number.isFinite(seq)) byKind[kind].push(seq);
+        });
+        const lines = Object.keys(byKind).map(function(kind){
+            const seqs = byKind[kind].slice().sort(function(a,b){ return a-b; });
+            if(kind === "ep") return "  · 分镜生视频：已转完第 " + seqs[0] + "–" + seqs[seqs.length-1] + " 集（共 " + seqs.length + " 集）";
+            return "  · " + kind + "：已交付 " + seqs.length + " 条（序号 " + seqs[0] + "–" + seqs[seqs.length-1] + "）";
+        });
+        const dir = (typeof B.directive === "function") ? B.directive() : "";
+        return "【断点续写·全剧台账坐标（确定性锚点，最高优先级）】\n"
+            + "以下条目已交付给用户，严禁重出、严禁从第一个人物/第一条重新开始：\n"
+            + (lines.join("\n") || "  · （本阶段尚未交付任何条目，请从台账第 1 条开始）")
+            + "\n\n【本批应当交付的范围（从这里接着出）】\n"
+            + (dir || "（以当前技能与本批素材为准，只出本批清单）")
+            + "\n\n执行铁律：只从本批范围的第一条未交付条目开始出，序号与分母沿用全剧台账；"
+            + "已交付条目一个字都不要重写，也不要写「待续/是否继续」。";
+    }catch(e){ return ""; }
+}
 function buildResumeContext(partialText){
     const p = String(partialText || "").trim();
     /* ★ 轮次快照：断点续传不只是"剧本续写"，也可能是首轮规划（总纲/大纲/设定）在思考中/首字前就断了。
@@ -3934,10 +4150,26 @@ function buildResumeContext(partialText){
             + "—— 窗口内已交付的规划内容（若有，供沿用，不要矛盾）——\n"
             + (anchor || "（窗口内暂无已交付的规划内容，完全以本轮原始指令为准）");
     }
+    /* ★ v29.36（断点续写修复，取代 v29.35 的纯尾部截断）：
+       资产/分镜技能（c/e/b/d）断点续写时，v29.35 只留尾部 2000 字——消除了超限，但模型拿不到
+       「已交付到哪一条」的坐标，于是从第一个人物重出。现在改为注入 mfBatchResumeLedger() 的
+       确定性台账坐标（已交付 kind:seq + 本批 directive），尾部锚点缩短到 800 字仅作文风接笔。
+       剧本技能 a 与无分批的短任务一律走原样，行为零变化。 */
+    let resumeBody = p;
+    const isArtSkill = currentSkillKey && currentSkillKey !== "a";
+    const batchRunning = mfBatchActiveForSend();
+    if(isArtSkill && batchRunning){
+        const ledger = mfBatchResumeLedger();
+        const tailChars = 800;
+        const tail = p.length > tailChars ? p.slice(-tailChars) : p;
+        resumeBody = (ledger || "【断点续写·分批坐标读取失败，请以中断前正文末尾为准，严禁从头重出】")
+            + "\n\n—— 中断前已生成内容末尾（仅作文风/画幅接笔，不作为重出依据，已交付条目严禁重复）——\n"
+            + (tail ? "…" + tail : "（本轮尚未吐出正文，请直接按上方本批清单从指定条目开始出）");
+    }
     return "【本剧已写部分（断点续写上文，沿用原剧名/设定/画幅，不要重出、不要改）】\n"
         + (anchor || "（未取得结构化上文，请以「中断前已生成内容」为准并严格沿用其设定；若其中也无剧名/设定，先问用户，不要自创）")
         + "\n\n—— 中断前已生成内容（本次任务已交付的正文，从末尾直接接续，不要重复）——\n"
-        + (p || "（本轮未吐出正文，请从上方已写集的下一集接着写）")
+        + (resumeBody || "（本轮未吐出正文，请从上方已写集的下一集接着写）")
         + "\n【中断前内容结束 · 请从上面最后一个字直接往下续写，不要复述本指引】";
 }
 /* ===== 单集补完·替换失败集（用户点名「把第N集写完并替换掉那集」）=====
@@ -3955,7 +4187,18 @@ function mfFindEpisodeBlock(ep){
     }catch(e){}
     return String(found || "");
 }
-function mfFixEpisodeDirective(ep){
+function mfFixEpisodeDirective(ep, rewrite){
+    /* rewrite=半截句①「重写」：推倒半截稿、换写法重新完整写这一集（仍沿用剧名/设定/集号/画幅）；
+       默认（rewrite 假）=「补完」：从半截稿末尾无缝接续补齐，不推翻。 */
+    if(rewrite){
+        return "【单集重写·替换半截失败集（最高优先级）】\n"
+            + "用户要求把第 "+ep+" 集这一集推倒重写成完整正文，用它替换窗口里那一集写了一半的失败稿。\n"
+            + "0) 严格沿用上文已确立的《剧名》、世界观、人物设定、集号、画幅与大纲路线图；不重出大纲、不改剧名、不从第1集重写；\n"
+            + "1) 只输出第 "+ep+" 集这一集：以《剧名》第"+ep+"集：开头，以【第"+ep+"集完】单独收尾，满足技能规定的最低场次与成片时长；\n"
+            + "2) 下方「第"+ep+"集·失败半截稿」只供你了解这一集已推进的大致事件与人物状态，**不要沿用它的文字与写法**：换一种叙事角度、场景调度或台词设计，按大纲重新完整写这一集；情节落点仍要与前后集衔接，不要另起与全剧无关的情节；\n"
+            + "3) 严禁输出其它任何集（包括第 "+(ep+1)+" 集），严禁写「待续 / 是否继续写下一集」这类追问；本轮只交付这一集；\n"
+            + "4) 这是重写不是补标记——必须从集标题写到【第"+ep+"集完】的完整正文，不得只补一个结尾标记交差。";
+    }
     return "【单集补完·替换失败集（最高优先级）】\n"
         + "用户要求把第 "+ep+" 集这一集单独补写成完整正文，用它替换窗口里那一集写了一半的失败稿。\n"
         + "0) 严格沿用上文已确立的《剧名》、世界观、人物设定、集号、画幅与既有剧情；不重出大纲、不改剧名、不从第1集重写；\n"
@@ -3991,6 +4234,14 @@ function mfLoopSpan(det){
             if(ep>=1 && ep<=500) eps.push(ep);
         });
     }catch(e){}
+    /* ★ 半截句自检(qualityHold)证据没有 occurrences，只有 missingEnd 集号数组。
+       旧代码只认查重证据，导致明明知道「第5集没写完」却算不出换线起点、误报证据失效。 */
+    if(!eps.length && det && Array.isArray(det.missingEnd)){
+        det.missingEnd.forEach(x=>{
+            const ep = parseInt(x, 10);
+            if(ep>=1 && ep<=500) eps.push(ep);
+        });
+    }
     if(!eps.length && det){
         const ep = parseInt(det.episode, 10);
         if(ep>=1 && ep<=500) eps.push(ep);
@@ -4010,12 +4261,39 @@ function mfLoopAvoidPoints(det){
     }catch(e){}
     return out.slice(0,6);
 }
-/* 是否表达了「换线重写」意图（与 mfParseRewind 同源正则）：单独的 3 或「换线/换条线/另起一条线」等。
+/* 中文数字集号归一化：「五」「五十六」「一百」「一百零五」→ 5/56/100/105；阿拉伯数字原样返回。
+   ★换线重写的集号解析此前只认 \d+，用户按提示写「从第五集换线重写」会解析不出起点被误拦。 */
+function mfCnNumber(s){
+    const t = String(s||"").trim();
+    if(!t) return NaN;
+    if(/^\d+$/.test(t)) return parseInt(t, 10);
+    if(!/^[零〇一二两三四五六七八九十百]+$/.test(t)) return NaN;
+    const D = {'零':0,'〇':0,'一':1,'二':2,'两':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9};
+    const dig = x => (x in D) ? D[x] : NaN;
+    function small(x){
+        if(!x) return 0;
+        const k = x.indexOf("十");   /* 「十」本身也要走十位逻辑，不能按单字符提前返回 */
+        if(k<0) return x.length===1 ? dig(x) : NaN;
+        const a = x.slice(0,k), b = x.slice(k+1);
+        const tens = a==="" ? 1 : dig(a), ones = b==="" ? 0 : dig(b);
+        return (isNaN(tens)||isNaN(ones)) ? NaN : tens*10+ones;
+    }
+    const k = t.indexOf("百");
+    if(k<0) return small(t);
+    const h = t.slice(0,k), rest = t.slice(k+1).replace(/^[零〇]+/, "");
+    const hundreds = h==="" ? 1 : dig(h), low = small(rest);
+    return (isNaN(hundreds)||isNaN(low)) ? NaN : hundreds*100+low;
+}
+const MF_EP_NUM = "(?:\\d+|[零〇一二两三四五六七八九十百]+)";
+/* 是否表达了「换线重写」意图（与 mfParseRewind 同源正则）：或「换线/换条线/另起一条线」等。
+   ★单独的 1 只在「复读确认态 / 纯检测且有上传证据」时才算换线重写推荐项（allowOpt1）：
+     半截句自检(qualityHold)三选项里的「1」是「① 重写这一集 + 续写」，语义完全不同，
+     旧代码无条件认 1 会让通用拦截抢在确认分支前 return，把用户卡死。
    ★用于「有换线意图但算不出起点」时给出明确提示，绝不静默降级成普通续写（那会重演已写集）。 */
-function mfHasRewindIntent(cmd){
+function mfHasRewindIntent(cmd, allowOpt1){
     const s = String(cmd||"").trim();
     if(!s) return false;
-    if(/^[3３③三]$/.test(s)) return true;
+    if(allowOpt1 && /^[1１①一]$/.test(s)) return true;
     return /换线|换条线|换条故事线|另起(?:一条|一)?(?:线|剧情|故事)|改换(?:情节|剧情|故事)线/.test(s);
 }
 /* 是否属于「加载技能后要自动执行」的确认类指令：纯 1/2/3 选项，或明确的换线意图。
@@ -4071,25 +4349,27 @@ function mfRunPendingSkillCommand(){
     try{ sendMsgBtn.click(); }catch(e){ append("⚠️ 自动执行失败，请点「开始」重试。", "err"); }
 }
 /* 识别「换线重写」意图：返回 {from, to, note} 或 null。
-   支持：单独写「3」= 用检测到的最早重复集；「从第71集换线重写」「从第71集换条线重写到第74集」；
+   支持：单独写「1」= 用检测到的最早重复集（仅 allowOpt1 为真时，见 mfHasRewindIntent）；
+   「从第71集换线重写」「从第七十一集换线重写」「从第71集换条线重写到第七十四集」；
    「从第71集换线重写：改成锦衣卫查案」等（冒号后作为用户方向 note）。 */
-function mfParseRewind(cmd, det){
+function mfParseRewind(cmd, det, allowOpt1){
     const s = String(cmd||"").trim();
     if(!s) return null;
     const span = mfLoopSpan(det);
-    const opt3 = /^[3３③三]$/.test(s);
+    const opt1 = !!allowOpt1 && /^[1１①一]$/.test(s);
     const hasRewind = /换线|换条线|换条故事线|另起(?:一条|一)?(?:线|剧情|故事)|改换(?:情节|剧情|故事)线/.test(s);
-    if(!opt3 && !hasRewind) return null;
+    if(!opt1 && !hasRewind) return null;
     let from = span ? span.from : 0, to = span ? span.to : 0;
-    const mFrom = s.match(/(?:从|自)\s*第?\s*(\d+)\s*集/);
-    if(mFrom){ const n=parseInt(mFrom[1],10); if(n>=1&&n<=500) from=n; }
-    const mTo = s.match(/(?:到|至|[-–—~])\s*第?\s*(\d+)\s*集/);
-    if(mTo){ const n=parseInt(mTo[1],10); if(n>=from&&n<=500) to=n; }
+    const mFrom = s.match(new RegExp("(?:从|自)\\s*第?\\s*(" + MF_EP_NUM + ")\\s*集"));
+    if(mFrom){ const n=mfCnNumber(mFrom[1]); if(n>=1&&n<=500) from=n; }
+    const mTo = s.match(new RegExp("(?:到|至|[-–—~])\\s*第?\\s*(" + MF_EP_NUM + ")\\s*集"));
+    if(mTo){ const n=mfCnNumber(mTo[1]); if(n>=from&&n<=500) to=n; }
     if(!(from>=1 && from<=500)) return null;
     if(!(to>=from && to<=500)) to = from;
     /* 用户给的方向：去掉选项数字/触发句后剩下的文字 */
-    let note = s.replace(/^[3３③三][\s，,。：:\-]*/, "").trim();
-    note = note.replace(/^(?:请|帮我)?(?:从|自)?\s*第?\s*\d+\s*集?\s*(?:换线|换条线|换条故事线|重新|重)?\s*(?:重写|重做|改写|写)?/i, "").trim();
+    let note = s.replace(/^[1１①一][\s，,。：:\-]*/, "").trim();
+    note = note.replace(new RegExp("^(?:请|帮我)?(?:从|自)?\\s*第?\\s*" + MF_EP_NUM
+        + "\\s*集?\\s*(?:换线|换条线|换条故事线|重新|重)?\\s*(?:重写|重做|改写|写)?", "i"), "").trim();
     note = note.replace(/^[:：,，\s]+/, "").trim();
     return { from, to, note, avoid: mfLoopAvoidPoints(det) };
 }
@@ -4205,17 +4485,25 @@ function mfHighlightLoopEvidence(node){
     if(!node) return node;
     try{
         const src = String(node.innerText || "");
-        if(src.indexOf("【") < 0) return node;
+        /* ★放宽早退：证据标题用【、推荐选项行用"（推荐）"，两者任一出现就继续排版。
+           半截句确认稿没有证据行、只有推荐行，旧逻辑会因找不到【 或证据标题而跳过高亮。 */
+        if(src.indexOf("【") < 0 && src.indexOf("（推荐）") < 0) return node;
         /* 先整体转义，剧本正文里的 < > & 一律按字面显示，避免注入 */
         const esc = src.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
         const headRe = /^【[^】\n]{1,28}】第[^\n]{0,40}场?$/gm;
-        if(!headRe.test(esc)) return node;
+        /* ★先处理推荐选项行（含"（推荐）"标记且以选项序号开头），整行套绿底高亮；
+           再处理证据标题行。两者都只改 span、innerText 逐字不变。 */
+        let out = esc.split("\n").map(line=>{
+            if(/^[\s·•]*①.*（推荐）/.test(line)) return '<span class="mf-rec-line">' + line + '</span>';
+            return line;
+        }).join("\n");
         headRe.lastIndex = 0;
-        node.innerHTML = esc.replace(headRe, (line)=>{
+        out = out.replace(headRe, (line)=>{
             const cls = /-A（|^【A（/.test(line) ? "mf-ev-a"
                       : (/-B（|^【B（/.test(line) ? "mf-ev-b" : "mf-ev-x");
             return '<span class="mf-ev-head ' + cls + '">' + line + '</span>';
         });
+        node.innerHTML = out;
     }catch(e){}
     return node;
 }
@@ -4240,21 +4528,42 @@ function mfOfferLoopHold(det){
         + "—— 疑似重复的原文（共 " + (occ.length || 1) + " 处）——\n" + occText + "\n\n"
         + "· 当前正文实际写到第 " + writtenMax + " 集" + (total ? " / 目标第 " + total + " 集" : "") + "；"
         + (range ? "原本准备接着写第 " + range.from + "–" + range.to + " 集。" : "本次任务已写到目标。") + "\n"
-        + "· 请判断：① 这是**有意设计的重复**（口头禅、反复玩梗、系列套路）——在指令框写「1」再点开始，照常续写下一集；"
-        + "② 确实是模型卡住了、想直接往下续——写「2」再点开始，我会带上防复读指令重续；\n"
-        + "③ 想从重复的起点换条线重写（推荐）——写「3」再点开始：我会从 " + spanText + " 起，"
+        + "· 请判断：① 从重复的起点换条线重写（推荐）——写「1」再点开始：我会从 " + spanText + " 起，"
         + "只把剧情路线图 + 起点前最后一集作上文（**导致复读的旧稿一律不喂给模型**），换全新事件重写这几集并替换旧稿，写完即停、再跑一次复读检测。"
         + "也可在指令框直接写「从第N集换线重写到第M集：改成XX去查案」，你给的方向最高优先级；起点集可改成任意集号。\n"
-        + "（留空直接点开始 = 按②带防复读指令续写。选①或②只写第 " + (range ? range.from : (writtenMax + 1)) + " 集及之后的新集，不重演已写集；选③会换线重写第 " + spanText + " 的已写集并替换旧稿。）\n"
+        + "② 这是**有意设计的重复**（口头禅、反复玩梗、系列套路）——在指令框写「2」再点开始，照常续写下一集；\n"
+        + "③ 确实是模型卡住了、想直接往下续——写「3」再点开始，我会带上防复读指令重续。\n"
+        + "（留空直接点开始 = 按③带防复读指令续写。选②或③只写第 " + (range ? range.from : (writtenMax + 1)) + " 集及之后的新集，不重演已写集；选①会换线重写第 " + spanText + " 的已写集并替换旧稿。）\n"
         + "（正常创作里的口头禅、标志性动作、套路化钩子不受限制，只有**剧本正文**里大段逐字复读才会触发本确认；【人物状态】等每集必须一致的设定栏不参与比对。）\n"
-        + "（核对方法：在吐字窗口搜索上面任一句台词——若这些位置都出现同样文字就是真复读，选②或③；若只出现一次，可能是误报，选①照常续写。）";
-    /* 把复读证据随确认态存下来：用户选③时据此算起点/范围/负面清单，刷新后也不丢。
+        + "（核对方法：在吐字窗口搜索上面任一句台词——若这些位置都出现同样文字就是真复读，选①换线重写或③带防复读续写；若只出现一次，可能是误报，选②照常续写。）";
+    /* 把复读证据随确认态存下来：用户选①换线重写时据此算起点/范围/负面清单，刷新后也不丢。
        ★同时写一份到独立变量 mfLastUploadLoopDet（与上传检测共用）：loadSkill 会清 mfClarifyPending，
        证据不能只活在确认态里，否则「加载技能后再写 3」会因丢失起点而退化成续写。 */
     mfClarifyPending = { cmd: "【疑似复读确认】按防复读指令继续接着写", brief: brief, advice: "", resume: true, loopHold: true,
                          loopDet: (typeof JSON === "object" && det) ? JSON.parse(JSON.stringify(det)) : null };
     mfLastUploadLoopDet = (typeof JSON === "object" && det) ? JSON.parse(JSON.stringify(det)) : null;
     mfHighlightLoopEvidence(append("⚠️ 疑似陷入复读/死循环，生成已暂停，先跟你确认：\n\n" + brief, "tip"));
+}
+/* ★ 半截句自检确认稿：吐字正常结束、但某集缺【第N集完】（半句截断）时，像查重一样暂停自动续写、
+   列出三个走法让用户选，避免"只报警、停几秒就自动往下一集写、用户来不及介入"。
+   三选项都要"处理完这一集后继续写后面集"，区别只在怎么处理这一集：
+     ①（推荐，高亮）重写这一集 + 继续写后面集 —— 推倒重来，彻底换写法；
+     ② 补完这一集 + 继续写后面集 —— 从半截处无缝接续补齐（断点续写）；
+     ③ 跳过这一集 + 继续写后面集 —— 半截稿原样留作历史，从下一集写新内容。 */
+function mfOfferQualityHold(q, writtenMax, total, range){
+    const eps = (q && q.missingEnd || []).slice().sort((a,b)=>a-b);
+    const epListText = eps.join("、");
+    const nextFrom = range ? range.from : (writtenMax + 1);
+    const brief = "我在刚生成的内容里发现：第 " + epListText + " 集缺少【第N集完】收尾，可能是写到一半被输出长度截断（半句）。"
+        + "生成已暂停，先跟你确认怎么处理——三个选项都会在处理完这一集后继续把后面的集写完：\n\n"
+        + "· 当前正文实际写到第 " + writtenMax + " 集" + (total ? " / 目标第 " + total + " 集" : "") + "；\n"
+        + "· ① 重写第 " + eps[0] + " 集 + 继续写后面集（推荐）—— 写「1」再点开始：推倒这一集的半截稿、按大纲重新完整写一遍这一集（换写法、不沿用半截稿），替换旧稿后从第 " + nextFrom + " 集自动接着写；\n"
+        + "· ② 补完第 " + eps[0] + " 集 + 继续写后面集 —— 写「2」再点开始：从半截稿最后一个字无缝接续、补齐到【第" + eps[0] + "集完】，然后从第 " + nextFrom + " 集自动接着写；\n"
+        + "· ③ 跳过第 " + eps[0] + " 集 + 继续写后面集 —— 写「3」再点开始：这集半截稿原样保留（合并下载时仍在），不重写不补完，直接从第 " + nextFrom + " 集写全新内容；\n"
+        + "（留空直接点开始 = 按①推荐重写。三个选项都会继续写后面的集，直到写满目标；也可在指令框写「重写第"+eps[0]+"集」「从第"+nextFrom+"集继续」等我按你的话处理。）";
+    mfClarifyPending = { cmd: "【半截句确认】重写第"+eps[0]+"集并继续", brief: brief, advice: "", qualityHold: true,
+                         qualityDet: q ? JSON.parse(JSON.stringify(q)) : null };
+    mfHighlightLoopEvidence(append("⚠️ 交付自检：第 " + epListText + " 集没写完，生成已暂停，先跟你确认：\n\n" + brief, "tip"));
 }
 /* 下载按钮固定叫「下载产物 TXT」：本页既输出剧本，也输出生视频提示词与生图提示词，
    按钮不随技能改名，避免用户误解；文件名则按技能区分，方便归档。 */
@@ -4390,6 +4699,34 @@ function parseScriptBlocks(text){
     });
     return { outline, episodes };
 }
+/* ===== v29.37 · 下载"原文为准"闸门 =====
+   背景（实测）：窗口里肉眼可见全集，但四种下载都缺集。根因是下载链路强制经过
+   parseScriptBlocks / extractCreativeBody 提纯：标题一旦写成 markdown/加粗/【AI】：前缀、
+   剧名超 40 字，或整条消息开头带"检测到上次生成中断/网络 error"等提示，整集就被丢掉。
+   铁律：窗口原文（collectAllAiOutputs）是权威；提纯结果只有当"没有弄丢任何集"时才采信，
+   一旦提纯漏集，一律退回原文拼接——宁可多带解释文字，也绝不缺集。 */
+/* 宽松集号扫描：容忍 markdown #、**、【AI】：前缀、长剧名、以及无书名号的"第N集："。
+   只用于覆盖度对比，不参与正文切分，避免误伤正常提纯。 */
+function mfScanEpisodeNosLoose(text){
+    const set = new Set();
+    const re = /^[ \t]*(?:#{1,6}[ \t]*)?(?:\*{1,3}[ \t]*)?(?:【[^】\n]{0,20}】[ \t]*[：:]?[ \t]*)?(?:《[^》\n]{1,120}》)?[ \t]*第[ \t]*(\d+)[ \t]*集[ \t]*[：:]/gm;
+    const s = String(text || "");
+    let m;
+    while((m = re.exec(s))){ const n = parseInt(m[1],10); if(Number.isFinite(n)) set.add(n); }
+    return set;
+}
+/* 窗口原文拼接：按生成顺序合并所有 AI 输出，只剔批次交接行，绝不改一个字。 */
+function mfConcatRawOutputs(outputs){
+    return (outputs||[]).map(o=>stripBatchTransitionLines(typeof o === "string" ? o : o.text)).filter(x=>x && x.trim()).join("\n\n");
+}
+/* 覆盖度闸门：rawSet 里若存在 purified 没识别到的集号 → 判定提纯漏集，返回 true。 */
+function mfPurifyLostEpisodes(rawText, purifiedText){
+    const rawSet = mfScanEpisodeNosLoose(rawText);
+    if(!rawSet.size) return false;   /* 原文无可识别集结构，交由调用方兜底，不误触发 */
+    const purSet = mfScanEpisodeNosLoose(purifiedText);
+    for(const no of rawSet){ if(!purSet.has(no)) return true; }
+    return false;
+}
 /* 权威大纲：用户手动改过的大纲优先（取最后一次手动编辑），否则取窗口里最后一份大纲。
    下载合并与自动续写共用，保证"改了角色名 → 后续全按新名"在两端同时生效。 */
 function getAuthoritativeOutline(){
@@ -4450,6 +4787,13 @@ function buildStagedDownloadText(outputs, stages){
     const picked = (stages && stages.length) ? stages : [1,2,3,4,5];
     const want = n => picked.indexOf(n) >= 0;
     const items = outputs.map((o,i)=> (typeof o === "string") ? { text:o, manual:false, order:i } : o);
+    /* ★ v29.37 原文为准闸门：正文提纯一旦丢集（标题格式漂移/整条被解释头吞掉），
+       整车退回窗口原文拼接，阶段切分一并作废——宁可多带解释文字，绝不缺集。 */
+    const rawAll = mfConcatRawOutputs(items);
+    if(want(5)){
+        const probe = buildMergedScriptText(items, false);
+        if(probe && mfPurifyLostEpisodes(rawAll, probe)) return rawAll;
+    }
     /* 正文阶段：只取各集正文（手动稿优先、按集号排序、去重），不带大纲——
        大纲由 ①②③④ 阶段负责，避免单选⑤混入大纲、或多选时大纲重复两遍 */
     const scriptText = want(5) ? buildMergedScriptText(items, false) : "";
@@ -4480,22 +4824,33 @@ function buildStagedDownloadText(outputs, stages){
 }
 /* 从窗口产物取权威大纲文本（复用 buildMergedScriptText 的大纲优先级逻辑，但不依赖集结构） */
 function buildMergedOutlineText(items){
-    let lastAny = "", lastManual = null;
-    items.forEach(it=>{
-        const p = parseScriptBlocks(it.text);
+    /* ★ v29.37：大纲区收集"所有"分散在各条消息里的前期阶段文本，而不是只取最后一条。
+       分批生成时总纲/大纲/设定/分集大纲往往各占一条 AI 消息，旧逻辑只认最后一条，
+       导致"智能合并"只剩正文。按出现顺序拼接同一阶段文本去重，手动稿覆盖同内容生成稿。 */
+    const PREP_RE = /总纲|多季总规划|全剧规划|整体规划|分集大纲|分集简介|分集梗概|逐集大纲|故事梗概|剧情梗概|大纲|设定|人设|人物|世界观|场景|道具|核心规则|爆款定位|主线三幕|故事背景|题材|画幅|规划/;
+    const segs = [];   // {text, manual, order}
+    items.forEach((raw,idx)=>{
+        const it = (typeof raw === "string") ? { text:raw, manual:false, order:idx } : raw;
+        const txt = String(it.text||"").trim();
+        if(!txt || /^【本批交付/.test(txt)) return;
+        const p = parseScriptBlocks(txt);
         if(p && p.outline && p.outline.trim()){
-            lastAny = p.outline;
-            if(it.manual && (!lastManual || it.order >= lastManual.order)) lastManual = { outline:p.outline, order:it.order };
+            /* 有集结构：集标题之前的段是大纲区 */
+            segs.push({ text:p.outline.trim(), manual:!!it.manual, order:(it.order!=null?it.order:idx) });
+        }else if(PREP_RE.test(txt)){
+            /* 无集结构但含大纲关键词：整段作为前期阶段文本（总纲/设定/分集大纲条） */
+            segs.push({ text:txt, manual:!!it.manual, order:(it.order!=null?it.order:idx) });
         }
     });
-    if(lastManual) return lastManual.outline;
-    if(lastAny) return lastAny;
-    /* 没有集结构但有大纲关键词的产物：整段当大纲 */
-    for(let i=items.length-1;i>=0;i--){
-        const t = String(items[i].text||"").trim();
-        if(/大纲|设定|世界观|人物|分集|总纲/.test(t) && !/^【本批交付/.test(t)) return t;
-    }
-    return "";
+    /* 按文本去重（保留最后一次出现，手动稿优先）：相同大纲被多批重复输出时只留一份 */
+    const byText = new Map();
+    segs.forEach(s=>{
+        const key = s.text.replace(/\s+/g," ").slice(0, 300);
+        const prev = byText.get(key);
+        if(!prev || s.order >= prev.order || (s.manual && !prev.manual)) byText.set(key, s);
+    });
+    const picked = Array.from(byText.values()).sort((a,b)=>a.order-b.order).map(s=>s.text);
+    return picked.join("\n\n");
 }
 function buildMergedScriptText(outputs, includeOutline){
     /* includeOutline 默认 true（保持"完整剧本"旧行为）；传 false 时只返回各集正文、不带大纲——供五阶段筛选里单选⑤使用 */
@@ -4543,6 +4898,14 @@ function buildMergedScriptText(outputs, includeOutline){
     Array.from(episodes.keys()).sort((a,b)=>a-b).forEach(no=> parts.push(episodes.get(no)));
     return parts.join("\n\n");
 }
+/* 智能合并 + 覆盖度闸门：提纯结果若丢了原文里存在的集号，一律退回原文拼接。
+   rawOutputs 为闸门基准（默认 outputs 自身）；调用方若传入已提纯的文本，务必额外传完整原文作基准。 */
+function mfMergedWithGate(outputs, includeOutline, rawOutputs){
+    const rawText = mfConcatRawOutputs(rawOutputs || outputs);
+    const merged = buildMergedScriptText(outputs, includeOutline);
+    if(!merged || mfPurifyLostEpisodes(rawText, merged)) return rawText;
+    return merged;
+}
 let pendingDownload = null;
 const DOWNLOAD_FALLBACK_NOTE = "当前浏览器 / 预览环境不支持弹出系统「另存为」窗口，无法在网页里选择文件夹。文件会保存到浏览器默认下载目录（可在浏览器「设置 → 下载内容」里修改位置）；文件名可在这里改。";
 /* scopeEnabled=true（顶部主下载按钮）显示范围选择；历史单条下载不传，隐藏范围、固定 current */
@@ -4585,6 +4948,23 @@ function resolveDownloadText(){
     }
     if(scope === "current") return pendingDownload.text;
     const outputs = collectAllAiOutputs();
+    /* ★ v29.37：「全部产物（全剧）」= 窗口原文全量拼接，含总纲/大纲/设定/分集大纲/正文。
+       绝不被阶段筛选拦截（旧 bug：剧本技能下 all 被 staged 提纯成只剩正文）。
+       仅当用户明确"部分勾选"阶段（非全选）时才尊重阶段筛选。 */
+    if(scope === "all"){
+        let picked = [];
+        if(currentSkillKey === "a" && downloadStagesBox && !downloadStagesBox.hidden){
+            picked = Array.from(document.querySelectorAll('input[name="dlStage"]:checked'))
+                .map(cb=>parseInt(cb.value,10)).filter(n=>n>=1 && n<=5);
+        }
+        const allStages = (!picked.length) || picked.length >= 5;   /* 未勾或全勾 = 要全部内容 */
+        if(!allStages){
+            const staged = buildStagedDownloadText(outputs, picked);
+            if(staged) return staged;
+        }
+        const rawAll = mfConcatRawOutputs(outputs);
+        return rawAll || pendingDownload.text;
+    }
     /* 剧本助手：按用户勾选的阶段筛选（可单选/多选）；未勾任何阶段时按全选处理 */
     if(currentSkillKey === "a" && downloadStagesBox && !downloadStagesBox.hidden){
         const picked = Array.from(document.querySelectorAll('input[name="dlStage"]:checked'))
@@ -4593,11 +4973,11 @@ function resolveDownloadText(){
         if(staged) return staged;
     }
     if(scope === "merged"){
-        const merged = buildMergedScriptText(outputs);
+        const merged = mfMergedWithGate(outputs);   /* ★ v29.37：提纯漏集时自动退回原文 */
         if(merged) return merged;
         append("⚠️ 当前窗口未识别到剧本集结构，已改用「全部产物」合并。", "tip");
     }
-    const all = outputs.map(o=>stripBatchTransitionLines(o.text)).join("\n\n");
+    const all = mfConcatRawOutputs(outputs);   /* ★ v29.37：全部产物=窗口原文拼接，名副其实 */
     return all || pendingDownload.text;
 }
 function closeDownloadDialog(){
@@ -4779,9 +5159,9 @@ function mfReportUploadLoop(det){
         + "（检测只比对剧本正文的 △ 动作行与台词；【人物状态】【场景设计】【道具设计】等设定栏不参与比对。）\n\n"
         + "—— 疑似重复的原文（共 " + (occ.length || 1) + " 处）——\n" + mfLoopEvidenceText(det) + "\n\n"
         + "—— 建议 ——\n"
-        + "· ① 有意重复（口头禅、反复玩梗、系列套路）→ 忽略即可，稿子不用改；\n"
-        + "· ② 想从 " + spanText + " 换一条全新情节线重写 → 指令框写「" + rewriteCmd + "」或「" + rewriteCmd.replace("换线重写","换线重写到第M集：改成XX") + "」" + needSkill
+        + "· ① 想从 " + spanText + " 换一条全新情节线重写（推荐）→ 指令框写「" + rewriteCmd + "」或「" + rewriteCmd.replace("换线重写","换线重写到第M集：改成XX") + "」" + needSkill
         + "，点开始（旧稿不喂给模型，新稿按集号覆盖旧稿，写完即停）；\n"
+        + "· ② 有意重复（口头禅、反复玩梗、系列套路）→ 忽略即可，稿子不用改；\n"
         + "· ③ 想接着写后面的集 → " + needSkill + "再写「继续写第N集」，点开始。\n"
         + "· 稿子已在吐字窗口，可直接双击预览 / 编辑保存 / 下载 TXT；以上只是建议，你接下来输入的任何内容都按新指令处理。";
     mfHighlightLoopEvidence(append("⚠️ " + report, "tip"));
@@ -4807,7 +5187,7 @@ window.addEventListener("message", (ev)=>{
 function newSessionFromHistory(){
     const rec = currentPreviewHistoryRecord();
     if(!rec) return;
-    const text = String(rec.aiResult || "");
+    const text = mfHistoryProduct(rec).text;   /* ★ v29.37：旧记录缺集时用 chatHtml 原文补齐 */
     if(!text.trim()){ append("💡 这条历史产物没有正文，无法加入新建对话。", "tip"); return; }
     const payload = { text: text, at: Date.now(), from: "history" };
     const stored = safeStorage.set(MF_NEW_SESSION_KEY, JSON.stringify(payload));
@@ -5280,15 +5660,17 @@ function mfRecordMatchesProject(rec, fp){
 /* 该项目要写进产物的"完整干净正文"：剧本用智能合并去重，其它技能合并全部 AI 输出。 */
 function mfProjectProductText(){
     try{
+        const outs = collectAllAiOutputs();   /* ★ v29.37：完整原文作闸门基准 */
         if(currentSkillKey === "a"){
             const creative = collectCreativeOutputs();
-            const merged = buildMergedScriptText(creative.length ? creative : collectAllAiOutputs());
+            /* ★ v29.37：提纯结果若丢集，mfMergedWithGate 自动退回原文，不再把缺集稿存进历史 */
+            const merged = mfMergedWithGate(creative.length ? creative : outs, true, outs);
             if(merged && merged.trim()) return merged;
         }
     }catch(e){}
     try{
         const outs = collectAllAiOutputs();
-        const joined = outs.map(o=>stripBatchTransitionLines(o.text)).filter(x=>x.trim()).join("\n\n");
+        const joined = mfConcatRawOutputs(outs);   /* ★ v29.37：原文拼接 */
         if(joined.trim()) return joined;
     }catch(e){}
     return String(fullAiText || "");
@@ -5434,13 +5816,33 @@ async function mfHistDBWrite(records){
         return true;
     }catch(e){ console.warn("历史产物写入 IndexedDB 失败：", e); return false; }
 }
-/* 统一提交历史：内存立即生效 → IndexedDB 持久化（权威）→ localStorage 尽力镜像。
+/* ★★ v29.32 · 长剧减负（方案 B）：localStorage 只是「尽力镜像」，IndexedDB 才是权威。
+   原逻辑每写一集都把全量历史 JSON.stringify 一遍写镜像：120 集时单条约 2.2MB，主线程被同步序列化
+   长时间占用 → 浏览器判「页面无响应」。但镜像写失败本就会标记 localMirrorStale=true、读取自动回退
+   内存/IndexedDB，数据不丢。因此超阈值时干脆跳过这次序列化、直接标记过期，省掉主线程重活；
+   短剧（低于阈值）行为完全不变，仍写镜像以兼容外部直接读写/迁移。 */
+const MF_MIRROR_MAX_CHARS = 300000;   /* 单条记录 30 万字 ≈ 80~100 集长剧；超过即跳过镜像同步序列化。
+                                          实测：100集约37万、120集约44万、150集约55万（含DOM膨胀）。 */
+function historyTooLargeForMirror(records){
+    if(!Array.isArray(records)) return false;
+    /* 按「单条项目记录」判断而非累加：多项目并存时只有真正的大剧记录才触发，避免误伤一堆短记录。 */
+    for(let i=0;i<records.length;i++){
+        const r = records[i]; if(!r) continue;
+        const n = (typeof r.aiResult==="string" ? r.aiResult.length : 0)
+                + (typeof r.chatHtml==="string" ? r.chatHtml.length : 0);
+        if(n > MF_MIRROR_MAX_CHARS) return true;
+    }
+    return false;
+}
+/* 统一提交历史：内存立即生效 → IndexedDB 持久化（权威）→ localStorage 尽力镜像（长剧跳过）。
    ★ 关键修复：localStorage 写失败绝不删历史记录——这正是昨天 100 集剧本丢失的根因。 */
 function commitHistoryRecords(records){
     if(!Array.isArray(records)) return false;
     historyCache = records;
     historyTouched = true;
     mfHistDBWrite(records);                                          /* 异步持久化，不阻塞生成 */
+    /* 长剧：镜像本来就会超限失败并回退，直接跳过同步序列化，避免每集卡主线程。数据全在 IndexedDB。 */
+    if(historyTooLargeForMirror(records)){ localMirrorStale = true; return true; }
     /* localStorage 镜像：写成功→镜像有效（保持原有读取行为）；写失败（超限/禁用）→标记过期，
        让 readHistoryRecords 回退到 IndexedDB/内存里的完整数据。 */
     try{
@@ -5466,10 +5868,14 @@ async function initHistoryFromDB(){
         if(records.length) mfHistDBWrite(records);
     }else{
         /* DB 有权威历史（含 localStorage 装不下的长剧）：用它，并尝试回写镜像。
-           回写成功→镜像有效；超限失败→标记过期，后续读取走内存/DB，保证刷新不丢。 */
+           回写成功→镜像有效；超限失败→标记过期，后续读取走内存/DB，保证刷新不丢。
+           ★ v29.32：长剧跳过这次全量序列化（启动即卡一下），直接标记过期回退内存/DB。 */
         historyCache = records;
-        try{ localMirrorStale = !safeStorage.set(STORAGE_KEY_HISTORY, JSON.stringify(records)); }
-        catch(e){ localMirrorStale = true; }
+        if(historyTooLargeForMirror(records)){ localMirrorStale = true; }
+        else{
+            try{ localMirrorStale = !safeStorage.set(STORAGE_KEY_HISTORY, JSON.stringify(records)); }
+            catch(e){ localMirrorStale = true; }
+        }
     }
     try{ renderHistoryBar(); }catch(e){}
 }
@@ -5604,7 +6010,8 @@ function closeHistoryMenu(){
 function openHistoryRecord(idx){
     const rec = readHistoryRecords()[idx];
     if(!rec){ alert("这条历史产物已不存在"); renderHistoryBar(); return; }
-    const text = (typeof rec.aiResult === "string") ? rec.aiResult.trim() : "";
+    const hp = mfHistoryProduct(rec);   /* ★ v29.37：旧记录缺集时用 chatHtml 原文补齐 */
+    const text = hp.text.trim();
     if(!text){ alert("这条历史记录没有保存产物正文"); return; }
     activeHistoryIndex = idx;
     renderHistoryBar();
@@ -5621,12 +6028,32 @@ function currentPreviewHistoryRecord(){
     if(!Number.isFinite(idx) || idx < 0) return null;
     return readHistoryRecords()[idx] || null;
 }
+/* ★ v29.37 历史产物读取的"原文为准"修复：
+   旧记录的 aiResult 是提纯链生成的，可能缺集；而 chatHtml 是完整窗口快照（用户肉眼可见全集）。
+   读取时从 chatHtml 重建原文，若 aiResult 缺集则用原文替换——保证历史预览/下载/新建对话都不缺集。
+   返回 {text, repaired}。 */
+function mfHistoryProduct(rec){
+    const stored = String(rec && typeof rec.aiResult === "string" ? rec.aiResult : "");
+    let raw = "";
+    try{
+        const box = document.createElement("div");
+        box.innerHTML = String(rec && rec.chatHtml || "");
+        const outs = [];
+        box.querySelectorAll(".msg.ai").forEach((n,i)=>{
+            const t = String(n.innerText || n.textContent || "").replace(/^【AI】[：:]\s*/, "").trim();
+            if(t) outs.push(t);
+        });
+        raw = mfConcatRawOutputs(outs);
+    }catch(e){ /* DOM 重建失败（沙箱环境无 DOM）时退回已存 aiResult，不阻断读取 */ }
+    if(raw && mfPurifyLostEpisodes(raw, stored)) return { text:raw, repaired:true };
+    return { text:stored, repaired:false };
+}
 function loadHistoryRecordToChat(){
     const rec = currentPreviewHistoryRecord();
     if(!rec) return;
     if(!confirm("载入这条历史产物会清空当前聊天框，确认？")) return;
     chatBox.innerHTML = rec.chatHtml || "";
-    fullAiText = rec.aiResult || "";
+    fullAiText = mfHistoryProduct(rec).text;   /* ★ v29.37：旧记录缺集时用 chatHtml 原文补齐 */
     refreshBaseRef();   /* 载入历史后基准指向该历史稿的最后一条 AI 回复 */
     currentSkillName = rec.skillName || "";
     currentSkillKey = rec.skillKey || "";
@@ -5650,7 +6077,8 @@ function downloadHistoryRecord(){
     const rec = currentPreviewHistoryRecord();
     if(!rec) return;
     const date = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-    Promise.resolve(saveTextWithDialog(rec.aiResult || "", `历史产物_${date}.txt`))
+    const hp = mfHistoryProduct(rec);   /* ★ v29.37：旧记录缺集时用 chatHtml 原文补齐 */
+    Promise.resolve(saveTextWithDialog(hp.text, `历史产物_${date}.txt`))
         .catch(e => console.error("保存历史产物失败：", e));
 }
 
@@ -5877,8 +6305,8 @@ function mfBindLlamaKeyUI(){
         const save = ()=>{
             try{ safeStorage.set(STORAGE_KEY_LLAMA_KEY, inp.value.trim()); }catch(e){}
             mfSetLocalState(inp.value.trim()
-                ? "✓ 已填写 Llama-server API Key：本机与视觉接口请求将携带 Bearer 鉴权头"
-                : "✓ 已清空 Llama-server API Key：请求不再携带 Authorization 头", "ok");
+                ? "✓ 已填写 API Key：本机与视觉接口请求将携带 Bearer 鉴权头"
+                : "✓ 已清空 API Key：请求不再携带 Authorization 头", "ok");
         };
         inp.addEventListener("input", save);
         inp.addEventListener("change", save);
@@ -5918,6 +6346,9 @@ function mfApplyPrivateUI(){
     if(box) box.style.display = visible ? "block" : "none";
     const cfg = mfLoadPrivateCfg();
     document.querySelectorAll('input[name="mfComputeSubMode"]').forEach(r=>{ r.checked = (r.value === cfg.mode); });
+    /* 模型名与上方「本地模型名称」共用 manflows_local_model，两处互为镜像 */
+    const pmEl = document.getElementById("mfPrivateModel");
+    if(pmEl) pmEl.value = localModelName || safeStorage.get("manflows_local_model") || "";
     const fields = { mfStrataBase:cfg.strataBase, mfStrataKey:cfg.strataKey, mfComfyBase:cfg.comfyBase, mfComfyToken:cfg.comfyToken };
     const unlocked = (cfg.mode === "private");   /* 仅私有模式解锁四个输入框 */
     Object.keys(fields).forEach(id=>{
@@ -5938,6 +6369,11 @@ function mfBindPrivateUI(){
             append("ℹ️ 本机接入方式已切换为「" + (r.value === "private" ? "私有算力通外网" : "本机/局域网") + "」，立即生效", "tip");
         });
     });
+    /* 私有算力区的模型名框：与上方 inpLocalModel 共用 manflows_local_model，改一处两处同步 */
+    const pmEl = mfEl("mfPrivateModel");
+    if(pmEl){
+        pmEl.addEventListener("input", ()=>{ mfSetLocalModel(pmEl.value); });
+    }
     const fieldMap = { mfStrataBase:"strataBase", mfStrataKey:"strataKey", mfComfyBase:"comfyBase", mfComfyToken:"comfyToken" };
     Object.keys(fieldMap).forEach(id=>{
         const node = mfEl(id); if(!node) return;
@@ -5980,23 +6416,10 @@ function mfEl(id){ return document.getElementById(id); }
    规则：本机/局域网/IP 字面量/localhost/内网域名 → 原样直连（手动打开网页、本机算力、ComfyUI、渲染导出零影响）；
          任意公网域名（云商、自建域名、Cloudflare 隧道、ngrok 等）→ 走同源代理 /api/llm-proxy。
    这样任何用户新增或更换公网算力来源都自动生效，无需改代码；后端代理用同一套 SSRF 黑名单口径。 */
-function mfIsProxyHost(h){
-    h = String(h||"").toLowerCase().replace(/^\[|\]$/g,"").replace(/\.$/,"");
-    if(!h) return false;
-    /* IP 字面量（IPv4 / IPv6）、本机名一律直连 */
-    if(/^\d+\.\d+\.\d+\.\d+$/.test(h) || h.includes(":")) return false;
-    if(h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return false;
-    return true;   /* 其余公网域名走代理 */
-}
-function mfProxyUrl(u){
-    const s = String(u || "");
-    if(/^(data:|blob:|javascript:|\/)/i.test(s)) return s;   /* 相对路径 / data / blob 不动 */
-    try{
-        const h = new URL(s, location.href).hostname;
-        if(mfIsProxyHost(h)) return "/api/llm-proxy?target=" + encodeURIComponent(s);
-    }catch(e){}
-    return s;
-}
+/* ★ v29.26.s4：口径统一到 mf-proxy-url.js（唯一实现），本页保留原函数名的薄别名，调用点零改动 */
+function mfIsProxyHost(h){ return window.MFProxyUrl.isProxyHost(h); }
+/* ★ v29.26.s4：口径统一到 mf-proxy-url.js（唯一实现），本页保留原函数名的薄别名，调用点零改动 */
+function mfProxyUrl(u){ return window.MFProxyUrl.proxyUrl(u); }
 function mfSetLocalState(msg, cls){
     const el = mfEl("localConnState");
     if(!el) return;
@@ -6166,6 +6589,40 @@ async function mfResolveActiveModel(base){
         }
     }catch(e){}
     return "";
+}
+/* ★ v29.35：探测本机模型真实上下文 n_ctx，供全剧分批编排按真实额度排产。
+   背景：手动页 token 自适应默认把 ctx 当 131072，而用户模型实际可能只有 64K/32K，
+   分批器按 128K 给每批素材额度 → 单批请求超模型上下文 → 400 上下文超限。
+   这里异步读 llama.cpp /props 的 default_generation_settings.n_ctx（也兼容 total_slots
+   与顶层 n_ctx），缓存到 localStorage；同步的 mfBatchConfig 只读缓存，不改其同步签名。
+   失败一律静默、不动缓存、不阻断任何流程。 */
+const STORAGE_KEY_DETECTED_CTX = "mf_detected_ctx";
+async function mfDetectCtx(base){
+    try{
+        if(computeMode !== "local") return 0;
+        const hdr = mfLocalModelAuth();
+        const root = mfApiRootBase(base || mfCurrentBase());
+        if(!root) return 0;
+        for(const path of ["/props", "/health"]){
+            try{
+                const r = await fetch(mfProxyUrl(root + path), { cache:"no-store", headers:hdr });
+                if(!r.ok) continue;
+                const j = await r.json();
+                let n = 0;
+                if(j && j.default_generation_settings && j.default_generation_settings.n_ctx) n = j.default_generation_settings.n_ctx;
+                else if(j && typeof j.n_ctx === "number") n = j.n_ctx;
+                else if(j && Array.isArray(j.total_slots) && j.total_slots[0] && j.total_slots[0].n_ctx) n = j.total_slots[0].n_ctx;
+                n = Number(n);
+                if(n >= 8192 && n <= 1048576){
+                    safeStorage.set(STORAGE_KEY_DETECTED_CTX, String(Math.floor(n)));
+                    window.mfDetectedCtx = Math.floor(n);
+                    append("ℹ️ 已探测到本机模型上下文 " + Math.floor(n) + " token，全剧分批按此额度排产。", "tip");
+                    return Math.floor(n);
+                }
+            }catch(e){ /* 单个探测路径失败，试下一个 */ }
+        }
+    }catch(e){ /* 探测整体失败：静默返回 0，分批退回原 ctx 取值，不阻断 */ }
+    return 0;
 }
 /* 仅当首选地址在网络层连不上时（HTTPS 主站的私有网络拦截、软件刚重启、端口变了）才会用到：
    按已探测到的其它本机服务 + 常见端口依次补试，选中能正常返回的那个。
@@ -6394,15 +6851,11 @@ function mfApplyLocalChoice(choice){
     const bridgeDefault = String(choice.defaultModel || "").trim();
     if(bridgeDefault && inpLocalModel){
         if(inpLocalModel.value.trim() !== bridgeDefault){
-            inpLocalModel.value = bridgeDefault;
-            localModelName = bridgeDefault;
-            safeStorage.set("manflows_local_model", bridgeDefault);
+            mfSetLocalModel(bridgeDefault);
             mfSetLocalState("✓ 已接通 · 模型已自动校正为 " + bridgeDefault, "ok");
         }
     } else if(choice.model && inpLocalModel && !inpLocalModel.value.trim()){
-        inpLocalModel.value = choice.model;
-        localModelName = choice.model;
-        safeStorage.set("manflows_local_model", choice.model);
+        mfSetLocalModel(choice.model);
     }
 }
 async function mfDetectLocal({ quiet=false } = {}){
@@ -7776,7 +8229,11 @@ async function sendMessage(autoSourceText) {
     const fixEp = (mfFixEpisodeTarget > 0 && currentSkillKey === "a") ? mfFixEpisodeTarget : 0;
     const isFixEpisode = fixEp > 0;
     mfFixEpisodeTarget = 0;
-    /* 换线重写（复读确认③）：立即消费全局计划，避免重入/自动续写重复触发 */
+    /* ★ 半截句①「重写这一集+续写」：本轮是重写替换，但补完後に放行自动续写（不同于普通补完即停）。
+       立即消费到局部变量，完成回调据此跳过"已停下"分支并启动下一批。 */
+    const qualityFixContinue = isFixEpisode && mfQualityFixContinue;
+    mfQualityFixContinue = false;
+    /* 换线重写（复读确认①，推荐项）：立即消费全局计划，避免重入/自动续写重复触发 */
     /* 换线计划按「已加载任意剧本类技能」生效：不再硬限 key === "a"，
        自定义导入的剧本技能（key === "custom"）同样能执行换线重写。 */
     const rewindPlan = (mfRewindPlan && currentSkillKey) ? mfRewindPlan : null;
@@ -7857,9 +8314,25 @@ async function sendMessage(autoSourceText) {
             mfScriptGoal = { from:g.from, total:g.total, batch:MF_CONTINUE_BATCH, rounds:0 };
         }
     }
+    /* ★ v29.35 全剧分批编排前，确保已拿到本机模型真实上下文：
+       后台探测（initUI 末尾）通常已完成；这里对"本机 + 大素材 + 还没探测过"的竞态兜底，
+       同步等一次探测再排产，避免第一批按 128K 高估额度撞 64K 上限。失败静默、不阻断。 */
+    if(computeMode === "local" && fileStore.length && !window.mfDetectedCtx
+       && typeof mfDetectCtx === "function" && !mfBatchActiveForSend()){
+        try{ await mfDetectCtx(mfCurrentBase()); }catch(e){ /* 探测失败不阻断分批，退回原 ctx */ }
+    }
     const attachedFiles = fileStore.filter(x => x.checked);
+    /* ★ v29.29 全剧分批编排（手动/自动化共用，详见 mf-batch.js）：
+       附加剧本过大且当前是美术/分镜技能时，先按机械台账编排批次，之后每轮只注入本批素材。
+       这一步同时解开「输入墙（全剧稿塞进单次请求）」与「输出墙（单次装不下全剧资产）」。 */
+    if(typeof mfBatchAutoBegin === "function") mfBatchAutoBegin(attachedFiles, isDailyChat);
+    const mfBatchOn = !!(window.mfBatch && window.mfBatch.active() && window.mfBatch.current());
     let combinedContent = "";
-    if (attachedFiles.length > 0) {
+    if (mfBatchOn) {
+        combinedContent += (isDailyChat ? "【附加文件】\n" : "【附加剧本素材】\n")
+            + "--- 文件：" + (attachedFiles[0] ? attachedFiles[0].name : "全剧剧本") + "（本批切片） ---\n"
+            + window.mfBatch.materialFor() + "\n\n";
+    } else if (attachedFiles.length > 0) {
         combinedContent += isDailyChat ? "【附加文件】\n" : "【附加剧本素材】\n";
         for (const f of attachedFiles) {
             combinedContent += `--- 文件：${f.name} ---\n${f.content}\n\n`;
@@ -7874,7 +8347,7 @@ async function sendMessage(autoSourceText) {
         /* ★ 单集补完替换：专用强指令 + 按集号定位的半截稿上文；
            不走 scriptEpisodeDirective 的"默认只写第1集/重出大纲"那套，也不走修改基准。
            上下文（buildFixEpisodeContext）在下方 autoSourceText 段注入。 */
-        combinedContent += (combinedContent ? "\n\n" : "") + mfFixEpisodeDirective(fixEp);
+        combinedContent += (combinedContent ? "\n\n" : "") + mfFixEpisodeDirective(fixEp, qualityFixContinue);
     } else if (isRewind) {
         /* ★ 换线重写：专用强指令 + 剔除重复旧稿的定向上下文；
            不走 scriptEpisodeDirective 的"默认只写第1集/重出大纲"，也不走修改基准。 */
@@ -7918,14 +8391,19 @@ async function sendMessage(autoSourceText) {
             }
         }
     } else if (currentSkillKey === "b" || currentSkillKey === "d") {
-        const epReq = parseScriptEpisodeRequest(userCmd);
-        combinedContent += (combinedContent ? "\n\n" : "") + storyboardEpisodeDirective(epReq);
+        if(!mfBatchOn){
+            const epReq = parseScriptEpisodeRequest(userCmd);
+            combinedContent += (combinedContent ? "\n\n" : "") + storyboardEpisodeDirective(epReq);
+        }
         /* 每组主体定义 / 素材清单完整性：无条件追加，与集数无关，防止「同上一组」导致单独复制的提示词残缺 */
         combinedContent += "\n\n" + storyboardIntegrityDirective(currentSkillKey);
     } else if (IMAGE_SKILL_KEYS.includes(currentSkillKey)) {
-        /* 全剧资产覆盖：无条件追加，与是否带图/预选画风无关，防止漏资产 */
-        combinedContent += (combinedContent ? "\n\n" : "") + assetCoverageDirective(currentSkillKey);
+        /* 全剧资产覆盖：分批编排时由批次指令接管（本批清单即唯一对照源），
+           避免"逐字通读全剧 / 一次性交付完整提示词"与分批口径打架。 */
+        if(!mfBatchOn) combinedContent += (combinedContent ? "\n\n" : "") + assetCoverageDirective(currentSkillKey);
     }
+    /* ★ v29.29：批次指令放在所有强指令之后，明确本批范围与接力口径 */
+    if (mfBatchOn) combinedContent += (combinedContent ? "\n\n" : "") + window.mfBatch.directive();
     /* 画幅锁定强指令：只对剧本(a)与生视频(b/d)注入，美术(c/e)不注入（美术按资产类型固定规格，不受画幅牵制） */
     if (aspectNeedsInject(currentSkillKey)) {
         const aspectTxt = aspectDirective();
@@ -8133,8 +8611,7 @@ async function sendMessage(autoSourceText) {
             const real = await mfResolveActiveModel(mfCurrentBase());
             if(real){
                 if(inpLocalModel && inpLocalModel.value.trim() !== real){
-                    inpLocalModel.value = real; localModelName = real;
-                    safeStorage.set("manflows_local_model", real);
+                    mfSetLocalModel(real);
                 }
             }
             // 视觉能力：桥接 /health 会带 vision 字段；直连上游没有就保持 null（走模型名兜底）
@@ -8195,11 +8672,26 @@ async function sendMessage(autoSourceText) {
        三种算力共用这一段：本机/第三方API/漫流算力都是 OpenAI 兼容 max_tokens，
        给自动化单次生成设一个有界上限，跑完自然停，防止 Strata 断连不停时无限占用。
        不改请求发给谁、不改地址/Key，只追加这一个标准字段。 */
-    if(typeof window.mfComputeBudget==="function"){
+    if(typeof window.mfComputeBudget==="function" || (window.mfBatch && window.mfBatch.active())){
         try{
-            var _autoBudget = window.mfComputeBudget();
-            if(_autoBudget > 0) bodyObj.max_tokens = _autoBudget;
-        }catch(e){}
+            var _autoBudget = 0, _src = "";
+            /* ★ v29.29：分批编排时优先用「本批动态预算」= min(全局预算, n_ctx−本批prompt−余量)，
+               两侧都不越界；没有批次计划时退回原来的自动化单次有界预算。 */
+            var _bcur = (window.mfBatch && window.mfBatch.active()) ? window.mfBatch.current() : null;
+            if(_bcur && _bcur.maxTokens > 0){ _autoBudget = _bcur.maxTokens; _src = "分批第" + _bcur.i + "批动态预算"; }
+            if(typeof window.mfComputeBudget==="function"){
+                var _g = Number(window.mfComputeBudget());
+                if(_g > 0){ _autoBudget = _autoBudget > 0 ? Math.min(_autoBudget, _g) : _g; _src += (_src ? " + " : "") + "自动化上限"; }
+            }
+            if(_autoBudget > 0){
+                bodyObj.max_tokens = _autoBudget;
+                if(!window.__mfBudgetShown){
+                    window.__mfBudgetShown = true;
+                    try{ append("⚙️ 自动化输出预算已接管：" + _autoBudget + " token（" + _src
+                        + "）。本机「自适应 / 输出 token 上限」在自动化网页不生效；全剧规模由分批编排承担，不再靠放大单次上限。", "tip"); }catch(e){ /* v29.29: 提示区不可用时仍照常下发预算 */ }
+                }
+            }
+        }catch(e){ /* v29.29: 预算计算异常时保留 bodyObj 原有 max_tokens，不阻断请求 */ }
     }
     try {
         const mfPost = (url, body) => fetch(mfProxyUrl(url), {
@@ -8234,11 +8726,21 @@ async function sendMessage(autoSourceText) {
         /* ⓪ 上下文超限（换小上下文模型时最常见）：必须优先识别，并直接给出可操作提示。
              关键：这段要放在 thinking 降级之前——否则任何 400（含 context 超限）都会被
              误判成"不接受 thinking 参数"，误导用户（换 MoE 模型后真实原因是 n_ctx 太小）。 */
-        const isCtxOverflow = !!errText && /exceed_context_size_error|exceeds\s+the\s+available\s+context|context\s+(?:size|length|window)|n_ctx|too\s+long|maximum\s+context/i.test(errText);
+        /* ★ v29.35：兼容两类错误体。① llama.cpp 原生 exceed_context_size_error /
+           n_prompt_tokens / n_ctx；② OpenAI 兼容 API 的 context_length_exceeded /
+           "maximum context length is N tokens" / "your messages resulted in N tokens"。
+           两类都归入上下文超限，token 数字尽力提取，提取不到继续用 ?，绝不误判成 thinking 问题。 */
+        const isCtxOverflow = !!errText && /exceed_context_size_error|exceeds\s+the\s+available\s+context|context[_\s-]?(?:size|length|window)|n_ctx|too\s+long|maximum\s+context|context_length_exceeded|maximum\s+context\s+length|messages\s+resulted\s+in\s+\d+\s+tokens|reduce\s+the\s+length\s+of|prompt\s+is\s+too\s+long/i.test(errText);
         if(!response.ok && response.status === 400 && isCtxOverflow){
-            const pt  = (errText.match(/n_prompt_tokens"\s*:\s*(\d+)/)||[])[1];
-            const nc  = (errText.match(/n_ctx"\s*:\s*(\d+)/)||[])[1];
-            const req = (errText.match(/request\s*\((\d+)\s*tokens\)/i)||[])[1] || pt;
+            const pt  = (errText.match(/n_prompt_tokens"\s*:\s*(\d+)/)||[])[1]
+                     || (errText.match(/prompt_tokens"\s*:\s*(\d+)/)||[])[1]
+                     || (errText.match(/messages\s+resulted\s+in\s+(\d+)\s+tokens/i)||[])[1]
+                     || (errText.match(/request\s*\((\d+)\s*tokens\)/i)||[])[1];
+            const nc  = (errText.match(/n_ctx"\s*:\s*(\d+)/)||[])[1]
+                     || (errText.match(/maximum\s+context\s+(?:length\s+)?(?:is\s+)?(\d+)\s*tokens/i)||[])[1]
+                     || (errText.match(/context_length"\s*:\s*(\d+)/)||[])[1]
+                     || (errText.match(/n_ctx\s*[:=]\s*(\d+)/i)||[])[1];
+            const req = pt;
             append("❌ 上下文超限：本次请求约 " + (req||"?") + " tokens，超过模型上下文 " + (nc||"?") + " tokens。", "err");
             /* 剧本多集任务：自动降级重试——把每批集数减半、用精简上文继续，避免就此彻底停下。
                前提：确实有"写满N集"的目标锚点，且正文还没写满（还有缺口）。 */
@@ -8265,9 +8767,7 @@ async function sendMessage(autoSourceText) {
             let fixed = "";
             try{ fixed = await mfResolveActiveModel(mfCurrentBase()); }catch(e){}
             if(fixed){
-                if(inpLocalModel) inpLocalModel.value = fixed;
-                localModelName = fixed;
-                safeStorage.set("manflows_local_model", fixed);
+                mfSetLocalModel(fixed);
                 const retry = Object.assign({}, bodyObj, { model: fixed });
                 append("ℹ️ 旧模型名已失效，已自动校正为 " + fixed + " 并重试", "tip");
                 response = await mfPost(fetchUrl, retry);
@@ -8413,6 +8913,9 @@ async function sendMessage(autoSourceText) {
              旧逻辑因无目标直接跳过检测，正是本次 23 场失控无人拦截的原因。现在只要吐出正文就检测。
              无目标时也拦（loopHold 走"按已写集号算下一批"通道，不依赖 mfScriptGoal 也能定位）。 */
         let loopHold = false;
+        /* ★ 半截句自检暂停标记：命中缺【第N集完】时像查重一样停下、弹三选项确认稿，
+           本轮不自动续写（下方 continued 计算纳入），等用户选 1/2/3。 */
+        let qualityHold = false;
         if(completedNormally && !interruptedDraft && currentSkillKey === "a"
            && !onlyReasoning && fullAiText && fullAiText.trim()){
             let det = null;
@@ -8432,15 +8935,25 @@ async function sendMessage(autoSourceText) {
             if(loopHit){
                 mfAutoContinue = null; mfOfferLoopHold(det); loopHold = true;
             }else{
-                /* ★ 机械兜底：集尾标记缺失 / 单集场次严重超标，只提醒不阻断、不改内容。
-                   让用户第一时间看到"这一集没写完或场次爆了"，可据此要求续写补完或重写，而不是静默交付。 */
+                /* ★ 机械兜底：集尾标记缺失 → 像查重一样暂停、弹三选项确认稿（不再"只报警、停几秒就自动往下写"）。
+                   单集场次严重超标仍只提醒不阻断（保持旧行为，不占用用户决策）。 */
                 try{
                     const q = mfCheckScriptQuality(fullAiText);
                     if(!q.ok){
-                        const parts = [];
-                        if(q.missingEnd.length) parts.push("第 "+q.missingEnd.join("、")+" 集缺少【第N集完】收尾（可能半句截断）");
-                        if(q.sceneOverflow.length) parts.push(q.sceneOverflow.map(x=>"第 "+x.ep+" 集 "+x.count+" 场（"+x.sec+" 秒，建议不超过 "+x.max+" 场）").join("；"));
-                        if(parts.length) append("⚠️ 交付自检提醒："+parts.join("；")+"。可在指令框说明要补完或重写该集。", "err");
+                        if(q.missingEnd.length){
+                            const writtenSet = collectWrittenEpisodeSet();
+                            const wMax = writtenSet.size ? Math.max.apply(null, Array.from(writtenSet)) : 0;
+                            const gm = mfScriptGoal || {};
+                            const goal = gm.total ? gm : null;
+                            const rng = goal ? nextContinuationRange(goal, writtenSet) : null;
+                            mfAutoContinue = null;
+                            mfOfferQualityHold(q, wMax, gm.total || 0, rng);
+                            qualityHold = true;
+                        }
+                        if(q.sceneOverflow.length){
+                            const parts = q.sceneOverflow.map(x=>"第 "+x.ep+" 集 "+x.count+" 场（"+x.sec+" 秒，建议不超过 "+x.max+" 场）");
+                            append("⚠️ 交付自检提醒："+parts.join("；")+"。可在指令框说明要补完或重写该集。", "err");
+                        }
                     }
                 }catch(e){}
             }
@@ -8456,13 +8969,13 @@ async function sendMessage(autoSourceText) {
            网络/刷新中断的断点续写没置标记，行为完全不变（照旧自动接下一批）。 */
         const holdAfterResume = isResuming && mfResumeHoldAfter && completedNormally && !interruptedDraft;
         if(holdAfterResume) mfResumeHoldAfter = false;
-        /* ★ 单集补完替换：补完即停，绝不自动续写后续集（用户要的就是"只补这一集"）。 */
-        const holdAfterFix = isFixEpisode && completedNormally && !interruptedDraft;
+        /* ★ 单集补完替换：普通"只补这一集"补完即停；但半截句①「重写+续写」放行续写。 */
+        const holdAfterFix = isFixEpisode && completedNormally && !interruptedDraft && !qualityFixContinue;
         /* ★ 换线重写：写完这几集即停，不自动续写后续集；上方复读检测照旧闭环再查一遍。 */
         const holdAfterRewind = isRewind && completedNormally && !interruptedDraft;
         /* 阶段轮：用户只要前期阶段（总纲/大纲/设定/分集大纲），产出即停，绝不跨阶段自动写正文 */
         const holdAfterStages = !!stagePrepOnly;
-        let continued = (loopHold || holdAfterResume || holdAfterFix || holdAfterRewind || holdAfterStages) ? false : maybeAutoContinue(
+        let continued = (loopHold || qualityHold || holdAfterResume || holdAfterFix || holdAfterRewind || holdAfterStages) ? false : maybeAutoContinue(
             (completedNormally || degradeContinue) && !interruptedDraft && !onlyReasoning
         );
         if(holdAfterStages){
@@ -8476,7 +8989,9 @@ async function sendMessage(autoSourceText) {
             append("⏸ 半截集已补完，已停下。要继续写后面的集，请在指令框明确写出（如「继续写第45集」）再点开始。", "tip");
         }
         if(isFixEpisode){
-            mfAutoContinue = null;
+            /* ★ 半截句①「重写+续写」：保留上方 continued 刚启动的续写锚点，不清 mfAutoContinue。
+               普通"只补这一集"仍清空、停下。 */
+            if(!qualityFixContinue) mfAutoContinue = null;
             if(completedNormally && !interruptedDraft){
                 /* 给含该集半截稿的旧 AI 消息打「已替换」标记（伪元素，不进 innerText、不污染产物）。
                    跳过本轮新建的消息；只标最后一次出现该集的那条，避免误标早期大纲。 */
@@ -8493,7 +9008,11 @@ async function sendMessage(autoSourceText) {
                         }
                     }
                 }catch(e){}
-                append("✅ 第 "+fixEp+" 集已补完并替换（合并下载时以新稿为准）。已停下，不自动写后续集。", "tip");
+                if(qualityFixContinue){
+                    append("✅ 第 "+fixEp+" 集已重写并替换（合并下载以新稿为准），继续写后面的集…", "tip");
+                }else{
+                    append("✅ 第 "+fixEp+" 集已补完并替换（合并下载时以新稿为准）。已停下，不自动写后续集。", "tip");
+                }
             }
         }
         if(isRewind){
@@ -8861,12 +9380,24 @@ function initUI(){
         /* ★ 换线重写是明确的高级指令，任何对话状态下都优先识别：
            上传剧本「检测复读」的报告里第②条建议就靠它落地。旧逻辑只在 loopHold 确认分支里认，
            纯检测场景（不设确认态）下用户写完「从第N集换线重写」会被当普通指令吞掉、
-           失去"旧稿不喂给模型"的保护。这里提前拦下，下面各确认分支的 rewind 代码随之移除。 */
+           失去"旧稿不喂给模型"的保护。这里提前拦下，下面各确认分支的 rewind 代码随之移除。
+           ★例外（确认态优先）：当前是「半截句自检」(qualityHold) 三选项确认时，整块让位给下面的
+           qualityHold 分支——那套选项里的「1」= 「① 重写这一集 + 继续写后面集」，与
+           「1 = 换线重写」语义冲突，旧代码无条件抢先 return 会把用户永久卡在这个弹窗。 */
         const rwTyped = mfInputVal().trim();
-        if(rwTyped){
-            const rwDet = (mfClarifyPending && mfClarifyPending.loopHold && mfClarifyPending.loopDet)
-                ? mfClarifyPending.loopDet : (mfLastUploadLoopDet || null);
-            const rw = mfParseRewind(rwTyped, rwDet);
+        const rwQHold = !!(mfClarifyPending && mfClarifyPending.qualityHold);
+        const rwLoopHold = !!(mfClarifyPending && mfClarifyPending.loopHold);
+        /* 「1」只在复读确认态、或纯检测且有上传证据时才承载换线语义；resume/qualityHold 态不算。 */
+        const rwAllowOpt1 = rwLoopHold || (!mfClarifyPending && !!mfLastUploadLoopDet);
+        if(rwTyped && !rwQHold){
+            /* 起点证据按确认态类型取：复读证据 occurrences / 半截句集号 missingEnd / 上传检测缓存。
+               qualityHold 分支本就让位不会走到这里，保留它是为将来新增入口兜底，避免再误报「证据失效」。 */
+            const rwDet = (rwLoopHold && mfClarifyPending.loopDet)
+                ? mfClarifyPending.loopDet
+                : (mfClarifyPending && mfClarifyPending.qualityHold && mfClarifyPending.qualityDet)
+                    ? { missingEnd: (mfClarifyPending.qualityDet.missingEnd || []).slice() }
+                    : (mfLastUploadLoopDet || null);
+            const rw = mfParseRewind(rwTyped, rwDet, rwAllowOpt1);
             if(rw){
                 if(!currentSkillKey){
                     mfEchoSubmittedCommand(rwTyped);   /* 指令已送出：回显到吐字窗口并清空指令框 */
@@ -8887,10 +9418,12 @@ function initUI(){
             /* ★失败不让步：识别到换线意图，却因证据失效算不出起点（如加载技能清了确认态、
                刷新后快照丢失）。此时若静默放过，会被 mfAutoContinue 当成普通续写从第 95 集写起，
                正是用户遇到的 bug。明确提示并停住，保留原文让用户带集号重写，绝不降级成续写。 */
-            if(mfHasRewindIntent(rwTyped)){
+            if(mfHasRewindIntent(rwTyped, rwAllowOpt1)){
                 mfEchoSubmittedCommand(rwTyped);   /* 指令已送出：回显到吐字窗口并清空指令框 */
-                append("⚠️ 识别到换线重写，但当前找不到重复集的起点（证据可能在加载技能 / 刷新时失效）。"
-                     + "请在指令框写明集号，例如「从第56集换线重写」，再点开始；本次不会按续写处理。", "err");
+                append("⚠️ 识别到换线重写，但没能确定起点集（没有可用的检测证据，或指令里没写集号）。"
+                     + "请在指令框写明集号，例如「从第56集换线重写」，再点开始；"
+                     + "若当前是「交付自检：第N集没写完」的确认，请留空直接点开始按①重写，或写「1」「2」「3」选择。"
+                     + "本次不会按续写处理。", "err");
                 return;   /* 绝不走续写；原文已回显到吐字窗口，用户可照提示补集号重写 */
             }
         }
@@ -8931,14 +9464,14 @@ function initUI(){
             if(p.loopHold){
                 mfClarifyPending = null;
                 const typed = mfInputVal().trim();
-                /* ★ ③ 换线重写（「3」/「从第N集换线重写…」）已在发送入口通用拦截，
-                   此处只剩 1/2 与自由处理意见，不再重复判定。 */
-                /* #12：把纯选项 1/2 与"自由处理意见"区分开——
-                   1=有意重复（照常续写，不带防复读指令）；2=确实卡住（带防复读指令）；
-                   只有其它文字才是用户处理意见原文。旧代码只排除"1"，导致输入"2"被当作
-                   "【用户处理意见】2"原样注入模型，既无意义又干扰。 */
-                const isIntentional = /^[1１①一]$/.test(typed);
-                const isStuck = /^[2２②二]$/.test(typed);
+                /* ★ ① 换线重写（「1」/「从第N集换线重写…」）已在发送入口通用拦截，
+                   此处只剩 2/3 与自由处理意见，不再重复判定。 */
+                /* #12：把纯选项 2/3 与"自由处理意见"区分开——
+                   2=有意重复（照常续写，不带防复读指令）；3=确实卡住（带防复读指令）；
+                   编号调整：换线重写升为推荐项①，原①有意重复→②、原②卡住→③。
+                   只有其它文字才是用户处理意见原文，避免把纯数字当意见注入模型。 */
+                const isIntentional = /^[2２②二]$/.test(typed);
+                const isStuck = /^[3３③三]$/.test(typed);
                 let note = "";
                 if(!mfAlignIsConfirm(typed) && typed && !isIntentional && !isStuck){
                     note = typed;   /* 真正的处理意见（如"从第N集换条线重写"） */
@@ -8962,6 +9495,61 @@ function initUI(){
                 }catch(e){
                     append("⚠️ 续写启动失败，请在指令框写「继续写第" + (collectWrittenEpisodeSet().size+1) + "集」再点开始。", "err");
                 }
+                return;
+            }
+            if(p.qualityHold){
+                /* ★ 半截句确认稿三选项：都要"处理完这一集后继续写后面集"，区别只在怎么处理这一集。
+                   留空/确认词 = 选项①（推荐，重写）；纯数字按 1/2/3，其它文字按用户意见并入①。 */
+                mfClarifyPending = null;
+                const typed = mfInputVal().trim();
+                const q = p.qualityDet || {};
+                const eps = (q.missingEnd || []).slice().sort((a,b)=>a-b);
+                const ep = eps[0] || 0;
+                let opt = 1;   /* 默认/留空/确认词 = ①重写（推荐） */
+                if(/^[2２②二]$/.test(typed)) opt = 2;
+                else if(/^[3３③三]$/.test(typed)) opt = 3;
+                /* 清干净断点/续写/补完态，按选项重新置位 */
+                mfAutoContinue = null; mfResumeMode = false; mfResumeDom = null;
+                mfResumeUserNote = ""; mfResumeHoldAfter = false; mfFixEpisodeTarget = 0;
+                mfQualityFixContinue = false;
+                if(opt === 3){
+                    /* ③ 跳过半截集：半截稿原样保留，直接从下一个未写集写新内容 */
+                    userInput.value = "";
+                    append("✅ 已确认：跳过第 "+ep+" 集（半截稿保留），接着写后面的集…", "tip");
+                    try{
+                        if(!maybeAutoContinue(true, "")){
+                            append("⚠️ 续写启动失败，请在指令框写「继续写第" + (collectWrittenEpisodeSet().size+1) + "集」再点开始。", "err");
+                        }
+                    }catch(e){
+                        append("⚠️ 续写启动失败，请在指令框写「继续写第" + (collectWrittenEpisodeSet().size+1) + "集」再点开始。", "err");
+                    }
+                    return;
+                }
+                if(!ep){
+                    /* 半截集号丢失（快照损坏等）：退回自动续写，不卡住用户 */
+                    append("⚠️ 没能定位到半截集集号，改为直接从下一集继续写…", "err");
+                    try{ maybeAutoContinue(true, ""); }catch(e){}
+                    return;
+                }
+                if(opt === 2){
+                    /* ② 补完这一集：走断点续写，从半截稿末尾无缝补齐到【第N集完】，补完自动续写后续 */
+                    userInput.value = "";
+                    mfResumeMode = true;
+                    mfResumeDom = lastAiMsg();
+                    append("🛠 已确认：从半截处补完第 "+ep+" 集，补完自动接着写后面的集…", "tip");
+                    try{ sendMessage(buildResumeContext(String(fullAiText || ""))); }
+                    finally{ mfResumeUserNote = ""; }
+                    return;
+                }
+                /* ① 重写这一集（推荐）：推倒半截稿、按大纲重新完整写这一集并替换，补完自动续写后续。
+                   用户在指令框写了自由意见时并入本轮，作为最高优先级附注。 */
+                const note = (typed && !mfAlignIsConfirm(typed) && !/^[1１①一]$/.test(typed)) ? typed : "";
+                userInput.value = "";
+                mfResumeUserNote = note;
+                mfFixEpisodeTarget = ep;
+                mfQualityFixContinue = true;
+                append("🛠 已确认：重写第 "+ep+" 集并替换，写完自动接着写后面的集" + (note ? "（含你的补充意见）" : "") + "…", "tip");
+                sendMessage();
                 return;
             }
             if(p.resume){
@@ -9314,10 +9902,12 @@ function initUI(){
     inpEndpoint.onchange = syncProfileToCurrent;
     inpKey.onchange = syncProfileToCurrent;
     inpModel.onchange = syncProfileToCurrent;
-    inpLocalModel.onchange = ()=>{
-        localModelName = inpLocalModel.value.trim();
-        safeStorage.set("manflows_local_model", localModelName);
-    };
+    inpLocalModel.onchange = ()=>{ mfSetLocalModel(inpLocalModel.value); };
+    const mfManflowInp = document.getElementById("mfManflowModel");
+    if(mfManflowInp){
+        mfManflowInp.value = localModelName;
+        mfManflowInp.onchange = ()=>{ mfSetLocalModel(mfManflowInp.value); };
+    }
     radioManflow.addEventListener("change", saveComputeMode);
     radioLocal.addEventListener("change", saveComputeMode);
     radioApi.addEventListener("change", saveComputeMode);
@@ -9330,6 +9920,9 @@ function initUI(){
     /* 刷新中断的断点续写：检测现场快照里的 generating=true，自动接着半截稿写。
        放在按钮绑定之后、并让出一拍，确保跨页任务不会与本轮续写同时抢发送。 */
     setTimeout(()=>{ try{ maybeResumeInterrupted(); }catch(e){ console.error("断点续写异常：", e); } }, 60);
+    /* ★ v29.35：后台探测本机模型真实上下文，供全剧分批编排按真实额度排产。
+       让出一拍、失败静默，不阻塞任何初始化；用户上传文件/加载技能/写指令的时间足够完成。 */
+    setTimeout(()=>{ try{ mfDetectCtx(mfCurrentBase()); }catch(e){ /* 后台探测失败静默 */ } }, 120);
 }
 
 /* 页面加载后：若上次是"吐字中被刷新打断"，自动用半截稿续写，直到任务完成。
@@ -9355,10 +9948,11 @@ if(document.readyState === "loading"){
     initUI();   // DOM 已就绪：立即绑定，不等一个可能永远不会再触发的事件
 }
 </script>
-<script src="./mf-bridge.js?v=d85d9121ef"></script>
-<script src="./mf-compute-bridge.js?v=6592b26b88"></script>
-<script src="./xh-console-btn.js?v=bd787787db"></script>
-<script src="./xh-voice.js"></script>
-<script src="./mf-stage.js?v=70114a78aa"></script>
+<script src="./mf-bridge.js?v=36e6b8a6f4"></script>
+<script src="./mf-compute-bridge.js?v=2497f32046"></script>
+<script src="./xh-console-btn.js?v=81773b1b6c"></script>
+<script src="./xh-voice.js?v=68afd49c87"></script>
+<script src="./mf-batch.js?v=12e9e18c63"></script>
+<script src="./mf-stage.js?v=c005475d48"></script>
 </body>
 </html>

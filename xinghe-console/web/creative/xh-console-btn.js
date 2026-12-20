@@ -1,26 +1,51 @@
-/* 漫流四工作台通用：悬浮「总控台」入口按钮
- * 默认打开 /control/dashboard（新标签页）；若 URL 带 mfApi 则用其作为总控台根地址，
- * 保证从总控台跳转过来的浏览器能回到同一个后端实例。 */
+/* 漫流四工作台通用：回到「漫流AI自动化总控台」的入口按钮
+ * 1) 顶栏 brand 旁注入显著按钮（与页面现有 nav-btn 同风格）
+ * 2) 左下角保留悬浮按钮兜底（页面无 topbar 时仍可见）
+ * ★ 前端化：总控台已搬到 www.manflows.com/dashboard.html，与三网页同源。
+ *   Origin=www.manflows.com 才能命中 Strata CORS 白名单，自动化才能开始/停止/续写。
+ *   旧地址 manflows.com/control/dashboard 已废弃（跨源→Failed to fetch）。 */
 (function () {
   if (window.__XH_CONSOLE_BTN__) return;
   window.__XH_CONSOLE_BTN__ = true;
 
   function consoleBase() {
     var q = new URLSearchParams(location.search);
-    var mf = q.get("mfBase") || "";
-    if (mf) return mf.replace(/\/+$/, "");
-    var api = q.get("mfApi") || "";
-    if (api) return api.replace(/\/+$/, "") + "/control";
-    /* 三页独立部署在 www.manflows.com，总控台在 manflows.com/control */
-    return location.hostname === "manflows.com" ? location.origin + "/control" : "https://manflows.com/control";
+    /* URL 带 mfConsole（总控台下发的新地址）优先；否则默认前端化总控台 */
+    var c = q.get("mfConsole") || "";
+    if (c) return c.replace(/\/+$/, "");
+    return "https://www.manflows.com";
   }
   function dashboardUrl() {
-    /* ★ v29.23.s3：身份走同源 localStorage，不再拼 ?mfCid=（会进历史/分享链接泄露，
-       且主站总控台早已不读该参数，拼了也无效）。 */
+    /* v1.1 安全：身份走同源 localStorage，不再塞进 URL，避免链接泄露被冒用 */
+    /* CF Pages 把 /dashboard.html 308 重定向到 /dashboard，直接用无扩展名路径 */
     return consoleBase() + "/dashboard";
   }
 
+  function injectTopbar() {
+    if (document.getElementById("xhConsoleTopBtn")) return;
+    /* 三页顶部结构不同：editor/canvas 用 .topbar .brand，创作台用 .header-bar */
+    var brand = document.querySelector(".topbar .brand")
+      || document.querySelector(".header-bar")
+      || document.querySelector(".topbar");
+    if (!brand) return;
+    var a = document.createElement("a");
+    a.id = "xhConsoleTopBtn";
+    a.className = "nav-btn";
+    a.href = dashboardUrl();
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.title = "打开漫流AI自动化总控台（新标签页）：下单、看工位进度、调度与算力配置";
+    a.style.cssText = "display:inline-flex;align-items:center;gap:5px;margin-left:8px;" +
+      "padding:6px 11px;border-radius:7px;text-decoration:none;" +
+      "background:rgba(40,230,205,.13);border:1px solid rgba(40,230,205,.4);" +
+      "color:#9ff3e6;font:600 12px/1 system-ui,-apple-system,sans-serif;white-space:nowrap;";
+    a.innerHTML = '<span style="font-size:13px;line-height:1">▦</span> 总控台';
+    if (brand.nextSibling) brand.parentNode.insertBefore(a, brand.nextSibling);
+    else brand.appendChild(a);
+  }
+
   function ensure() {
+    injectTopbar();
     if (document.getElementById("xhConsoleBtn")) return;
     var css = document.createElement("style");
     css.textContent =

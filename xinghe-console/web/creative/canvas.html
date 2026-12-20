@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>漫流 Manflows - AI 漫剧导演画布</title>
 <link rel="icon" type="image/png" href="./logo.png">
+<script src="./mf-compute-mode.js?v=9a8b2a2c37"></script>
+    <script src="./mf-proxy-url.js?v=30677bdbef"></script>
 <style>
     :root{
         --bg:#0f1117; --card:#171a23; --panel:#1f232e; --border:#242834; --border2:#2f3440;
@@ -445,7 +447,9 @@
                     <label><input type="radio" name="cvComputeMode" value="comfyui"> 本机算力</label>
                     <label><input type="radio" name="cvComputeMode" value="third_party"> 第三方API</label>
                 </div>
-                <div class="hint" id="cvComputeHint">三页算力档位各自独立：本页切档不会改动创作台 / AI 剪辑台，可同时用不同算力并行工作（同一网页的多个标签页仍同步）。本页内部两处联动：本栏 ↔ 生成节点「生成引擎」任意一处切换，另一处立即跟随。切本栏会把当前画布所有生成节点一起改（生成中的不打断）；在生成节点里单独改引擎只改那一个节点，其它节点仍可各自保留，新建生成节点默认跟随本栏。</div>
+                <div class="hint" id="cvComputeHint">三页算力档位各自独立：本页切档不会改动创作台 / AI 剪辑台，可同时用不同算力并行工作（同一网页的多个标签页仍同步）。本页内部两处联动：本栏 ↔ 生成节点「生成引擎」任意一处切换，另一处立即跟随。切本栏会把当前画布所有生成节点一起改（生成中的不打断）；在生成节点里单独改引擎只改这一个节点，其它节点仍可各自保留，新建生成节点默认跟随本栏。</div>
+                <div class="row" id="cvManflowModelRow" style="display:none"><label for="cvManflowModel">模型名（选填 · 漫流算力开放后使用）</label><input type="text" id="cvManflowModel" spellcheck="false" placeholder="与本机算力共用同一份模型名；填过或同步来的会自动记忆"></div>
+                <div class="row" id="cvThirdModelRow" style="display:none"><label for="cvThirdModel">模型名（选填 · 第三方API）</label><input type="text" id="cvThirdModel" spellcheck="false" placeholder="与创作台第三方API共用模型名；填过或同步来的会自动记忆"></div>
                 <div class="row cv-submode-row" id="cvSubModeRow" style="display:none">
                     <label>本机接入方式：</label>
                     <label><input type="radio" name="cvConnectMode" value="local" checked> 本机/局域网</label>
@@ -456,6 +460,7 @@
                     <div class="cv-private-body">
                         <div class="cv-private-row"><label for="cvStrataBase">Strata BaseURL（必填 · 大模型拆分）</label><input type="text" id="cvStrataBase" spellcheck="false" placeholder="https://your-domain.example/strata"></div>
                         <div class="cv-private-row"><label for="cvStrataKey">Strata API Key（选填）</label><input type="password" id="cvStrataKey" spellcheck="false" placeholder="留空则不发送 Authorization 头"></div>
+                        <div class="cv-private-row"><label for="cvPrivateModel">模型名（选填）</label><input type="text" id="cvPrivateModel" spellcheck="false" placeholder="留空 = 服务默认；填 Strata / llama-server 真实加载的模型名"></div>
                         <div class="cv-private-row"><label for="cvComfyBase">ComfyUI BaseURL（必填）</label><input type="text" id="cvComfyBase" spellcheck="false" placeholder="https://your-domain.example/comfyui"></div>
                         <div class="cv-private-row"><label for="cvComfyToken">ComfyUI Access Token（选填）</label><input type="password" id="cvComfyToken" spellcheck="false" placeholder="留空则不发送 Authorization 头"></div>
                         <div class="cv-private-actions"><button class="mini-btn red" id="cvClearPrivateBtn">清空配置</button></div>
@@ -469,7 +474,7 @@
                         <div class="row" style="margin-top:8px"><label>本机大模型（提示词节点自动拆分遇到识别困难时的兜底用）</label></div>
                         <div class="row"><input type="text" id="cvLocalBaseInput" spellcheck="false" placeholder="手动填写本机地址，如 http://127.0.0.1:8080；填好点「自动接通」即保存"></div>
                         <div class="row"><label for="cvLocalModel">模型名（选填 · 留空自动探测 / 用服务默认）</label><input type="text" id="cvLocalModel" spellcheck="false" placeholder="如 qwen3.8-flash / local；填过或同步来的会记忆在本机浏览器"></div>
-                        <div class="row cv-llama-key-row"><label for="cvLlamaKey">Llama-server API Key（选填）</label><input type="password" id="cvLlamaKey" spellcheck="false" placeholder="留空则不携带 Bearer 鉴权头"><button class="mini-btn gray" id="cvClearLlamaBtn" title="清空地址与密钥（不影响已保存的本机地址清单）">清空配置</button></div>
+                        <div class="row cv-llama-key-row"><label for="cvLlamaKey">API Key（选填）</label><input type="password" id="cvLlamaKey" spellcheck="false" placeholder="留空则不携带 Bearer 鉴权头"><button class="mini-btn gray" id="cvClearLlamaBtn" title="清空地址与密钥（不影响已保存的本机地址清单）">清空配置</button></div>
                         <div class="cv-llama-key-hint" style="display:none">服务地址必填；支持局域网 http://192.168.x.x:8080 与 Cloudflare HTTPS 隧道 https://xxx.manflows.com。填入密钥后，本机大模型接口与自动接通检测自动带 Authorization: Bearer 密钥。</div>
                         <div class="row"><button class="mini-btn green" id="localLlmAutoBtn">⚡ 自动接通</button><span class="kv" id="localLlmState">尚未接通</span></div>
                         <div class="row" id="cvLocalPickRow" style="display:none"><select id="cvLocalBaseSelect" style="flex:1;min-width:0" title="已保存的本机地址，选中即切换使用"></select><button class="mini-btn red" id="cvDelLocalBaseBtn" title="从清单里删除当前选中的地址">🗑 删除</button></div>
@@ -827,6 +832,14 @@ function cvSyncComputeUI(){
     if(r) r.checked = true;
     const st = el("cvComputeState");
     if(st) st.textContent = "当前全局：" + (CV_ENGINE_LABEL[e] || e);
+    /* v29.10：漫流/第三方API 模式各显示自己的模型名框，四个框镜像同一份值 */
+    const mfRow=el("cvManflowModelRow"), thRow=el("cvThirdModelRow");
+    if(mfRow) mfRow.style.display=(e==="manflow")?"flex":"none";
+    if(thRow) thRow.style.display=(e==="third_party")?"flex":"none";
+    const cur=String(safeStorage.get(CV_KEY_LOCAL_MODEL)||"");
+    const mfInp=el("cvManflowModel"), thInp=el("cvThirdModel");
+    if(mfInp && mfInp.value!==cur) mfInp.value=cur;
+    if(thInp && thInp.value!==cur) thInp.value=cur;
     cvApplyPrivateUI();
 }
 function cvBroadcastMode(mode){
@@ -3304,6 +3317,15 @@ function cvEnsurePrivateReady(kind){
     try{ setStatus(label+"为空，请求已阻止","err"); }catch(e){}
     return false;
 }
+/* v29.10：模型名统一赋值——本机/私有/漫流/第三方API 四个框共用 manflows_local_model，
+   任一框改动都写回同一份并镜像到其它框，保证切模式与「立即同步」后一致。 */
+function cvSetLocalModel(v){
+    const s=String(v==null?"":v).trim();
+    try{ safeStorage.set(CV_KEY_LOCAL_MODEL,s); }catch(e){}
+    ["cvLocalModel","cvPrivateModel","cvManflowModel","cvThirdModel"].forEach(function(id){
+        const n=el(id); if(n && n.value!==s) n.value=s;
+    });
+}
 function cvApplyPrivateUI(){
     const row=el("cvSubModeRow"), box=el("cvPrivateTools");
     const visible=(cvGlobalEngine()==="comfyui");
@@ -3311,6 +3333,8 @@ function cvApplyPrivateUI(){
     if(box) box.style.display=visible?"block":"none";
     const cfg=cvLoadPrivateCfg();
     document.querySelectorAll('input[name="cvConnectMode"]').forEach(r=>{ r.checked=(r.value===cfg.mode); });
+    const pm=el("cvPrivateModel");
+    if(pm) pm.value=String(safeStorage.get(CV_KEY_LOCAL_MODEL)||"");   /* 与共用模型名镜像 */
     const fields={cvStrataBase:cfg.strataBase,cvStrataKey:cfg.strataKey,cvComfyBase:cfg.comfyBase,cvComfyToken:cfg.comfyToken};
     const unlocked=(cfg.mode==="private");   /* 仅私有模式解锁四个输入框 */
     Object.keys(fields).forEach(id=>{ const n=el(id); if(!n) return; n.disabled=!unlocked; if(n.value!==fields[id]) n.value=fields[id]; });
@@ -3325,6 +3349,8 @@ function cvBindPrivateUI(){
             setStatus("本机接入方式已切换为「"+(r.value==="private"?"私有算力通外网":"本机/局域网")+"」，立即生效","ok");
         });
     });
+    const pmEl=el("cvPrivateModel");
+    if(pmEl) pmEl.addEventListener("input",()=>{ cvSetLocalModel(pmEl.value); });
     const fieldMap={cvStrataBase:"strataBase",cvStrataKey:"strataKey",cvComfyBase:"comfyBase",cvComfyToken:"comfyToken"};
     Object.keys(fieldMap).forEach(id=>{
         const node=el(id); if(!node) return;
@@ -3669,22 +3695,10 @@ function llmChatUrl(ep){
 /* 算力地址按类型自动分流，绕开浏览器跨域（不再维护云商白名单）。
    本机/局域网/IP/localhost/内网域名 → 直连（本机 LLM、ComfyUI 生图、局域网扫描、资产库、data:URL 零影响）；
    任意公网域名（云商、自建域名、Cloudflare 隧道、ngrok 等）→ 走同源代理。后端用同一套 SSRF 黑名单口径。 */
-function cvIsProxyHost(h){
-    h = String(h||"").toLowerCase().replace(/^\[|\]$/g,"").replace(/\.$/,"");
-    if(!h) return false;
-    if(/^\d+\.\d+\.\d+\.\d+$/.test(h) || h.includes(":")) return false;
-    if(h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return false;
-    return true;
-}
-function cvProxyUrl(u){
-    const s = String(u || "");
-    if(/^(data:|blob:|javascript:|\/)/i.test(s)) return s;
-    try{
-        const h = new URL(s, location.href).hostname;
-        if(cvIsProxyHost(h)) return "/api/llm-proxy?target=" + encodeURIComponent(s);
-    }catch(e){}
-    return s;
-}
+/* ★ v29.26.s4：口径统一到 mf-proxy-url.js（唯一实现），本页保留原函数名的薄别名，调用点零改动 */
+function cvIsProxyHost(h){ return window.MFProxyUrl.isProxyHost(h); }
+/* ★ v29.26.s4：口径统一到 mf-proxy-url.js（唯一实现），本页保留原函数名的薄别名，调用点零改动 */
+function cvProxyUrl(u){ return window.MFProxyUrl.proxyUrl(u); }
 /* 「多条图片提示词分拆」的大模型兜底：只负责在原文里给每条提示词补 ▌ 标记，绝不改写正文。
    以前的剧本文/15 秒分镜规则会把 7 个人物合并成 1 个「人物」大块，这里必须按条切。 */
 const SPLIT_SYSTEM_PROMPT=[
@@ -7454,8 +7468,11 @@ async function initUI(){
         const cvModelInp=el("cvLocalModel");
         if(cvModelInp){
             cvModelInp.value=String(safeStorage.get(CV_KEY_LOCAL_MODEL)||"");
-            cvModelInp.addEventListener("input",()=>{ safeStorage.set(CV_KEY_LOCAL_MODEL,cvModelInp.value.trim()); });
+            cvModelInp.addEventListener("input",()=>{ cvSetLocalModel(cvModelInp.value); });
         }
+        ["cvManflowModel","cvThirdModel"].forEach(function(id){
+            const n=el(id); if(n) n.addEventListener("input",()=>{ cvSetLocalModel(n.value); });
+        });
         if(cvBaseInp){
             if(cvSaved) cvBaseInp.value=cvSaved;
             cvBaseInp.addEventListener("change",()=>{
@@ -7512,7 +7529,8 @@ async function initUI(){
             try{
                 const b=cvNormBase(safeStorage.get(CV_KEY_LOCAL_BASE));
                 const bin=el("cvLocalBaseInput"); if(b&&bin) bin.value=b;
-                const min=el("cvLocalModel"); if(min) min.value=String(safeStorage.get(CV_KEY_LOCAL_MODEL)||"");
+                const mdl=String(safeStorage.get(CV_KEY_LOCAL_MODEL)||"");
+                cvSetLocalModel(mdl);   /* v29.10：同步时本机/私有/漫流/第三方API 四个框一起更新 */
                 renderApiInfo(); refreshOpenModelSelects(); refreshOpenWfSelects();
                 cvRenderBaseList(b); cvScanLocal(false);
             }catch(e){}
@@ -7540,10 +7558,10 @@ window.addEventListener("mf-canvas-history-changed",function(){
     try{ loadCanvas().then(function(){ if(typeof renderHistory==="function") renderHistory(); }); }catch(e){}
 });
 </script>
-<script src="./mf-bridge.js?v=d85d9121ef"></script>
-<script src="./mf-compute-bridge.js?v=6592b26b88"></script>
-<script src="./xh-console-btn.js?v=bd787787db"></script>
-<script src="./mf-stage.js?v=70114a78aa"></script>
-<script src="./mf-global-ctl.js"></script>
+<script src="./mf-bridge.js?v=36e6b8a6f4"></script>
+<script src="./mf-compute-bridge.js?v=2497f32046"></script>
+<script src="./xh-console-btn.js?v=81773b1b6c"></script>
+<script src="./mf-stage.js?v=c005475d48"></script>
+<script src="./mf-global-ctl.js?v=ccff0b83dd"></script>
 </body>
 </html>

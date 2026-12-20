@@ -38,7 +38,9 @@ H.eq('手工数字版本号残留', numeric.length, 0);
 H.eq('格式不符(10位hex)', badFormat.length, 0);
 H.eq('哈希与文件内容不符', badHash.length, 0);
 H.ok('引用总数 >= 30', refs >= 30);
-H.eq('目标缺失基线=3（归档副本已知缺口）', missing.length, 3);
+/* v29.38 起归档副本三页已与根目录逐字节同步，补齐了 mf-batch.js/mf-proxy-url.js/xh-voice.js 等引用，
+   缺失从 3 降到 1（仅剩 api/dashboard.html 引用 mf-compute-mode.js 的历史缺口，属总控台非编导台）。 */
+H.eq('目标缺失基线=1（归档副本已同步，仅剩 api/dashboard 历史缺口）', missing.length, 1);
 if (numeric.length || badFormat.length || badHash.length) {
   console.log('  详情:', numeric, badFormat, badHash);
 }

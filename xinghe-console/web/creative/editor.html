@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>漫流 Manflows - AI 剪辑台</title>
 <link rel="icon" type="image/png" href="./logo.png">
+<script src="./mf-compute-mode.js?v=9a8b2a2c37"></script>
+    <script src="./mf-proxy-url.js?v=30677bdbef"></script>
 <style>
 :root{
     --bg:#0f1117; --card:#171a23; --panel:#1f232e; --border:#242834; --border2:#2f3440;
@@ -847,6 +849,7 @@ body.resizing,body.resizing *{user-select:none!important;cursor:inherit!importan
                         <div class="ed-private-body">
                             <div class="ed-private-row"><label for="edStrataBase">Strata BaseURL（必填 · 大模型接口）</label><input type="text" id="edStrataBase" spellcheck="false" placeholder="https://your-domain.example/strata"></div>
                             <div class="ed-private-row"><label for="edStrataKey">Strata API Key（选填）</label><input type="password" id="edStrataKey" spellcheck="false" placeholder="留空则不发送 Authorization 头"></div>
+                            <div class="ed-private-row"><label for="edPrivateModel">模型名（选填）</label><input type="text" id="edPrivateModel" spellcheck="false" placeholder="留空 = 服务默认；填 Strata / llama-server 真实加载的模型名"></div>
                             <div class="ed-private-row"><label for="edComfyBase">ComfyUI BaseURL（选填 · 剪辑台不涉及生图）</label><input type="text" id="edComfyBase" spellcheck="false" placeholder="https://your-domain.example/comfyui"></div>
                             <div class="ed-private-row"><label for="edComfyToken">ComfyUI Access Token（选填）</label><input type="password" id="edComfyToken" spellcheck="false" placeholder="留空则不发送 Authorization 头"></div>
                             <div class="ed-private-actions"><button type="button" class="mini-btn red" id="edClearPrivateBtn" title="清空四项配置并回到本机/局域网模式；不影响下方本机地址清单">清空配置</button>
@@ -877,6 +880,8 @@ body.resizing,body.resizing *{user-select:none!important;cursor:inherit!importan
                     </div>
                 </div>
                 <div class="hint" id="edComputeHint" style="display:none"></div>
+                <div class="ed-conn-line" id="edManflowModelRow" style="display:none"><label for="edManflowModel">模型名（选填 · 漫流算力开放后使用）</label><input type="text" id="edManflowModel" spellcheck="false" placeholder="与本机算力共用同一份模型名；填过或同步来的会自动记忆"><span class="ed-btn-spacer" aria-hidden="true"></span></div>
+                <div class="ed-conn-line" id="edThirdModelRow" style="display:none"><label for="edThirdModel">模型名（选填 · 第三方API）</label><input type="text" id="edThirdModel" spellcheck="false" placeholder="与创作台第三方API共用模型名；填过或同步来的会自动记忆"><span class="ed-btn-spacer" aria-hidden="true"></span></div>
                 <div class="svc-dl-row" id="edComputeDlRow"><span>⬇ 下载本机服务（<b>点链接即直接下载</b>，勿用浏览器「另存为网页」；下载后文件名以 .command / .bat 结尾即正确，双击启动）：</span>
                     <a class="svc-dl" href="https://raw.githubusercontent.com/liping19810325-lab/skill-server-index/main/%E5%90%AF%E5%8A%A8%E6%9C%AC%E6%9C%BA%E6%9C%8D%E5%8A%A1.command" download target="_blank" rel="noopener">Mac 版 (.command)</a>
                     <a class="svc-dl" href="https://raw.githubusercontent.com/liping19810325-lab/skill-server-index/main/%E5%90%AF%E5%8A%A8%E6%9C%AC%E6%9C%BA%E6%9C%8D%E5%8A%A1.bat" download target="_blank" rel="noopener">Windows 版 (.bat)</a>
@@ -2375,6 +2380,15 @@ function edLocalModelName(){
     const n=$("edLocalModel"); if(n&&!n.disabled) return n.value.trim();
     return String(safeStorage.get(ED_KEY_LOCAL_MODEL)||"").trim();
 }
+/* v29.10：模型名统一赋值——本机/私有/漫流/第三方API 四个框共用 manflows_local_model，
+   任一框改动都写回同一份并镜像到其它框，保证切模式与「立即同步」后一致。 */
+function edSetLocalModel(v){
+    const s=String(v==null?"":v).trim();
+    try{ safeStorage.set(ED_KEY_LOCAL_MODEL,s); }catch(e){}
+    ["edLocalModel","edPrivateModel","edManflowModel","edThirdModel"].forEach(function(id){
+        const n=$(id); if(n && n.value!==s) n.value=s;
+    });
+}
 function edSetLocalState(msg,ok){
     const box=$("edLocalState"); if(!box) return;
     box.textContent=msg; box.style.color=ok===true?"#a7f3d0":(ok===false?"#fca5a5":"");
@@ -2520,6 +2534,8 @@ function edApplyPrivateUI(){
     if(box) box.style.display=priv?"block":"none";
     if(conn) conn.style.display=priv?"none":"flex";
     document.querySelectorAll('input[name="edConnectMode"]').forEach(r=>{ r.checked=(r.value===cfg.mode); });
+    const pm=$("edPrivateModel");
+    if(pm) pm.value=String(safeStorage.get(ED_KEY_LOCAL_MODEL)||"");   /* 与共用模型名镜像 */
     const fields={edStrataBase:cfg.strataBase,edStrataKey:cfg.strataKey,edComfyBase:cfg.comfyBase,edComfyToken:cfg.comfyToken};
     Object.keys(fields).forEach(id=>{ const n=$(id); if(!n) return; n.value=fields[id]; n.disabled=!priv; });
     const key=$("edLlamaKey"), base=$("edLocalBaseInput"), model=$("edLocalModel");
@@ -2543,9 +2559,23 @@ function edBindLocalUI(){
     }
     if(inpModel){
         inpModel.value=String(safeStorage.get(ED_KEY_LOCAL_MODEL)||"");
-        const save=()=>{ try{ safeStorage.set(ED_KEY_LOCAL_MODEL,inpModel.value.trim()); }catch(e){} };
-        inpModel.addEventListener("input",save); inpModel.addEventListener("change",save);
+        inpModel.addEventListener("input",()=>{ edSetLocalModel(inpModel.value); });
+        inpModel.addEventListener("change",()=>{ edSetLocalModel(inpModel.value); });
     }
+    /* 私有算力区模型名框：与普通模型名框共用 ED_KEY_LOCAL_MODEL，双向同步 */
+    const pmInp=$("edPrivateModel");
+    if(pmInp){
+        pmInp.value=String(safeStorage.get(ED_KEY_LOCAL_MODEL)||"");
+        pmInp.addEventListener("input",()=>{ edSetLocalModel(pmInp.value); });
+        pmInp.addEventListener("change",()=>{ edSetLocalModel(pmInp.value); });
+    }
+    /* v29.10：漫流 / 第三方API 模型名框，同样共用一份值 */
+    ["edManflowModel","edThirdModel"].forEach(function(id){
+        const n=$(id); if(!n) return;
+        n.value=String(safeStorage.get(ED_KEY_LOCAL_MODEL)||"");
+        n.addEventListener("input",()=>{ edSetLocalModel(n.value); });
+        n.addEventListener("change",()=>{ edSetLocalModel(n.value); });
+    });
     const autoBtn=$("edAutoBtn"); if(autoBtn) autoBtn.addEventListener("click",async()=>{ autoBtn.disabled=true; try{ await edAutoConnectLlm(); }finally{ autoBtn.disabled=false; } });
     const clearBtn=$("edClearLocalBtn"); if(clearBtn) clearBtn.addEventListener("click",()=>{
         try{ safeStorage.remove(ED_KEY_LLAMA); safeStorage.remove(ED_KEY_LOCAL_BASE); safeStorage.remove(ED_KEY_LOCAL_MODEL); }catch(e){}
@@ -2584,7 +2614,7 @@ function edBindLocalUI(){
         if(e.key===ED_KEY_LOCAL_BASES||e.key===ED_KEY_LOCAL_BASES_REMOVED){ edRenderBaseList(); return; }
         if(!/^manflows_(local_base|local_model|llama_api_key|private_compute)$/.test(e.key)) return;
         if(e.key===ED_KEY_LLAMA && inpKey) inpKey.value=String(safeStorage.get(ED_KEY_LLAMA)||"");
-        if(e.key===ED_KEY_LOCAL_MODEL && inpModel) inpModel.value=String(safeStorage.get(ED_KEY_LOCAL_MODEL)||"");
+        if(e.key===ED_KEY_LOCAL_MODEL) edSetLocalModel(safeStorage.get(ED_KEY_LOCAL_MODEL)||"");
         if(state.compute==="local") edApplyPrivateUI();
     });
     /* 总控台算力中心「立即同步」后刷新输入框（自动化弹窗不整页刷新也要生效） */
@@ -2593,7 +2623,8 @@ function edBindLocalUI(){
             const b=edNormBase(safeStorage.get(ED_KEY_LOCAL_BASE));
             if(inpBase&&b) inpBase.value=b;
             if(inpKey) inpKey.value=String(safeStorage.get(ED_KEY_LLAMA)||"");
-            if(inpModel) inpModel.value=String(safeStorage.get(ED_KEY_LOCAL_MODEL)||"");
+            const mdl=String(safeStorage.get(ED_KEY_LOCAL_MODEL)||"");
+            edSetLocalModel(mdl);   /* v29.10：同步时本机/私有/漫流/第三方API 四个框一起更新 */
             edRenderBaseList();
             if(state.compute==="local") edApplyPrivateUI();
         }catch(e){}
@@ -2608,22 +2639,10 @@ function edBindLocalUI(){
 /* 算力地址按类型自动分流，绕开浏览器跨域（不再维护云商白名单）。
    本机/局域网/IP/localhost/内网域名 → 直连（本机转写、渲染、导出、素材读取零影响）；
    任意公网域名（云商、自建域名、Cloudflare 隧道、ngrok 等）→ 走同源代理。后端用同一套 SSRF 黑名单口径。 */
-function edIsProxyHost(h){
-    h = String(h||"").toLowerCase().replace(/^\[|\]$/g,"").replace(/\.$/,"");
-    if(!h) return false;
-    if(/^\d+\.\d+\.\d+\.\d+$/.test(h) || h.includes(":")) return false;
-    if(h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return false;
-    return true;
-}
-function edProxyUrl(u){
-    const s = String(u || "");
-    if(/^(data:|blob:|javascript:|\/)/i.test(s)) return s;
-    try{
-        const h = new URL(s, location.href).hostname;
-        if(edIsProxyHost(h)) return "/api/llm-proxy?target=" + encodeURIComponent(s);
-    }catch(e){}
-    return s;
-}
+/* ★ v29.26.s4：口径统一到 mf-proxy-url.js（唯一实现），本页保留原函数名的薄别名，调用点零改动 */
+function edIsProxyHost(h){ return window.MFProxyUrl.isProxyHost(h); }
+/* ★ v29.26.s4：口径统一到 mf-proxy-url.js（唯一实现），本页保留原函数名的薄别名，调用点零改动 */
+function edProxyUrl(u){ return window.MFProxyUrl.proxyUrl(u); }
 function asrEndpointFromBase(base){
     let t=String(base||"").trim().replace(/\/+$/,"");
     if(!t) return "";
@@ -2710,6 +2729,14 @@ function applyCompute(mode,silent,skipSave){
     $("edComputeHint").textContent=m==="manflow"
         ? "占位档，暂不可运行；请点「本机算力」或「第三方API」。本页档位与另两页独立。"
         : "";
+    /* v29.10：漫流/第三方API 模式各显示自己的模型名框，四个框镜像同一份值 */
+    const mfRow=$("edManflowModelRow"), thRow=$("edThirdModelRow");
+    if(mfRow) mfRow.style.display=(m==="manflow")?"flex":"none";
+    if(thRow) thRow.style.display=(m==="third_party")?"flex":"none";
+    const curMdl=String(safeStorage.get(ED_KEY_LOCAL_MODEL)||"");
+    const mfInp=$("edManflowModel"), thInp=$("edThirdModel");
+    if(mfInp && mfInp.value!==curMdl) mfInp.value=curMdl;
+    if(thInp && thInp.value!==curMdl) thInp.value=curMdl;
     setEdState("当前："+ED_COMPUTE_LABEL[m]+(m==="manflow"?" · 占位暂未开放":" · "+ac.label),m==="manflow"?"err":"");
     const im=$("aiIdeaMode"); if(im) im.textContent=ED_COMPUTE_LABEL[m];
     edApplyPrivateUI();   /* 本机算力档位显示手填网址 + API Key 配置块，其它档位隐藏 */
@@ -7234,14 +7261,7 @@ async function detectClipSilences(a,c,cfg){
     return res;
 }
 
-function blobToBase64(blob){
-    return new Promise((res,rej)=>{
-        const fr=new FileReader();
-        fr.onload=()=>res(String(fr.result||"").split(",")[1]||"");
-        fr.onerror=()=>rej(new Error("读取素材字节失败"));
-        fr.readAsDataURL(blob);
-    });
-}
+/* ★ v29.25：此处原有重复的 blobToBase64 定义（被文件末尾同名函数覆盖，属死代码）已删除 */
 /* 浏览器本地抽音轨：把素材按片段保留区间拼成 16k 单声道 WAV。
    用于给本机服务传输前瘦身——232MB 视频 base64 后 ~310MB 会超过服务 300MB body 上限、
    且浏览器构造超大字符串极易失败；抽出音轨后通常仅几 MB。解码失败返回 null 让调用方回退原路径。 */
@@ -13191,8 +13211,8 @@ async function init(){
 }
 init().catch(e=>{ console.error("初始化失败",e); toast("初始化失败："+e.message,"err"); });
 </script>
-<script src="./mf-compute-bridge.js?v=6592b26b88"></script>
-<script src="./xh-console-btn.js?v=bd787787db"></script>
-<script src="./mf-stage.js?v=70114a78aa"></script>
+<script src="./mf-compute-bridge.js?v=2497f32046"></script>
+<script src="./xh-console-btn.js?v=81773b1b6c"></script>
+<script src="./mf-stage.js?v=c005475d48"></script>
 </body>
 </html>

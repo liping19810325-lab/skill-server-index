@@ -1,5 +1,10 @@
 /* ============================================================
-   漫流 · 自动化遥控器 (mf-stage.js)  v15
+   漫流 · 自动化遥控器 (mf-stage.js)  v29.26.s6（v29.13 起持续演进，含 v29.19/24/26 逻辑）
+   · v29.26.s1：档位 SSOT 链路闭合——自动化弹窗一律以总控台档位为准、应用即回写 SSOT；
+     用户在弹窗手动切档受保护，不被旧档位拉回；手动网页零影响。
+   · v29.26.s6：修复 s1 引入的变量遮蔽回归——档位纠正逻辑复用了函数名作用域内的
+     var want（原为指令文本），导致指令框被写成 "local"、模型收到档位串而非总控台提示词。
+     档位变量独立改名 targetMode；测试桩补齐 userInput 并新增指令框内容断言。
    ------------------------------------------------------------
    · 仅当网页被总控台以 ?mfStage=1..5 打开时激活，人工操作零影响
    · 总控台 = 遥控器；本网页 = 真实作业现场（原网页 loadSkill / sendMessage）
@@ -30,9 +35,9 @@
      总控台下发的 start/stop/pause/compute 需经本窗下传子窗。 */
   var nextUrl = qs.get("mfNextUrl") || "";
   var childWin = null;
-  /* ★ v17 跨域：弹窗由 window.open 打开，parent 是自己；真正的父窗口是 opener。
-     总控台(manflows.com)与弹窗(www.manflows.com)不同源，BroadcastChannel/localStorage 被域名隔离，
-     只有 window.opener.postMessage 跨域可达。parentWin 优先认 opener。 */
+  /* ★ v29.25：弹窗由 window.open 打开，parent 是自己；真正的父窗口是 opener。
+     四前端现已同域（www.manflows.com），BroadcastChannel/localStorage 可用；
+     window.opener.postMessage 仍作为最可靠的直发通道保留，parentWin 优先认 opener。 */
   var parentWin = (window.opener && window.opener !== window) ? window.opener
                   : ((window.parent && window.parent !== window) ? window.parent : null);
   var paused = false, stopped = false, finished = false, failureStalled = false;
@@ -58,11 +63,23 @@
      作用：自动化单次生成有界，跑完自然停，避免 Strata 断连不停时无限占用算力。
      返回值：本轮 max_tokens 上限；创作台只在本值 > 0 时才写入 body。 */
   window.mfComputeBudget = function (stageNo) {
-    /* 按阶段给保守上限：①②③都是长文本，给足但设界（远小于 n_ctx，跑完即停）；
-       总控台可在 URL 加 mfBudget=数字 覆盖（不填走默认）。 */
-    var urlCap = parseInt(new URLSearchParams(location.search).get("mfBudget") || "0", 10);
+    /* v29.29：stageNo 现在真正生效（调用点未传时从 URL 的 mfStage 推断）。
+       仍保持「有界停机」护栏：不靠把数字放大到几十万去装全剧，规模由分批编排解决。
+       总控台可在 URL 加 mfBudget=数字 覆盖（不填走默认 32768）。 */
+    var q = new URLSearchParams(location.search);
+    var st = parseInt(stageNo, 10) || parseInt(q.get("mfStage") || "0", 10) || 0;
+    var urlCap = parseInt(q.get("mfBudget") || "0", 10);
     if (urlCap >= 1024 && urlCap <= 1048576) return urlCap;
+    if (st === 2 || st === 3) return 32768;   /* 阶段②③：每批预算，批数由台账决定 */
     return 32768;
+  };
+  /* 预算来源可见性：供创作台提示/发查使用，避免「自适应被静默覆盖」的假象 */
+  window.mfBudgetDetail = function () {
+    var q = new URLSearchParams(location.search);
+    var urlCap = parseInt(q.get("mfBudget") || "0", 10);
+    return { value: window.mfComputeBudget(), source: (urlCap >= 1024 && urlCap <= 1048576) ? '总控台 mfBudget' : '自动化默认',
+      ctx: parseInt(q.get("mfCtx") || "0", 10) || 131072,
+      overhead: parseInt(q.get("mfOverhead") || "0", 10) || 40000 };
   };
 
   /* ★ B 方案：本机算力走中转 SSE，让「停止」能真正掐断 Strata。
@@ -88,10 +105,130 @@
     var m = { __mfStage: 1, from: 'child', type: type, stage: stage, runId: runId };
     if (payload) for (var k in payload) m[k] = payload[k];
     if (bus) { try { bus.postMessage(m); } catch (e) {} }
-    try { localStorage.setItem('mf_auto_bus_msg', JSON.stringify(m)); } catch (e) {}
-    /* ★ v17：弹窗跨域，opener 通道是唯一 guaranteed 可达的回传路径。
+    /* ★ v29.28：stage_done 现在会带全剧合并稿（可达 700KB），若 localStorage 兜底通道
+       再写一份全文，会与 mf_stage_artifacts 里的同一份叠加挤压 5MB 配额。
+       大正文只走 BroadcastChannel / opener postMessage；兜底通道写「不带正文」的副本，
+       总控台的 storage 监听仍能推进 onStageDone，素材一律从同源产物索引取。 */
+    try {
+      var busStr = JSON.stringify(m);
+      if (m.type === 'stage_done' && busStr.length > 512000) {
+        var lean = {};
+        for (var key in m) if (key !== 'text') lean[key] = m[key];
+        lean.textInIndex = true;
+        busStr = JSON.stringify(lean);
+      }
+      localStorage.setItem('mf_auto_bus_msg', busStr);
+    } catch (e) {}
+    /* ★ v29.25：opener 通道是最可靠的回传路径（同源后仍优先），其余两条为冗余。
        ready/stage_done/compute/stage_error 全靠它回总控台，不再依赖同源总线。 */
     if (parentWin) { try { parentWin.postMessage(m, "*"); } catch (e) {} }
+  }
+
+  /* ================= v29.13 产物索引：三类标记 + runId 隔离 + 取本轮最新 =================
+     创作台三阶段同在 www.manflows.com，localStorage 同源共享；总控台与后端另域，故索引的
+     写入与读取都放在创作台侧，不依赖总控台的 stage_done 到达时序。
+       mf_stage_artifacts = { [runId]: [ {kind,stage,text,ts,drama} ] }
+     kind：script(剧本类) / asset_prompt(生图提示词类) / video_prompt(生视频提示词类)。
+     阶段①完成即归档剧本；阶段②③载入时按 runId+kind=script+剧名一致 取 ts 最新一条。 */
+  var ART_KEY = 'mf_stage_artifacts';
+  var ART_KIND = { 1: 'script', 2: 'asset_prompt', 3: 'video_prompt' };
+  var expectDrama = qs.get('mfDrama') || '';
+  function artDrama(t) {
+    var m = String(t || '').match(/《([^》\n]{2,40})》/);
+    return m ? m[1] : '';
+  }
+  function artAll() {
+    try { return JSON.parse(localStorage.getItem(ART_KEY) || '{}') || {}; } catch (e) { return {}; }
+  }
+  /* ★ v29.28 全剧覆盖度检查：归档/取用两端共用。
+     从《剧名》第N集标题行抽集号，判定首集是否从 1 起、中间是否缺集。
+     旧版只取「最新一条 script 产物」，而阶段①每批续写都是独立 AI 消息，最后一轮
+     （如 97–100 集）被当成全剧传给阶段②③，用户看到的就是"只有最后一集"。
+     无集标题的短素材/测试桩不做拦截（count=0 视为不可判定）。 */
+  function scriptCoverage(t) {
+    var s = String(t || ''), seen = {}, list = [], m;
+    var re = /《[^》\n]{1,40}》第\s*(\d+)\s*集/g;
+    while ((m = re.exec(s)) !== null) {
+      var n = parseInt(m[1], 10);
+      if (n >= 1 && n <= 1000 && !seen[n]) { seen[n] = 1; list.push(n); }
+    }
+    if (!list.length) return { count: 0, first: 0, last: 0, missing: [], ok: true, unknown: true };
+    list.sort(function (a, b) { return a - b; });
+    var first = list[0], last = list[list.length - 1], missing = [];
+    for (var i = first; i <= last; i++) if (!seen[i]) missing.push(i);
+    return { count: list.length, first: first, last: last, missing: missing,
+      ok: (first === 1 && missing.length === 0), unknown: false };
+  }
+  /* ★ v29.28：阶段①归档必须用合并后的全剧正文，而不是 fullAiText（只指向最后一条 AI 消息）。
+     与用户下载 TXT 完全同口径：buildMergedScriptText(collectCreativeOutputs())。
+     老页面/自定义技能取不到这两个函数时返回 ""，调用方回落原文本，零影响。 */
+  function mergedScriptText() {
+    var t = callPage('(function(){try{'
+      + 'if(typeof buildMergedScriptText!=="function"||typeof collectCreativeOutputs!=="function")return "";'
+      + 'return String(buildMergedScriptText(collectCreativeOutputs())||"");'
+      + '}catch(e){return "";}})()');
+    return String(t || '');
+  }
+  var lastCoverage = null;
+  function artPut(stageNo, text) {
+    if (!runId || !text) return null;
+    var kind = ART_KIND[stageNo];
+    if (!kind) return null; /* 阶段④⑤媒体产物不在本文本索引内 */
+    var rec = { kind: kind, stage: stageNo, text: String(text), ts: Date.now(), drama: artDrama(text) };
+    try {
+      var all = artAll();
+      if (!all[runId]) all[runId] = [];
+      var arr = all[runId];
+      /* ★ v29.28：合并稿已包含此前各批，script 类只留最新一条，
+         否则每个 run 反复存 700KB 全文会瞬间撑爆 localStorage 5MB 配额。 */
+      if (kind === 'script') {
+        for (var j = arr.length - 1; j >= 0; j--) if (arr[j] && arr[j].kind === 'script') arr.splice(j, 1);
+      }
+      arr.push(rec);
+      if (arr.length > 40) arr.splice(0, arr.length - 40);
+      var ks = Object.keys(all);
+      if (ks.length > 8) {
+        ks.sort(function (a, b) {
+          var x = all[a], y = all[b];
+          return ((x[x.length - 1] || {}).ts || 0) - ((y[y.length - 1] || {}).ts || 0);
+        });
+        for (var i = 0; i < ks.length - 8; i++) delete all[ks[i]];
+      }
+      localStorage.setItem(ART_KEY, JSON.stringify(all));
+    } catch (e) {
+      /* ★ v29.28：配额/序列化失败必须让调用方知道，不能像旧版那样静默吞掉后
+         仍返回 rec、日志显示"已归档"，下游却读不到任何剧本。 */
+      return null;
+    }
+    return rec;
+  }
+  /* 取本轮指定类型的最新产物。
+     ★ v29.33：拆除「剧名一致」「集号从1起连续」两道门槛——用户既然进入阶段②③，
+       即代表已看过并认可阶段①产物；产物有问题用户自己会回头改/重做，系统不替用户把关。
+       唯一的定位依据仍是 runId + kind + ts 最新（防串台），这属于"取哪一份"而非"要不要给"。
+       剧名 best.drama 仅用于给载入文件命名，不再拦截；完整性仅用于提示文案，不再阻断。 */
+  function artPick(kind) {
+    var arr = artAll()[runId] || [], best = null;
+    for (var i = 0; i < arr.length; i++) {
+      var a = arr[i];
+      if (!a || a.kind !== kind) continue;
+      if (!best || Number(a.ts) > Number(best.ts)) best = a;
+    }
+    if (!best) { lastCoverage = null; return null; }
+    /* 不再因剧名不符 / 集号不连续而拒绝；覆盖度只作展示用，记录后照常放行 */
+    lastCoverage = (kind === 'script') ? scriptCoverage(best.text) : null;
+    return best;
+  }
+  function artFail(kindLabel) {
+    var cv = lastCoverage;
+    var extra = (cv && cv.count)
+      ? '（归档稿从第 ' + cv.first + ' 集起 / 共 ' + cv.count + ' 集'
+        + (cv.missing.length ? '，缺 ' + cv.missing.slice(0, 8).join('、') + ' 集' : '')
+        + '，不是全剧合并稿）' : '';
+    hint('⚠ 未找到本轮完整的' + kindLabel + '产物' + (expectDrama ? '（《' + expectDrama + '》）' : '') + extra
+      + '：请回阶段①重新生成，或检查任务是否串台');
+    signal('stage_error', { reason: (cv && cv.count) ? 'material_incomplete' : 'material_missing',
+      need: kindLabel, coverage: cv });
   }
 
   /* 调用原网页词法作用域里的函数：顶层 classic 脚本声明，window.eval 可见 */
@@ -129,6 +266,10 @@
       }
       try { localStorage.setItem(MODE_KEYS[PAGE], mode); } catch (e) {}
     } catch (e) {}
+    /* ★ v29.26.s1：程序化应用档位也回写 SSOT，并把上报基线对齐到本次应用值，
+       避免 applyMode 引起的变更被 1.5s 轮询误判成「用户主动切档」重复上报。 */
+    lastReported = mode;
+    syncSSOT(mode, "system");
     renderCompute(mode);
   }
   function renderCompute(mode) {
@@ -140,14 +281,31 @@
   }
   var consoleMode = normalizeMode(qs.get("mfCompute"));
   var lastReported = "";
+  /* ★ v29.26.s1：用户在本自动化弹窗里手动切过的档位。总控台广播回来后清零，
+     期间 prepareInstruction 不得用旧的 consoleMode 把用户刚选的档位拉回去。 */
+  var userOverrideMode = "";
+  /* 档位统一回写 SSOT：同源 localStorage 权威值，总控台/后续弹窗读同一份。
+     manflow 是占位不可运行档，SSOT 只认 local/api，不写。 */
+  function syncSSOT(mode, source) {
+    if (mode !== "local" && mode !== "api") return;
+    try { if (window.MFComputeMode) window.MFComputeMode.set(mode, source); } catch (e) {}
+  }
   function reportCompute(force) {
     var m = readMode();
     if (!m) return;
     if (!force && m === lastReported) return;
+    /* 基线未建立时（页面尚未就绪）仍算 init，避免误报成用户主动切档 */
+    var reason = force ? "init" : (lastReported ? "user" : "init");
+    /* 非自身 applyMode 引起的档位变化 = 用户在本弹窗手动切档：记住并回写 SSOT，
+       同时用 reason:user 上报让总控台落库/广播（v29.24.s2 来源校验照旧）。 */
+    if (!force && lastReported && m !== lastReported) {
+      userOverrideMode = m;
+      syncSSOT(m, "user");
+    }
     lastReported = m;
     renderCompute(m);
     /* ★ v29.24.s2：区分「页面初始化强报」与「用户主动切档」，供总控台做来源校验 */
-    signal("compute", { mode: m, page: PAGE, reason: force ? "init" : "user" });
+    signal("compute", { mode: m, page: PAGE, reason: reason });
   }
   function watchCompute() {
     reportCompute(true);
@@ -338,9 +496,39 @@
     if (!text.trim()) {
       try { text = String(callPage('typeof lastAiMsg==="function" && lastAiMsg() ? msgFullText(lastAiMsg()) : ""') || ""); } catch (e) {}
     }
+    /* ★ v29.28：阶段①归档的全剧正文必须是合并稿，与用户「下载产物 TXT」同口径。
+       fullAiText 只指向最后一条 AI 消息（分批续写每轮都重置），旧版拿它归档导致阶段②③
+       只看到最后一批剧本（用户实测：美术资产只出 3 个场景、来源全是 100-x）。
+       只在合并稿更长时替换，老页面/自定义技能取不到合并函数时保持原行为。 */
+    if (stage === 1) {
+      var merged = mergedScriptText();
+      if (merged.length > text.length) text = merged;
+    }
+    /* ★ v29.29：阶段②③跑完全剧分批编排后，归档/回传一律用「全部分批合并去重后的全剧稿」。
+       fullAiText 只指向最后一批，直接归档会让下游只拿到最后几集/最后几条资产。 */
+    var batchCov = null;
+    if ((stage === 2 || stage === 3) && window.mfBatchFinal && window.mfBatchFinal.text) {
+      /* ★ v29.30（150 集压力测试）：分批合并稿是本阶段唯一权威产物，不再与最后一批比长度；
+         模型写短了也必须归档全剧合并稿，否则下游又缩水成最后一批。 */
+      text = window.mfBatchFinal.text;
+      batchCov = window.mfBatchFinal.coverage || null;
+      if (batchCov) dot(batchCov.ok ? "" : "stop");
+    }
+    /* ★ v29.13：先按本阶段类型归档（①剧本类②生图提示词类③生视频提示词类），再开下一阶段窗。
+       这样新窗自举时就能从同源索引按 runId+kind 取到本轮剧本，绕开 stage_done 回传时序。 */
+    if (text.trim()) {
+      var rec = artPut(stage, text);
+      if (rec) console.log('[mf-stage] artifact archived:', rec.kind, 'drama=', rec.drama, 'chars=', rec.text.length);
+      else {
+        hint("⚠ 本轮产物归档失败（本地存储配额）：下一阶段可能拿不到完整剧本，请清理旧产物后重试");
+        signal("stage_error", { reason: "artifact_quota", need: "本地存储配额" });
+      }
+    }
     var opened = openNextInGesture();
     hint("阶段" + stage + " 已确认 · 进入下一阶段" + (opened ? "" : "（请在总控台手动打开）"));
-    signal("stage_done", { stage: stage, text: text, chars: text.length, openedNext: !!opened });
+    signal("stage_done", { stage: stage, text: text, chars: text.length,
+      coverage: (stage === 1 ? scriptCoverage(text) : null),
+      batchCoverage: batchCov, openedNext: !!opened });
   }
 
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
@@ -385,6 +573,11 @@
     var m = s.match(/(?:^|\n)[ \t#*>]{0,4}(?:全剧)?剧本正文(?:[ \t]*[:：]?[ \t]*|$)/);
     if (!m) m = s.match(/(?:^|\n)[ \t#*>]{0,4}正文(?:[ \t]*[:：]?[ \t]*|$)/);
     if (m && m.index + m[0].length < s.length) return s.slice(m.index).trim();
+    /* ★ v29.33：阶段③只要剧本正文、不要大纲/设定/续写开场白。合并稿常无「正文」显式标记，
+       回退到「第一个集标题行」起截取：既能剥掉大纲区，也能剥掉"我从第X集开始续写"这类开场白。
+       无集标题的短素材/自定义稿保持原样（零影响）。 */
+    var em = s.match(/(?:^|\n)[ \t#*>]{0,4}《[^》\n]{1,40}》第\s*\d+\s*集[：:]/);
+    if (em && em.index > 0) return s.slice(em.index).trim();
     return s;
   }
   function attachTxt(name, text) {
@@ -437,15 +630,24 @@
     pendingStart = { skillKey: skillKey, instruction: want, needStyle: !!needStyle, fileName: fileName || "" };
     gateReadySince = 0;
     dot("pause");
-    /* 算力兜底：占位档时套用总控台已配档位 */
+    /* ★ v29.26.s1：SSOT 链路闭合。自动化弹窗一律以总控台下发档位(consoleMode)为准，
+       不再只在「本页是 manflow 占位档」时才纠正——否则创作台上次停在 api、
+       总控台选了 local 时，新弹窗 boot 的应用一旦未落地就会锁死在 api。
+       两种例外：①用户在本弹窗手动切过档（userOverrideMode）优先；
+       ②manflow 占位档不可运行，绝不拿来覆盖。手动页不加载本脚本，零影响。 */
     var cur = readMode();
-    if (cur === "manflow" && consoleMode && consoleMode !== "manflow") { applyMode(consoleMode); cur = readMode(); }
+    /* ★ v29.26.s6：上方 want 是「指令文本」，绝不可复用同名 var —— var 是函数作用域，
+       重复声明不报错但会直接覆盖，末尾写指令框就会写进档位串（"local"/"api"）。
+       档位变量独立命名，从根上杜绝此类遮蔽。 */
+    var targetMode = userOverrideMode || consoleMode;
+    if (targetMode && targetMode !== "manflow" && cur !== targetMode) { applyMode(targetMode); cur = readMode(); }
     if (cur === "manflow") {
       hint("⚠ 当前是「漫流算力」占位档，无法真正生成；请在左栏切到本机算力 / 第三方API（会自动同步总控台）");
     }
     cleanResumeState();
     /* 只把指令写进指令框（让闸门检测到「指令已同步」）。loadSkill 延后到确认放行后：
-       阶段②必须先选好画风，loadSkill 才能带上画风预选参数去请求技能。 */
+       阶段②必须先选好画风，loadSkill 才能带上画风预选参数去请求技能。
+       ★ v29.26.s6：此处 want 必须是上方的「指令文本」，不是档位值。 */
     callPage('if(typeof userInput!=="undefined"&&userInput){userInput.value=' + JSON.stringify(want) + ';}');
     paintGate("", false, false, 0);
     var g = document.getElementById("mfGate"); if (g) g.classList.add("on");
@@ -549,8 +751,29 @@
     var src = String(material || "");
     if (!instruction) { hint("⚠ 未收到指令，请回总控台填写后重新提交"); return; }
     if (stage === 1) { prepareInstruction(skillKey, instruction, false, ""); return; }
+    /* ★ v29.13：阶段②③剧本素材优先从同源产物索引按 runId + script 类取最新一条。
+       ★ v29.34 双来源兜底：本地归档缺失（存储配额失败 / 阶段①手动上传未走 confirmStageDone 归档 /
+       runId 对不上）时，回退用总控台 preparePending 已放进 pending.material 的完整剧本——
+       它由 dashboard.pickScript() 取的就是「完整剧本（智能合并去重）」，与用户下载产物同源。
+       两处都空才 artFail。彻底落实用户「把阶段①产物给②③、不设门槛」的诉求。 */
+    var picked = artPick('script');
+    var hasSrc = false;
+    if (picked && String(picked.text || "").trim()) {
+      src = String(picked.text);
+      hasSrc = true;
+    } else if (String(material || "").trim()) {
+      /* 本地产物索引取不到 → 用传入的完整剧本兜底，绝不因归档缺失把已传来的剧本扔掉 */
+      src = String(material);
+      hasSrc = true;
+      console.log('[mf-stage] stage' + stage + ' 本地产物缺失，回退用 pending.material（' + src.length + '字）');
+    }
+    if (!hasSrc) {
+      try { localStorage.removeItem('mf_auto_pending_' + stage); } catch (e) {}
+      artFail('剧本类');
+      return;
+    }
     /* 阶段②③：先把上阶段产物落到「+载入文件TXT」 */
-    var title = dramaTitle(src);
+    var title = (picked && picked.drama) || dramaTitle(src);
     var fileName = stage === 2
       ? ("项目1剧本" + (title ? "《" + title + "》" : "") + "-总纲剧本正文全套.txt")
       : ("项目1剧本" + (title ? "《" + title + "》" : "") + "-剧本正文.txt");
@@ -559,8 +782,37 @@
       hint("⚠ 上阶段产物为空，阶段" + stage + "缺少素材；请回总控台检查阶段①是否完成");
       return;
     }
+    var cv = scriptCoverage(payload);
     attachTxt(fileName, payload);
-    prepareInstruction(skillKey, instruction, stage === 2, fileName);
+    /* ★ v29.29 自动化路径：显式启用全剧分批编排（与手动上传走同一个 mfBatch）。
+       fileStore 里仍保留全剧 TXT 供查看/下载，但每轮 sendMessage 只注入本批素材。 */
+    var batchPlanned = false;
+    if (window.mfBatch && cv.count > 1) {
+      try {
+        var _cfg = callPage('typeof mfBatchConfig==="function" ? mfBatchConfig() : null') || {};
+        var _bp = window.mfBatch.begin({ stage: stage, text: payload, skillKey: String(skillKey || ""),
+          budget: _cfg.budget, ctxLimit: _cfg.ctxLimit, overheadTokens: _cfg.overheadTokens });
+        batchPlanned = !!(_bp && _bp.batches && _bp.batches.length);
+        if (batchPlanned) {
+          window.mfBatchFinal = null;
+          hint("阶段" + stage + " 全剧分批编排：" + _bp.batches.length + " 批 · 台账 "
+            + _bp.totalUnits + " " + (_bp.mode === "asset" ? "条资产" : "集") + " · 每批 " + _bp.perBatch
+            + " · 单次预算 " + _cfg.budget + " token");
+          console.log('[mf-stage] batch plan:', _bp.mode, _bp.batches.length, 'batches,', _bp.totalUnits, 'units');
+        }
+      } catch (e) { console.warn('[mf-stage] batch begin failed', e); }
+    }
+    /* ★ v29.28：素材已是全剧合并稿，明确告知模型覆盖集数，杜绝"只按末尾几集建台账"。
+       长输出写不满时按各自技能自带的分批交付标记逐批补齐，不得静默压缩台账条数。
+       无集标题的短素材（如测试桩/自定义技能）不加这段，保持原有指令一字不变。 */
+    var batchNote = (cv.count > 1)
+      ? "\n\n【全剧素材说明｜创作台补充】本次载入的是阶段①完成的全部剧本合并稿，共 " + cv.count
+        + " 集（第 " + cv.first + "–" + cv.last + " 集）。资产 / 分镜台账必须以全部集数逐场扫描的并集为准，"
+        + "严禁只依据末尾几集或最后一集建台账，也不得只给几个代表资产；"
+        + (batchPlanned ? "本阶段已启用全剧分批编排，逐批只交付本批清单，批间由创作台自动接力；不得缩减台账条数或写「待续」。"
+                        : "单次输出写不满时按当前技能规定的分批交付标记逐批补齐，不得缩减台账条数或写「待续」。")
+      : "";
+    prepareInstruction(skillKey, instruction + batchNote, stage === 2, fileName);
   }
 
   /* ★ 核心③：轮询生成状态 + 失败保护（失败时不自动确认续写） */
@@ -611,6 +863,17 @@
       var userPaused = false;
       try { userPaused = !!callPage('typeof mfStagePausedByUser==="boolean" && mfStagePausedByUser'); } catch (e) {}
       if (userPaused) { hint("已暂停 · 点创作台「开始」断点续写完，才会弹阶段完成确认"); return; }
+      /* ★ v29.29 全剧分批编排：批次未跑完时绝不弹「阶段完成」卡、绝不归档半份产物。
+         创作台侧按确定性游标自动接力，这里只持续监控并在提示里显示进度。 */
+      var batchBusy = false, batchPr = null;
+      try { batchPr = callPage('window.mfBatch && window.mfBatch.active() ? window.mfBatch.progress() : null');
+            batchPr = batchPr ? JSON.parse(JSON.stringify(batchPr)) : null; } catch (e) { /* v29.29: 进度读取失败按未编排处理 */ }
+      try { batchBusy = !!callPage('!!(window.mfBatch && window.mfBatch.active() && window.mfBatch.shouldContinue())'); } catch (e) { /* v29.29: 同上，不阻断完成监控 */ }
+      if (batchBusy) {
+        hint("全剧分批进行中 · 第 " + ((batchPr && batchPr.cursor) + 1) + "/" + (batchPr && batchPr.total)
+          + " 批 · 每批只带本批素材，批间自动接力，全部完成后才进入下一阶段");
+        return;
+      }
       if (!generating && text.trim() && !doneSent) {
         doneSent = true;
         clearInterval(watchTimer); watchTimer = null;
@@ -652,7 +915,8 @@
       prepareAndRun(d.skillKey, d.cmd, d.material);
     }
     else if (d.type === "compute") {
-      if (d.mode) { consoleMode = normalizeMode(d.mode); applyMode(d.mode); }
+      /* 总控台主动切档 / 已采纳本窗上报：一律以总控台为准，清掉本地临时覆盖标记 */
+      if (d.mode) { consoleMode = normalizeMode(d.mode); userOverrideMode = ""; applyMode(d.mode); }
     }
     else if (d.type === "hint") { hint(d.text || ""); }
     else if (d.type === "pause") { setPaused(true, false); }
@@ -669,7 +933,7 @@
   }
 
   /* ★ v20 链式信号中继：下一阶段新窗是本窗在手势内 window.open 的，它的 opener=本窗
-     （不是总控台）。跨域下 BroadcastChannel/localStorage 都被域名隔离，只有 postMessage 可达，
+     （不是总控台）。同源下 BroadcastChannel/localStorage 可用，但链式开窗的 postMessage 仍最直接，
      所以新窗与总控台之间的消息必须经本窗逐级上抛/下传，否则新窗收不到 start、总控台收不到
      stage_done，流程卡死。用 e.source 精确区分「子窗上来」与「父窗/总控台下来」。 */
   window.addEventListener("message", function (e) {
