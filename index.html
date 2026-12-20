@@ -1231,6 +1231,16 @@ let mfResumeHoldAfter = false;
    产物按集号取最后生成的一版覆盖旧稿，旧消息打「已替换」标记；写完即停，
    照旧跑复读检测闭环（命中就再拦一次），不自动一路写下去。 */
 let mfRewindPlan = null;
+/* ===== v29.43 全自动重写闭环（默认开启）=====
+   查重/半截句命中后不再弹 1/2/3 确认稿，直接按①自动重写并继续写后面的集，直到写满目标。
+   · mfAutoRewriteEnabled：总开关，默认 true；停止/清空时不动（用户可照旧随时叫停）。
+   · mfAutoFixRound：本轮是"自动修复轮"（换线重写/半截句重写），完成回调据此保留续写锚点
+     与目标集数、主动排入下一批——解决"选①重写后停止"的老问题（旧逻辑 9145 行无条件清锚点）。
+   · mfAutoFixStreak：同一批连续按①重写仍失败的次数，达 MF_AUTO_FIX_MAX 次降级③带防复读续写，防死循环。 */
+const MF_AUTO_FIX_MAX = 3;
+let mfAutoRewriteEnabled = true;
+let mfAutoFixRound = false;
+let mfAutoFixStreak = 0;
 /* 上传剧本「检测复读」命中时的证据缓存：只供后续「从第N集换线重写」取起点与负面清单，
    ★不是待确认态——检测报告出完就结束，绝不锁住对话（用户下一句永远按新指令处理）。 */
 let mfLastUploadLoopDet = null;
@@ -2738,6 +2748,7 @@ function clearCurrentPage(){
        （sendQueue 已由上方 stopGenerate() 清空；画幅是面板物理按钮的全局态，按最高优先级保留不动。） */
     mfResumeMode = false; mfResumeDom = null; mfResumeUserNote = "";
     mfResumeHoldAfter = false; mfFixEpisodeTarget = 0; mfQualityFixContinue = false; mfRewindPlan = null; mfLastUploadLoopDet = null;
+    mfAutoFixRound = false; mfAutoFixStreak = 0;   /* v29.43：清空本页=放弃自动修复链与其重试计数 */
     mfSkillPendingCmd = null;   /* 清空本页=放弃「先输后加载」的挂起指令 */
     mfProjectId = "";   /* 清空即开新项目：下次生成会新建一条历史产物，不覆盖旧项目 */
     mfArchives = []; mfRenderArchiveUI();   /* 归档列表随项目走：新项目不带旧剧的摘要 */
@@ -2810,6 +2821,12 @@ function stopGenerate(keepContinuation) {
            用户点停止就是放弃当前任务，留着会误导。静默移除，不额外刷提示。 */
         try{ mfClearPendingCards(); }catch(e){}
         if(mfAutoContinue || mfScriptGoal){ mfAutoContinue = null; mfScriptGoal = null; if(!mfStopQuiet) append("🛑 已取消自动续写。", "tip"); }
+        /* v29.43：用户停止即放弃自动修复链（清轮次标记+重试计数+已入队的修复意图），
+           否则下次点「开始」会被残留的 mfRewindPlan/mfFixEpisodeTarget 误判成换线重写。 */
+        if(mfAutoFixRound || mfAutoFixStreak || mfRewindPlan || mfFixEpisodeTarget){
+            mfAutoFixRound = false; mfAutoFixStreak = 0;
+            mfRewindPlan = null; mfFixEpisodeTarget = 0; mfQualityFixContinue = false;
+        }
         mfInterruptReason = "";   /* 用户停止=放弃中断续写，避免停止后又弹出确认框 */
         mfResumeHoldAfter = false;/* 用户再次停止=放弃「补完即停」的暂停态 */
         /* #6：用户主动停止/换技能 = 放弃待确认的理解稿（对齐稿/中断确认/复读确认），
@@ -4580,6 +4597,29 @@ function mfOfferQualityHold(q, writtenMax, total, range){
     mfClarifyPending = { cmd: "【半截句确认】重写第"+eps[0]+"集并继续", brief: brief, advice: "", qualityHold: true,
                          qualityDet: q ? JSON.parse(JSON.stringify(q)) : null };
     mfHighlightLoopEvidence(append("⚠️ 交付自检：第 " + epListText + " 集没写完，生成已暂停，先跟你确认：\n\n" + brief, "tip"));
+}
+/* ===== v29.43 全自动修复轮：把「按①重写」排入发送队列，写完自动续写下一批 =====
+   kind="loop"：payload 为 mfParseRewind("1",det,true) 的换线计划 {from,to,note,avoid}；
+   kind="quality"：payload 为半截集集号，重写这一集并替换。
+   走 enqueueSendTask + drainSendQueue（与 maybeAutoContinue 同款 setTimeout 时序），
+   不在 finally 同步递归调 sendMessage；用户点停止时 clearSendQueue 会连同本轮一起撤销。 */
+function mfAutoFixLaunch(kind, payload){
+    mfAutoFixRound = true;
+    if(kind === "loop"){
+        mfRewindPlan = payload;
+        userInput.value = "1";
+    }else{
+        mfFixEpisodeTarget = payload;
+        mfQualityFixContinue = true;
+        userInput.value = "";
+    }
+    try{
+        setTimeout(()=>{
+            if(!mfAutoFixRound || isGenerating()) return;   /* 已被停止 / 正在吐字：放弃本轮 */
+            enqueueSendTask("");
+            setTimeout(()=>{ drainSendQueue(); }, 0);
+        }, 30);
+    }catch(e){ console.error("[mf-auto-fix] launch failed", e); }
 }
 /* 下载按钮固定叫「下载产物 TXT」：本页既输出剧本，也输出生视频提示词与生图提示词，
    按钮不随技能改名，避免用户误解；文件名则按技能区分，方便归档。 */
@@ -8361,6 +8401,10 @@ async function sendMessage(autoSourceText) {
     const rewindPlan = (mfRewindPlan && currentSkillKey) ? mfRewindPlan : null;
     const isRewind = !!rewindPlan;
     mfRewindPlan = null;
+    /* ★ v29.43：本轮是否为"全自动修复轮"（换线重写/半截句重写）。立即消费到局部变量，
+       完成回调据此保留续写锚点与目标集数、主动排入下一批——解决"选①重写后停止"。 */
+    const autoFixRound = !!mfAutoFixRound;
+    mfAutoFixRound = false;
     /* 本轮正文归属：未加载 Skill 的窗口（含日常聊天断点续写）只写 mfDailyAiText；
        专业创作态才写 fullAiText。两者绝不混用，避免闲聊被当成创作产物。 */
     const useDailyText = !currentSkillKey;
@@ -9058,22 +9102,63 @@ async function sendMessage(autoSourceText) {
                 }
             }
             if(loopHit){
-                mfAutoContinue = null; mfOfferLoopHold(det); loopHold = true;
+                mfAutoContinue = null;
+                if(mfAutoRewriteEnabled){
+                    /* v29.43 全自动：按①换线重写；连续失败达上限降级③带防复读续写。
+                       换线计划用 "1" 复用 mfParseRewind 的成熟口径（起点/范围/负面清单）。 */
+                    const rw = mfParseRewind("1", det, true);
+                    if(rw && mfAutoFixStreak < MF_AUTO_FIX_MAX){
+                        mfAutoFixStreak++;
+                        append("🔄 自动自检：疑似复读，按①从第 " + rw.from + "–" + rw.to + " 集换线重写（第 "
+                            + mfAutoFixStreak + "/" + MF_AUTO_FIX_MAX + " 次），写完自动续写…", "tip");
+                        mfAutoFixLaunch("loop", rw);
+                        loopHold = true;   /* 本轮不普通续写，交给修复轮 */
+                    }else{
+                        /* 降级③：带防复读指令直接写后面的新集，不再重写已写集，避免死循环 */
+                        const antiLoop = "【防复读·最高优先级】严格按大纲路线图推进全新剧情，严禁整段整场地复读上文；"
+                            + "口头禅/套路化钩子等有意重复不受限制。连续换线重写已达上限，本次直接写后面的新集。";
+                        append("⚠️ 连续 " + mfAutoFixStreak + " 次换线重写仍复读，自动降级为③：带防复读指令接着写后面的新集…", "err");
+                        mfAutoFixStreak = 0;
+                        maybeAutoContinue(true, antiLoop);
+                        loopHold = true;
+                    }
+                }else{
+                    mfOfferLoopHold(det); loopHold = true;   /* 手动模式：保持原三选项弹卡 */
+                }
             }else{
-                /* ★ 机械兜底：集尾标记缺失 → 像查重一样暂停、弹三选项确认稿（不再"只报警、停几秒就自动往下写"）。
+                /* ★ 机械兜底：集尾标记缺失 → 全自动按①重写，或手动弹三选项确认稿。
                    单集场次严重超标仍只提醒不阻断（保持旧行为，不占用用户决策）。 */
                 try{
                     const q = mfCheckScriptQuality(fullAiText);
                     if(!q.ok){
                         if(q.missingEnd.length){
-                            const writtenSet = collectWrittenEpisodeSet();
-                            const wMax = writtenSet.size ? Math.max.apply(null, Array.from(writtenSet)) : 0;
-                            const gm = mfScriptGoal || {};
-                            const goal = gm.total ? gm : null;
-                            const rng = goal ? nextContinuationRange(goal, writtenSet) : null;
                             mfAutoContinue = null;
-                            mfOfferQualityHold(q, wMax, gm.total || 0, rng);
-                            qualityHold = true;
+                            if(mfAutoRewriteEnabled){
+                                /* v29.43 全自动：按①重写这一集并续写；连续失败达上限降级③跳过该集 */
+                                if(mfAutoFixStreak < MF_AUTO_FIX_MAX){
+                                    mfAutoFixStreak++;
+                                    const ep = q.missingEnd.slice().sort((a,b)=>a-b)[0];
+                                    append("🛠 自动自检：第 " + q.missingEnd.join("、") + " 集没写完，按①重写第 " + ep
+                                        + " 集（第 " + mfAutoFixStreak + "/" + MF_AUTO_FIX_MAX + " 次），写完自动续写…", "tip");
+                                    mfAutoFixLaunch("quality", ep);
+                                    qualityHold = true;   /* 本轮不普通续写，交给修复轮 */
+                                }else{
+                                    const antiLoop = "【防复读·最高优先级】严格按大纲路线图推进全新剧情，严禁整段复读上文。"
+                                        + "连续重写已达上限，本次跳过没写完的集、直接写后面的新集。";
+                                    append("⚠️ 连续 " + mfAutoFixStreak + " 次重写仍未补齐，自动降级为③：跳过该集接着写后面的新集…", "err");
+                                    mfAutoFixStreak = 0;
+                                    maybeAutoContinue(true, antiLoop);
+                                    qualityHold = true;
+                                }
+                            }else{
+                                const writtenSet = collectWrittenEpisodeSet();
+                                const wMax = writtenSet.size ? Math.max.apply(null, Array.from(writtenSet)) : 0;
+                                const gm = mfScriptGoal || {};
+                                const goal = gm.total ? gm : null;
+                                const rng = goal ? nextContinuationRange(goal, writtenSet) : null;
+                                mfOfferQualityHold(q, wMax, gm.total || 0, rng);
+                                qualityHold = true;
+                            }
                         }
                         if(q.sceneOverflow.length){
                             const parts = q.sceneOverflow.map(x=>"第 "+x.ep+" 集 "+x.count+" 场（"+x.sec+" 秒，建议不超过 "+x.max+" 场）");
@@ -9081,6 +9166,11 @@ async function sendMessage(autoSourceText) {
                         }
                     }
                 }catch(e){}
+            }
+            /* ★ v29.43：干净轮（本轮既没查重命中、也没半截句命中、又不是修复轮）重置连败计数，
+               保证 MF_AUTO_FIX_MAX 只约束"同一批连续失败"，不跨批次累积。 */
+            if(mfAutoRewriteEnabled && !loopHold && !qualityHold && !autoFixRound && mfAutoFixStreak){
+                mfAutoFixStreak = 0;
             }
         }
         /* 剧本分批自动续写：只有"正常吐完"或"上下文降级重试"才自动开下一批。
@@ -9096,8 +9186,9 @@ async function sendMessage(autoSourceText) {
         if(holdAfterResume) mfResumeHoldAfter = false;
         /* ★ 单集补完替换：普通"只补这一集"补完即停；但半截句①「重写+续写」放行续写。 */
         const holdAfterFix = isFixEpisode && completedNormally && !interruptedDraft && !qualityFixContinue;
-        /* ★ 换线重写：写完这几集即停，不自动续写后续集；上方复读检测照旧闭环再查一遍。 */
-        const holdAfterRewind = isRewind && completedNormally && !interruptedDraft;
+        /* ★ 换线重写：写完这几集即停，不自动续写后续集；上方复读检测照旧闭环再查一遍。
+           ★ v29.43：全自动修复轮换线重写后要放行续写（不清锚点、接着写后面集），故排除 autoFixRound。 */
+        const holdAfterRewind = isRewind && completedNormally && !interruptedDraft && !autoFixRound;
         /* 阶段轮：用户只要前期阶段（总纲/大纲/设定/分集大纲），产出即停，绝不跨阶段自动写正文 */
         const holdAfterStages = !!stagePrepOnly;
         let continued = (loopHold || qualityHold || holdAfterResume || holdAfterFix || holdAfterRewind || holdAfterStages) ? false : maybeAutoContinue(
@@ -9142,7 +9233,9 @@ async function sendMessage(autoSourceText) {
             }
         }
         if(isRewind){
-            mfAutoContinue = null;
+            /* ★ v29.43：全自动修复轮换线重写后保留续写锚点（不清），由下方 continued 主动排下一批；
+               手动确认的换线重写仍照旧停下等用户指令。 */
+            if(!autoFixRound) mfAutoContinue = null;
             if(completedNormally && !interruptedDraft && !loopHold){
                 /* 给本轮重写范围内、含旧稿的 AI 消息打「已替换」标记（伪元素，不进 innerText）。
                    跳过本轮新建消息；本轮新稿按集号在合并下载时覆盖旧稿。 */
@@ -9164,14 +9257,18 @@ async function sendMessage(autoSourceText) {
                     }
                 }catch(e){}
                 append("✅ 第 "+rewindPlan.from+"–"+rewindPlan.to+" 集已换全新情节线重写并替换（合并下载以新稿为准），旧稿未喂给模型。"
-                    + "已停下并复查复读；要继续写第 "+(rewindPlan.to+1)+" 集请明确写出再点开始。", "tip");
+                    + (autoFixRound
+                        ? "复查复读通过，自动接着写后面的集…"
+                        : "已停下并复查复读；要继续写第 "+(rewindPlan.to+1)+" 集请明确写出再点开始。"), "tip");
             }else if(loopHold){
-                append("⚠️ 换线重写后复查仍疑似复读，已再次暂停。请查看上面的新证据再决定。", "err");
+                append("⚠️ 换线重写后复查仍疑似复读，已再次"
+                    + (autoFixRound ? "按①自动换线重写（见上方计数）…" : "暂停，请查看上面的新证据再决定。"), autoFixRound ? "tip" : "err");
             }
         }
-        if(!continued && !loopHold){
+        if(!continued && !loopHold && !autoFixRound){
             /* ★ 无条件清残留续写态：只要本轮没有启动下一批，mfAutoContinue 就必须归零。
-               旧逻辑 `if(!isAutoContinue)` 在异常续写轮里不清，脏状态会污染下一条手动指令。 */
+               旧逻辑 `if(!isAutoContinue)` 在异常续写轮里不清，脏状态会污染下一条手动指令。
+               ★ v29.43：自动修复轮不进这里——下一批已排入队列，清掉锚点/目标会让它写偏。 */
             mfAutoContinue = null;
             /* ★ #10：失败/异常轮次（HTTP错误、空正文、不支持流式、仅思考）没启动下一批，
                也不是已知中断——必须清掉 mfScriptGoal，否则下一条不含集数的简单修改指令
