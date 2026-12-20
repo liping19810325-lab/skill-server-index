@@ -3836,8 +3836,17 @@ function mfBatchConfig(){
         const qovRaw = q.get("mfOverhead");
         const qov  = Number(qovRaw);
         if(qctx >= 8192 && qctx <= 1048576) ctx = qctx;
-        else if(tokenAutoEnabled()) ctx = 131072;
-        else ctx = Math.max(32768, Number(maxTokenInput.value) || 131072);
+        else{
+            /* ★ v29.35：按真实上下文排产。优先级：本机探测值 > 总控台下发 > 手动上限 > 默认 128K。
+               探测值由 mfDetectCtx() 异步写入；总控台 mfCtx 由 dashboard 下发（无 UI 时退回 0）。
+               任一级无效即降级到下一级，旧行为（token 自适应=131072）作为最后兜底不变。 */
+            const detected = Number(window.mfDetectedCtx || (typeof safeStorage.get==="function" ? safeStorage.get("mf_detected_ctx") : 0)) || 0;
+            const consoleCtx = Number(safeStorage.get("mf_stage_ctx")) || 0;
+            if(detected >= 8192 && detected <= 1048576) ctx = detected;
+            else if(consoleCtx >= 8192 && consoleCtx <= 1048576) ctx = consoleCtx;
+            else if(tokenAutoEnabled()) ctx = 131072;
+            else ctx = Math.max(32768, Number(maxTokenInput.value) || 131072);
+        }
         /* 只在参数真的存在时覆盖，避免把默认 40000 归零导致素材额度被高估 */
         if(qovRaw !== null && qov >= 0 && qov <= 262144) overhead = qov;
     }catch(e){ /* v29.29: URL/存储读取失败时用默认上下文，不阻断编排 */ }
@@ -3877,6 +3886,10 @@ function mfBatchAutoBegin(attachedFiles, isDailyChat){
         if(ss && ss.failed) append("⚠️ 分批状态无法完整写入本地存储（配额不足）：本页内接力正常，但刷新后需重跑本阶段；建议清理旧产物后重试。", "err");
         return true;
     }catch(e){ console.warn("[mf-batch] begin failed", e); return false; }
+}
+/* v29.35：本轮是否已有活动分批计划（接力/续写轮不必再探测 ctx）。 */
+function mfBatchActiveForSend(){
+    try{ return !!(window.mfBatch && window.mfBatch.active() && window.mfBatch.shouldContinue()); }catch(e){ return false; }
 }
 function mfBatchContinue(){
     const B = window.mfBatch;
@@ -4100,10 +4113,23 @@ function buildResumeContext(partialText){
             + "—— 窗口内已交付的规划内容（若有，供沿用，不要矛盾）——\n"
             + (anchor || "（窗口内暂无已交付的规划内容，完全以本轮原始指令为准）");
     }
+    /* ★ v29.35：资产/分镜技能（c/e/b/d）断点续写减负。
+       阶段②③产物按台账逐批交付，已吐的半截稿（可能几十万字资产/分镜提示词）回灌给模型
+       既无必要（本批清单由分批 directive 提供），又会直接撑爆模型上下文——正是这次 150 集
+       续写撞上下文超限的直接推手。这里对"非剧本技能 + 分批在跑"只保留尾部锚点；
+       剧本技能 a 与无分批的短任务一律走原样，行为零变化。 */
+    let resumeBody = p;
+    const isArtSkill = currentSkillKey && currentSkillKey !== "a";
+    const batchRunning = mfBatchActiveForSend();
+    if(isArtSkill && batchRunning && p.length > 2000){
+        const tailChars = 2000;
+        resumeBody = "（前段已按全剧台账交付，此处仅保留末尾 " + tailChars + " 字作为接笔锚点；"
+            + "本批范围以【全剧分批交付】清单为准，严禁重出已交付条目。）\n…" + p.slice(-tailChars);
+    }
     return "【本剧已写部分（断点续写上文，沿用原剧名/设定/画幅，不要重出、不要改）】\n"
         + (anchor || "（未取得结构化上文，请以「中断前已生成内容」为准并严格沿用其设定；若其中也无剧名/设定，先问用户，不要自创）")
         + "\n\n—— 中断前已生成内容（本次任务已交付的正文，从末尾直接接续，不要重复）——\n"
-        + (p || "（本轮未吐出正文，请从上方已写集的下一集接着写）")
+        + (resumeBody || "（本轮未吐出正文，请从上方已写集的下一集接着写）")
         + "\n【中断前内容结束 · 请从上面最后一个字直接往下续写，不要复述本指引】";
 }
 /* ===== 单集补完·替换失败集（用户点名「把第N集写完并替换掉那集」）=====
@@ -6429,6 +6455,40 @@ async function mfResolveActiveModel(base){
     }catch(e){}
     return "";
 }
+/* ★ v29.35：探测本机模型真实上下文 n_ctx，供全剧分批编排按真实额度排产。
+   背景：手动页 token 自适应默认把 ctx 当 131072，而用户模型实际可能只有 64K/32K，
+   分批器按 128K 给每批素材额度 → 单批请求超模型上下文 → 400 上下文超限。
+   这里异步读 llama.cpp /props 的 default_generation_settings.n_ctx（也兼容 total_slots
+   与顶层 n_ctx），缓存到 localStorage；同步的 mfBatchConfig 只读缓存，不改其同步签名。
+   失败一律静默、不动缓存、不阻断任何流程。 */
+const STORAGE_KEY_DETECTED_CTX = "mf_detected_ctx";
+async function mfDetectCtx(base){
+    try{
+        if(computeMode !== "local") return 0;
+        const hdr = mfLocalModelAuth();
+        const root = mfApiRootBase(base || mfCurrentBase());
+        if(!root) return 0;
+        for(const path of ["/props", "/health"]){
+            try{
+                const r = await fetch(mfProxyUrl(root + path), { cache:"no-store", headers:hdr });
+                if(!r.ok) continue;
+                const j = await r.json();
+                let n = 0;
+                if(j && j.default_generation_settings && j.default_generation_settings.n_ctx) n = j.default_generation_settings.n_ctx;
+                else if(j && typeof j.n_ctx === "number") n = j.n_ctx;
+                else if(j && Array.isArray(j.total_slots) && j.total_slots[0] && j.total_slots[0].n_ctx) n = j.total_slots[0].n_ctx;
+                n = Number(n);
+                if(n >= 8192 && n <= 1048576){
+                    safeStorage.set(STORAGE_KEY_DETECTED_CTX, String(Math.floor(n)));
+                    window.mfDetectedCtx = Math.floor(n);
+                    append("ℹ️ 已探测到本机模型上下文 " + Math.floor(n) + " token，全剧分批按此额度排产。", "tip");
+                    return Math.floor(n);
+                }
+            }catch(e){ /* 单个探测路径失败，试下一个 */ }
+        }
+    }catch(e){ /* 探测整体失败：静默返回 0，分批退回原 ctx 取值，不阻断 */ }
+    return 0;
+}
 /* 仅当首选地址在网络层连不上时（HTTPS 主站的私有网络拦截、软件刚重启、端口变了）才会用到：
    按已探测到的其它本机服务 + 常见端口依次补试，选中能正常返回的那个。
    首选地址能通时一次都不会走这里，Windows 原有通路不变。 */
@@ -8119,6 +8179,13 @@ async function sendMessage(autoSourceText) {
             mfScriptGoal = { from:g.from, total:g.total, batch:MF_CONTINUE_BATCH, rounds:0 };
         }
     }
+    /* ★ v29.35 全剧分批编排前，确保已拿到本机模型真实上下文：
+       后台探测（initUI 末尾）通常已完成；这里对"本机 + 大素材 + 还没探测过"的竞态兜底，
+       同步等一次探测再排产，避免第一批按 128K 高估额度撞 64K 上限。失败静默、不阻断。 */
+    if(computeMode === "local" && fileStore.length && !window.mfDetectedCtx
+       && typeof mfDetectCtx === "function" && !mfBatchActiveForSend()){
+        try{ await mfDetectCtx(mfCurrentBase()); }catch(e){ /* 探测失败不阻断分批，退回原 ctx */ }
+    }
     const attachedFiles = fileStore.filter(x => x.checked);
     /* ★ v29.29 全剧分批编排（手动/自动化共用，详见 mf-batch.js）：
        附加剧本过大且当前是美术/分镜技能时，先按机械台账编排批次，之后每轮只注入本批素材。
@@ -8524,11 +8591,21 @@ async function sendMessage(autoSourceText) {
         /* ⓪ 上下文超限（换小上下文模型时最常见）：必须优先识别，并直接给出可操作提示。
              关键：这段要放在 thinking 降级之前——否则任何 400（含 context 超限）都会被
              误判成"不接受 thinking 参数"，误导用户（换 MoE 模型后真实原因是 n_ctx 太小）。 */
-        const isCtxOverflow = !!errText && /exceed_context_size_error|exceeds\s+the\s+available\s+context|context\s+(?:size|length|window)|n_ctx|too\s+long|maximum\s+context/i.test(errText);
+        /* ★ v29.35：兼容两类错误体。① llama.cpp 原生 exceed_context_size_error /
+           n_prompt_tokens / n_ctx；② OpenAI 兼容 API 的 context_length_exceeded /
+           "maximum context length is N tokens" / "your messages resulted in N tokens"。
+           两类都归入上下文超限，token 数字尽力提取，提取不到继续用 ?，绝不误判成 thinking 问题。 */
+        const isCtxOverflow = !!errText && /exceed_context_size_error|exceeds\s+the\s+available\s+context|context[_\s-]?(?:size|length|window)|n_ctx|too\s+long|maximum\s+context|context_length_exceeded|maximum\s+context\s+length|messages\s+resulted\s+in\s+\d+\s+tokens|reduce\s+the\s+length\s+of|prompt\s+is\s+too\s+long/i.test(errText);
         if(!response.ok && response.status === 400 && isCtxOverflow){
-            const pt  = (errText.match(/n_prompt_tokens"\s*:\s*(\d+)/)||[])[1];
-            const nc  = (errText.match(/n_ctx"\s*:\s*(\d+)/)||[])[1];
-            const req = (errText.match(/request\s*\((\d+)\s*tokens\)/i)||[])[1] || pt;
+            const pt  = (errText.match(/n_prompt_tokens"\s*:\s*(\d+)/)||[])[1]
+                     || (errText.match(/prompt_tokens"\s*:\s*(\d+)/)||[])[1]
+                     || (errText.match(/messages\s+resulted\s+in\s+(\d+)\s+tokens/i)||[])[1]
+                     || (errText.match(/request\s*\((\d+)\s*tokens\)/i)||[])[1];
+            const nc  = (errText.match(/n_ctx"\s*:\s*(\d+)/)||[])[1]
+                     || (errText.match(/maximum\s+context\s+(?:length\s+)?(?:is\s+)?(\d+)\s*tokens/i)||[])[1]
+                     || (errText.match(/context_length"\s*:\s*(\d+)/)||[])[1]
+                     || (errText.match(/n_ctx\s*[:=]\s*(\d+)/i)||[])[1];
+            const req = pt;
             append("❌ 上下文超限：本次请求约 " + (req||"?") + " tokens，超过模型上下文 " + (nc||"?") + " tokens。", "err");
             /* 剧本多集任务：自动降级重试——把每批集数减半、用精简上文继续，避免就此彻底停下。
                前提：确实有"写满N集"的目标锚点，且正文还没写满（还有缺口）。 */
@@ -9708,6 +9785,9 @@ function initUI(){
     /* 刷新中断的断点续写：检测现场快照里的 generating=true，自动接着半截稿写。
        放在按钮绑定之后、并让出一拍，确保跨页任务不会与本轮续写同时抢发送。 */
     setTimeout(()=>{ try{ maybeResumeInterrupted(); }catch(e){ console.error("断点续写异常：", e); } }, 60);
+    /* ★ v29.35：后台探测本机模型真实上下文，供全剧分批编排按真实额度排产。
+       让出一拍、失败静默，不阻塞任何初始化；用户上传文件/加载技能/写指令的时间足够完成。 */
+    setTimeout(()=>{ try{ mfDetectCtx(mfCurrentBase()); }catch(e){ /* 后台探测失败静默 */ } }, 120);
 }
 
 /* 页面加载后：若上次是"吐字中被刷新打断"，自动用半截稿续写，直到任务完成。

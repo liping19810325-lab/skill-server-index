@@ -495,4 +495,86 @@ H.section('回归：v29.31 半自动作用域崩溃（测试桩此前假绿）')
   H.eq('★ 无全局 isDailyChat 时不抛错', threw, false);
 }
 
+/* ==================================================================
+   ★ v29.35：150 集美术/分镜资产超限修复三处（ctx 错配 / 续写回灌 / 错误诊断）
+   ================================================================== */
+H.section('★ v29.35 ctx 真实上下文优先：探测值 > 总控台 > 自适应默认 128K');
+{
+  const src = fnSrc('mfBatchConfig');
+  const mkBox = (detected, stageCtx, tokenAuto) => ({
+    console, Math, JSON, String, Number, Array, Object, RegExp, Date, parseInt,
+    tokenAutoEnabled: () => tokenAuto,
+    maxTokenInput: { value: '131072' },
+    location: { search: '' }, URLSearchParams,
+    safeStorage: { get: (k) => k === 'mf_stage_ctx' ? String(stageCtx || 0) : '' },
+    window: { mfDetectedCtx: detected || 0 },
+    mfComputeBudget: undefined
+  });
+  // ① 探测到 64K：应按 65536 排产，不再强制 128K
+  let box = mkBox(65536, 0, true);
+  vm.createContext(box); vm.runInContext(src, box);
+  H.eq('探测值 64K 生效', box.mfBatchConfig().ctxLimit, 65536);
+  // ② 无探测、总控台下发 64K：按 65536
+  box = mkBox(0, 65536, true);
+  vm.createContext(box); vm.runInContext(src, box);
+  H.eq('总控台 64K 生效', box.mfBatchConfig().ctxLimit, 65536);
+  // ③ 都无、自适应开：退回 128K（旧行为零变化）
+  box = mkBox(0, 0, true);
+  vm.createContext(box); vm.runInContext(src, box);
+  H.eq('无配置退回 128K', box.mfBatchConfig().ctxLimit, 131072);
+  // ④ URL 显式 mfCtx 优先级最高
+  box = mkBox(65536, 0, true);
+  box.location.search = '?mfCtx=98304';
+  vm.createContext(box); vm.runInContext(src, box);
+  H.eq('URL mfCtx 最高优先', box.mfBatchConfig().ctxLimit, 98304);
+}
+H.section('★ v29.35 资产/分镜续写减负：非剧本技能+分批在跑只留尾部锚点');
+{
+  const src = fnSrc('buildResumeContext');
+  const longText = '资产正文'.repeat(3000);   // 12000 字符 > 2000
+  const mkBox = (skill, batchRunning) => ({
+    console, String, Math, Array, Object, RegExp, Date, parseInt,
+    currentSkillKey: skill,
+    mfBatchActiveForSend: () => batchRunning,
+    mfTurnSnapshot: null,
+    collectCreativeOutputs: () => [],
+    collectWrittenEpisodeSet: () => new Set(),
+    extractCreativeBody: (t) => t,
+    buildContinuationContext: () => ''
+  });
+  // ① 美术技能 + 分批在跑：回灌被截断
+  let box = mkBox('c', true);
+  vm.createContext(box); vm.runInContext(src, box);
+  let out = box.buildResumeContext(longText);
+  H.ok('美术技能续写不回灌全量', out.indexOf(longText) < 0);
+  H.ok('美术技能保留尾部锚点说明', out.indexOf('仅保留末尾') >= 0);
+  // ② 剧本技能 a 即使分批在跑：行为不变（原样回灌）
+  box = mkBox('a', true);
+  vm.createContext(box); vm.runInContext(src, box);
+  out = box.buildResumeContext(longText);
+  H.ok('剧本技能 a 行为不变', out.indexOf(longText) >= 0);
+  // ③ 美术技能但无分批：行为不变
+  box = mkBox('e', false);
+  vm.createContext(box); vm.runInContext(src, box);
+  out = box.buildResumeContext(longText);
+  H.ok('无分批时长任务原样回灌', out.indexOf(longText) >= 0);
+}
+H.section('★ v29.35 错误诊断兼容 OpenAI 错误体：? tokens 显示真实数字');
+{
+  const reLine = html.match(/const isCtxOverflow = .*;/);
+  H.ok('正则含 context_length_exceeded', !!reLine && reLine[0].indexOf('context_length_exceeded') >= 0);
+  H.ok('正则含 maximum context', !!reLine && reLine[0].indexOf('maximum\\s+context') >= 0);
+  const ctxBlock = html.slice(html.indexOf('const isCtxOverflow'), html.indexOf('append("❌ 上下文超限'));
+  H.ok('提取 maximum context length 数字', ctxBlock.indexOf('maximum\\s+context') >= 0);
+  H.ok('提取 prompt_tokens 数字', ctxBlock.indexOf('prompt_tokens') >= 0);
+  // 用真实 OpenAI 错误体跑一遍正则
+  const openaiErr = '{"error":{"code":"context_length_exceeded","message":"This model\'s maximum context length is 65536 tokens. However, your messages resulted in 72100 tokens."}}';
+  const isCtx = new RegExp((reLine[0].match(/\/(.*)\/i/) || [])[1], 'i').test(openaiErr);
+  H.ok('OpenAI 错误体被识别为上下文超限', isCtx);
+  const reqM = openaiErr.match(/messages\s+resulted\s+in\s+(\d+)\s+tokens/i);
+  const ncM = openaiErr.match(/maximum\s+context\s+(?:length\s+)?(?:is\s+)?(\d+)\s*tokens/i);
+  H.eq('OpenAI 体提取请求 token', reqM ? reqM[1] : '', '72100');
+  H.eq('OpenAI 体提取上限 token', ncM ? ncM[1] : '', '65536');
+}
+
 H.summary('batch-orchestration');
