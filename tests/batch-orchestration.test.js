@@ -670,4 +670,76 @@ H.section('★ v29.35 错误诊断兼容 OpenAI 错误体：? tokens 显示真�
   H.eq('OpenAI 体提取上限 token', ncM ? ncM[1] : '', '65536');
 }
 
+H.section('★ v29.37 下载"原文为准"闸门：提纯漏集一律退回原文');
+{
+  /* 抽取下载提纯相关的纯函数到 vm 沙箱（不触碰 DOM） */
+  const names = ['mfScanEpisodeNosLoose','mfConcatRawOutputs','mfPurifyLostEpisodes',
+                 'stripBatchTransitionLines','parseScriptBlocks','buildMergedScriptText','mfMergedWithGate'];
+  const src = names.map(n => fnSrc(n)).join('\n');
+  const box = {}; vm.createContext(box); vm.runInContext(src, box);
+
+  /* 严格正则认不出的标题：markdown # / 加粗 ** / 【AI】：前缀 / 长剧名（>40字）——
+     这些正是"窗口可见但下载缺集"的真实形态 */
+  const longName = '魔都往事'.repeat(12);           // 48 字剧名，超过 {1,40} 上限
+  const rawWithDrift = [
+    '《魔都往事》第1集：开场\n正文1',
+    '# 《魔都往事》第2集：漂移\n正文2',
+    '**《魔都往事》第3集：加粗\n正文3',
+    '【AI】：《魔都往事》第4集：前缀\n正文4',
+    `《${longName}》第5集：长剧名\n正文5`
+  ].join('\n\n');
+
+  H.eq('宽松扫描识别 markdown/加粗/前缀/长剧名全部5集', box.mfScanEpisodeNosLoose(rawWithDrift).size, 5);
+  H.ok('宽松扫描集号正确', [1,2,3,4,5].every(n => box.mfScanEpisodeNosLoose(rawWithDrift).has(n)));
+
+  /* buildMergedScriptText 接收输出数组；每条 AI 消息作为独立元素 */
+  const asOutputs = (t) => t.split('\n\n').map(x => x);
+  /* 提纯（严格正则）只能认出第1集，其余4集全丢 → 闸门必须判定漏集 */
+  const purified = box.buildMergedScriptText(asOutputs(rawWithDrift), false);
+  H.ok('严格提纯确实漏集（复现 bug）', box.mfScanEpisodeNosLoose(purified).size < 5);
+  H.ok('闸门判定漏集', box.mfPurifyLostEpisodes(rawWithDrift, purified) === true);
+  H.ok('mfMergedWithGate 退回原文（含全部5集）', box.mfScanEpisodeNosLoose(box.mfMergedWithGate(asOutputs(rawWithDrift), false)).size === 5);
+
+  /* 正常稿：提纯不漏集 → 闸门放行，保持去重排序 */
+  const clean = synthetic(6);
+  H.ok('正常稿闸门不误触发', box.mfPurifyLostEpisodes(clean, box.buildMergedScriptText(asOutputs(clean), false)) === false);
+  H.eq('正常稿提纯仍保留6集', box.mfScanEpisodeNosLoose(box.mfMergedWithGate(asOutputs(clean), false)).size, 6);
+
+  /* 整条消息被解释头吞掉：creative 提纯后为空，原文仍在 → 闸门退回原文 */
+  const interrupted = '检测到上次生成中断，我将继续\n《魔都往事》第18集：续写\n正文18';
+  H.ok('解释头吞掉的集仍在宽松扫描里', box.mfScanEpisodeNosLoose(interrupted).has(18));
+  H.ok('提纯空稿时闸门退回原文', box.mfMergedWithGate([interrupted], false).indexOf('第18集') >= 0);
+
+  /* 字段/函数确实接进了下载主链路 */
+  H.ok('resolveDownloadText 用原文拼接', html.indexOf('const all = mfConcatRawOutputs(outputs)') >= 0);
+  H.ok('staged 正文有整车闸门', html.indexOf('mfPurifyLostEpisodes(rawAll, probe)') >= 0);
+  H.ok('历史读取用 mfHistoryProduct 补齐', html.indexOf('mfHistoryProduct(rec)') >= 0);
+  H.ok('历史保存用 mfMergedWithGate', html.indexOf('mfMergedWithGate(creative.length ? creative : outs, true, outs)') >= 0);
+
+  /* ★ v29.37 第二个 bug：全部产物/智能合并都只剩正文，缺总纲/大纲/设定/分集大纲 */
+  H.ok('scope=all 不再被阶段筛选拦截（新增 all 分支在 staged 之前）',
+    html.indexOf('if(scope === "all")') < html.indexOf('剧本助手：按用户勾选的阶段筛选'));
+  H.ok('scope=all 直接原文拼接', html.indexOf('const rawAll = mfConcatRawOutputs(outputs);\n        return rawAll || pendingDownload.text;') >= 0);
+  /* 大纲收集：分散在多条消息里的总纲/大纲/设定/分集大纲段都要收进来 */
+  const outlineSrc = fnSrc('buildMergedOutlineText');
+  const box2 = {}; vm.createContext(box2);
+  vm.runInContext(names.map(n => fnSrc(n)).join('\n') + '\n' + outlineSrc, box2);
+  const prepOutputs = [
+    '【总纲】三季规划：都市奋斗史',
+    '【大纲】主角刘大东从浦西到浦东的翻身',
+    '【设定】人物：刘大东；世界观：90年代上海',
+    '【分集大纲】第1集闯魔都；第2集旧货市场',
+    '《魔都往事》第1集：开场\n1-1 某地·清晨·内景\n【场景设计】：x\n△ 动作'
+  ].map(x => x);
+  const mergedOutline = box2.buildMergedOutlineText(prepOutputs);
+  H.ok('大纲收集含总纲', mergedOutline.indexOf('总纲') >= 0);
+  H.ok('大纲收集含大纲', mergedOutline.indexOf('剧情') >= 0 || mergedOutline.indexOf('翻身') >= 0);
+  H.ok('大纲收集含设定', mergedOutline.indexOf('世界观') >= 0);
+  H.ok('大纲收集含分集大纲', mergedOutline.indexOf('分集大纲') >= 0);
+  H.ok('大纲段按出现顺序拼接', mergedOutline.indexOf('总纲') < mergedOutline.indexOf('分集大纲'));
+  /* "当前这一轮"已从 UI 移除 */
+  H.ok('当前这一轮 radio 已移除', html.indexOf('value="current"') < 0);
+  H.ok('当前这一轮文案已移除', html.indexOf('当前这一轮') < 0);
+}
+
 H.summary('batch-orchestration');

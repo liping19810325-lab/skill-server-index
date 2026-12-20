@@ -796,7 +796,6 @@
             <div class="download-scope-title">下载范围（本对话窗口内的 AI 产物）</div>
             <label class="dl-scope-opt"><input type="radio" name="dlScope" value="all" checked><span><b>全部产物（全剧）</b><small id="dlScopeAllHint">按生成顺序合并窗口内所有 AI 回复，自动剔除批次交接行</small></span></label>
             <label class="dl-scope-opt" id="dlScopeMergedLabel"><input type="radio" name="dlScope" value="merged"><span><b>完整剧本（智能合并去重）</b><small id="dlScopeMergedHint">大纲 + 各集按集号排列；同一集多次修改只保留最新版本（仅剧本有效）</small></span></label>
-            <label class="dl-scope-opt"><input type="radio" name="dlScope" value="current"><span><b>当前这一轮</b><small>只下载最后一条生成结果（等同旧版行为）</small></span></label>
         </div>
         <div class="download-stages" id="downloadStagesBox">
             <div class="download-stages-title">选择要下载的阶段（剧本助手 · 可多选）</div>
@@ -1399,7 +1398,7 @@ const HELP_HTML = `
 <li>在左栏【算力总控】选择算力模式（默认「漫流算力」，当前可先用「本机算力」或「第三方API」）；<b>三个网页的算力档位各自独立</b>：创作台、导演画布、AI 剪辑台可以同时选用不同算力并行工作，在任一网页切档位都不会改动另外两个网页（同一网页的多个标签页仍同步）。导演画布内部仍是<b>两处联动</b>：画布左侧【算力总控】与生成节点里的「生成引擎」任意一处切换，另一处立即跟随；画布切总控时会把当前画布已有生成节点一起切（生成中的节点不打断，跑完后再由用户切换），在生成节点里单独改引擎只改那一个节点、新建生成节点默认跟随画布总控。<b>上下文窗口 token（32K / 64K / 128K / 256K / 1M）只对「本机算力」生效</b>；选「漫流算力」或「第三方API」时该栏自动改为「上下文长度：跟随所选模型（自适应）」，不再发送 max_tokens，由模型与服务商按自身上限决定（这类模型上下文普遍 256K 以上甚至 1M），切回本机算力会恢复并保留你上次设定的数字；</li>
 <li>可上传 TXT 剧本文件并勾选，会一并喂给AI（docx 请先另存为 txt）；</li>
 <li>输入创作指令，点击开始生成；</li>
-<li>点【下载产物 TXT】可<b>选择下载范围</b>：<b>全部产物（全剧）</b>把窗口内所有 AI 回复按生成顺序合并（自动剔除批次交接行，默认项）；<b>完整剧本（智能合并去重）</b>把大纲与各集按集号排列，<b>你手动编辑修改过的大纲与集数绝对优先</b>、不被后续批次的旧稿覆盖（仅剧本有效）；<b>当前这一轮</b>只下最后一条（旧版行为）。手动改过角色名等设定后，续写与后续各集都会按你改后的设定执行。历史产物里的「下载 TXT」仍是单条；<b>在吐字窗口任意位置双击鼠标可预览产物正文，点【✎ 编辑】在线修改、点【💾 保存】写回窗口，并同步最近一条历史产物（下载、送到画布、载入历史都用改后的文字）</b>；</li>
+<li>点【下载产物 TXT】可<b>选择下载范围</b>：<b>全部产物（全剧）</b>把窗口内所有 AI 回复按生成顺序合并（自动剔除批次交接行，默认项）；<b>完整剧本（智能合并去重）</b>把总纲/大纲/设定/分集大纲与各集正文按集号排列，<b>你手动编辑修改过的大纲与集数绝对优先</b>、不被后续批次的旧稿覆盖（仅剧本有效）。手动改过角色名等设定后，续写与后续各集都会按你改后的设定执行。历史产物里的「下载 TXT」仍是单条；<b>在吐字窗口任意位置双击鼠标可预览产物正文，点【✎ 编辑】在线修改、点【💾 保存】写回窗口，并同步最近一条历史产物（下载、送到画布、载入历史都用改后的文字）</b>；</li>
 <li>页面顶部的【历史产物1 / 2 / 3 / 更多历史产物】是本机浏览器缓存的历史项目：点按钮即可预览，弹窗内可载入当前对话或下载 TXT；生成完毕后自动缓存，最多保留 30 条，<b>不再提供一键清空全部历史的按钮</b>（容易误操作），要删除请到【更多历史产物】下拉里逐条点红色 ×。所有内容只存在你的浏览器里，不会上传。<b>历史产物按「项目」记录，而不是按每一轮生成</b>：一个剧本、一份美术资产提示词、一份生视频提示词各算一个产物；同一部剧分批写、继续写、反复修改互动，都会<b>持续更新同一条产物</b>（该条保存这个项目的全部输入、输出与互动，下载 TXT 一条即得完整项目正文，方便进一步处理），只有你<b>新开项目</b>（【新建对话】/【清空本页】/换成另一部剧或另一个技能）才会新建一条。<b>想恢复上次完整会话，点【历史产物1】（最新一条）→ 预览弹窗里【载入当前对话】即可，载入后继续写仍更新这一条。</b><b>【更多历史产物】下拉里每条右侧有 ✎ 改名与红色 × 删除</b>：改名后可自定义好记的名字（顶部快捷按钮、列表与预览标题同步显示），删除前会确认、只删这一条；用法与导演画布「更多画布」一致。</li>
 <li>点【⇢ 送到画布】会先弹出「现有画布 / 新建画布」两个选项，选好后再送到对应画布，点「取消 / 关闭」则不送达。<b>吐字生成中该按钮会置灰，点击会提示等生成完毕、不会送出半段内容</b>。选「现有画布」＝送到画布页当前打开（或上次使用）的那份画布；选「新建画布」＝新开画布页并自动新建一份画布，把产物作为提示词节点放进去。</li>
 </ol>
@@ -4700,6 +4699,34 @@ function parseScriptBlocks(text){
     });
     return { outline, episodes };
 }
+/* ===== v29.37 · 下载"原文为准"闸门 =====
+   背景（实测）：窗口里肉眼可见全集，但四种下载都缺集。根因是下载链路强制经过
+   parseScriptBlocks / extractCreativeBody 提纯：标题一旦写成 markdown/加粗/【AI】：前缀、
+   剧名超 40 字，或整条消息开头带"检测到上次生成中断/网络 error"等提示，整集就被丢掉。
+   铁律：窗口原文（collectAllAiOutputs）是权威；提纯结果只有当"没有弄丢任何集"时才采信，
+   一旦提纯漏集，一律退回原文拼接——宁可多带解释文字，也绝不缺集。 */
+/* 宽松集号扫描：容忍 markdown #、**、【AI】：前缀、长剧名、以及无书名号的"第N集："。
+   只用于覆盖度对比，不参与正文切分，避免误伤正常提纯。 */
+function mfScanEpisodeNosLoose(text){
+    const set = new Set();
+    const re = /^[ \t]*(?:#{1,6}[ \t]*)?(?:\*{1,3}[ \t]*)?(?:【[^】\n]{0,20}】[ \t]*[：:]?[ \t]*)?(?:《[^》\n]{1,120}》)?[ \t]*第[ \t]*(\d+)[ \t]*集[ \t]*[：:]/gm;
+    const s = String(text || "");
+    let m;
+    while((m = re.exec(s))){ const n = parseInt(m[1],10); if(Number.isFinite(n)) set.add(n); }
+    return set;
+}
+/* 窗口原文拼接：按生成顺序合并所有 AI 输出，只剔批次交接行，绝不改一个字。 */
+function mfConcatRawOutputs(outputs){
+    return (outputs||[]).map(o=>stripBatchTransitionLines(typeof o === "string" ? o : o.text)).filter(x=>x && x.trim()).join("\n\n");
+}
+/* 覆盖度闸门：rawSet 里若存在 purified 没识别到的集号 → 判定提纯漏集，返回 true。 */
+function mfPurifyLostEpisodes(rawText, purifiedText){
+    const rawSet = mfScanEpisodeNosLoose(rawText);
+    if(!rawSet.size) return false;   /* 原文无可识别集结构，交由调用方兜底，不误触发 */
+    const purSet = mfScanEpisodeNosLoose(purifiedText);
+    for(const no of rawSet){ if(!purSet.has(no)) return true; }
+    return false;
+}
 /* 权威大纲：用户手动改过的大纲优先（取最后一次手动编辑），否则取窗口里最后一份大纲。
    下载合并与自动续写共用，保证"改了角色名 → 后续全按新名"在两端同时生效。 */
 function getAuthoritativeOutline(){
@@ -4760,6 +4787,13 @@ function buildStagedDownloadText(outputs, stages){
     const picked = (stages && stages.length) ? stages : [1,2,3,4,5];
     const want = n => picked.indexOf(n) >= 0;
     const items = outputs.map((o,i)=> (typeof o === "string") ? { text:o, manual:false, order:i } : o);
+    /* ★ v29.37 原文为准闸门：正文提纯一旦丢集（标题格式漂移/整条被解释头吞掉），
+       整车退回窗口原文拼接，阶段切分一并作废——宁可多带解释文字，绝不缺集。 */
+    const rawAll = mfConcatRawOutputs(items);
+    if(want(5)){
+        const probe = buildMergedScriptText(items, false);
+        if(probe && mfPurifyLostEpisodes(rawAll, probe)) return rawAll;
+    }
     /* 正文阶段：只取各集正文（手动稿优先、按集号排序、去重），不带大纲——
        大纲由 ①②③④ 阶段负责，避免单选⑤混入大纲、或多选时大纲重复两遍 */
     const scriptText = want(5) ? buildMergedScriptText(items, false) : "";
@@ -4790,22 +4824,33 @@ function buildStagedDownloadText(outputs, stages){
 }
 /* 从窗口产物取权威大纲文本（复用 buildMergedScriptText 的大纲优先级逻辑，但不依赖集结构） */
 function buildMergedOutlineText(items){
-    let lastAny = "", lastManual = null;
-    items.forEach(it=>{
-        const p = parseScriptBlocks(it.text);
+    /* ★ v29.37：大纲区收集"所有"分散在各条消息里的前期阶段文本，而不是只取最后一条。
+       分批生成时总纲/大纲/设定/分集大纲往往各占一条 AI 消息，旧逻辑只认最后一条，
+       导致"智能合并"只剩正文。按出现顺序拼接同一阶段文本去重，手动稿覆盖同内容生成稿。 */
+    const PREP_RE = /总纲|多季总规划|全剧规划|整体规划|分集大纲|分集简介|分集梗概|逐集大纲|故事梗概|剧情梗概|大纲|设定|人设|人物|世界观|场景|道具|核心规则|爆款定位|主线三幕|故事背景|题材|画幅|规划/;
+    const segs = [];   // {text, manual, order}
+    items.forEach((raw,idx)=>{
+        const it = (typeof raw === "string") ? { text:raw, manual:false, order:idx } : raw;
+        const txt = String(it.text||"").trim();
+        if(!txt || /^【本批交付/.test(txt)) return;
+        const p = parseScriptBlocks(txt);
         if(p && p.outline && p.outline.trim()){
-            lastAny = p.outline;
-            if(it.manual && (!lastManual || it.order >= lastManual.order)) lastManual = { outline:p.outline, order:it.order };
+            /* 有集结构：集标题之前的段是大纲区 */
+            segs.push({ text:p.outline.trim(), manual:!!it.manual, order:(it.order!=null?it.order:idx) });
+        }else if(PREP_RE.test(txt)){
+            /* 无集结构但含大纲关键词：整段作为前期阶段文本（总纲/设定/分集大纲条） */
+            segs.push({ text:txt, manual:!!it.manual, order:(it.order!=null?it.order:idx) });
         }
     });
-    if(lastManual) return lastManual.outline;
-    if(lastAny) return lastAny;
-    /* 没有集结构但有大纲关键词的产物：整段当大纲 */
-    for(let i=items.length-1;i>=0;i--){
-        const t = String(items[i].text||"").trim();
-        if(/大纲|设定|世界观|人物|分集|总纲/.test(t) && !/^【本批交付/.test(t)) return t;
-    }
-    return "";
+    /* 按文本去重（保留最后一次出现，手动稿优先）：相同大纲被多批重复输出时只留一份 */
+    const byText = new Map();
+    segs.forEach(s=>{
+        const key = s.text.replace(/\s+/g," ").slice(0, 300);
+        const prev = byText.get(key);
+        if(!prev || s.order >= prev.order || (s.manual && !prev.manual)) byText.set(key, s);
+    });
+    const picked = Array.from(byText.values()).sort((a,b)=>a.order-b.order).map(s=>s.text);
+    return picked.join("\n\n");
 }
 function buildMergedScriptText(outputs, includeOutline){
     /* includeOutline 默认 true（保持"完整剧本"旧行为）；传 false 时只返回各集正文、不带大纲——供五阶段筛选里单选⑤使用 */
@@ -4853,6 +4898,14 @@ function buildMergedScriptText(outputs, includeOutline){
     Array.from(episodes.keys()).sort((a,b)=>a-b).forEach(no=> parts.push(episodes.get(no)));
     return parts.join("\n\n");
 }
+/* 智能合并 + 覆盖度闸门：提纯结果若丢了原文里存在的集号，一律退回原文拼接。
+   rawOutputs 为闸门基准（默认 outputs 自身）；调用方若传入已提纯的文本，务必额外传完整原文作基准。 */
+function mfMergedWithGate(outputs, includeOutline, rawOutputs){
+    const rawText = mfConcatRawOutputs(rawOutputs || outputs);
+    const merged = buildMergedScriptText(outputs, includeOutline);
+    if(!merged || mfPurifyLostEpisodes(rawText, merged)) return rawText;
+    return merged;
+}
 let pendingDownload = null;
 const DOWNLOAD_FALLBACK_NOTE = "当前浏览器 / 预览环境不支持弹出系统「另存为」窗口，无法在网页里选择文件夹。文件会保存到浏览器默认下载目录（可在浏览器「设置 → 下载内容」里修改位置）；文件名可在这里改。";
 /* scopeEnabled=true（顶部主下载按钮）显示范围选择；历史单条下载不传，隐藏范围、固定 current */
@@ -4895,6 +4948,23 @@ function resolveDownloadText(){
     }
     if(scope === "current") return pendingDownload.text;
     const outputs = collectAllAiOutputs();
+    /* ★ v29.37：「全部产物（全剧）」= 窗口原文全量拼接，含总纲/大纲/设定/分集大纲/正文。
+       绝不被阶段筛选拦截（旧 bug：剧本技能下 all 被 staged 提纯成只剩正文）。
+       仅当用户明确"部分勾选"阶段（非全选）时才尊重阶段筛选。 */
+    if(scope === "all"){
+        let picked = [];
+        if(currentSkillKey === "a" && downloadStagesBox && !downloadStagesBox.hidden){
+            picked = Array.from(document.querySelectorAll('input[name="dlStage"]:checked'))
+                .map(cb=>parseInt(cb.value,10)).filter(n=>n>=1 && n<=5);
+        }
+        const allStages = (!picked.length) || picked.length >= 5;   /* 未勾或全勾 = 要全部内容 */
+        if(!allStages){
+            const staged = buildStagedDownloadText(outputs, picked);
+            if(staged) return staged;
+        }
+        const rawAll = mfConcatRawOutputs(outputs);
+        return rawAll || pendingDownload.text;
+    }
     /* 剧本助手：按用户勾选的阶段筛选（可单选/多选）；未勾任何阶段时按全选处理 */
     if(currentSkillKey === "a" && downloadStagesBox && !downloadStagesBox.hidden){
         const picked = Array.from(document.querySelectorAll('input[name="dlStage"]:checked'))
@@ -4903,11 +4973,11 @@ function resolveDownloadText(){
         if(staged) return staged;
     }
     if(scope === "merged"){
-        const merged = buildMergedScriptText(outputs);
+        const merged = mfMergedWithGate(outputs);   /* ★ v29.37：提纯漏集时自动退回原文 */
         if(merged) return merged;
         append("⚠️ 当前窗口未识别到剧本集结构，已改用「全部产物」合并。", "tip");
     }
-    const all = outputs.map(o=>stripBatchTransitionLines(o.text)).join("\n\n");
+    const all = mfConcatRawOutputs(outputs);   /* ★ v29.37：全部产物=窗口原文拼接，名副其实 */
     return all || pendingDownload.text;
 }
 function closeDownloadDialog(){
@@ -5117,7 +5187,7 @@ window.addEventListener("message", (ev)=>{
 function newSessionFromHistory(){
     const rec = currentPreviewHistoryRecord();
     if(!rec) return;
-    const text = String(rec.aiResult || "");
+    const text = mfHistoryProduct(rec).text;   /* ★ v29.37：旧记录缺集时用 chatHtml 原文补齐 */
     if(!text.trim()){ append("💡 这条历史产物没有正文，无法加入新建对话。", "tip"); return; }
     const payload = { text: text, at: Date.now(), from: "history" };
     const stored = safeStorage.set(MF_NEW_SESSION_KEY, JSON.stringify(payload));
@@ -5590,15 +5660,17 @@ function mfRecordMatchesProject(rec, fp){
 /* 该项目要写进产物的"完整干净正文"：剧本用智能合并去重，其它技能合并全部 AI 输出。 */
 function mfProjectProductText(){
     try{
+        const outs = collectAllAiOutputs();   /* ★ v29.37：完整原文作闸门基准 */
         if(currentSkillKey === "a"){
             const creative = collectCreativeOutputs();
-            const merged = buildMergedScriptText(creative.length ? creative : collectAllAiOutputs());
+            /* ★ v29.37：提纯结果若丢集，mfMergedWithGate 自动退回原文，不再把缺集稿存进历史 */
+            const merged = mfMergedWithGate(creative.length ? creative : outs, true, outs);
             if(merged && merged.trim()) return merged;
         }
     }catch(e){}
     try{
         const outs = collectAllAiOutputs();
-        const joined = outs.map(o=>stripBatchTransitionLines(o.text)).filter(x=>x.trim()).join("\n\n");
+        const joined = mfConcatRawOutputs(outs);   /* ★ v29.37：原文拼接 */
         if(joined.trim()) return joined;
     }catch(e){}
     return String(fullAiText || "");
@@ -5938,7 +6010,8 @@ function closeHistoryMenu(){
 function openHistoryRecord(idx){
     const rec = readHistoryRecords()[idx];
     if(!rec){ alert("这条历史产物已不存在"); renderHistoryBar(); return; }
-    const text = (typeof rec.aiResult === "string") ? rec.aiResult.trim() : "";
+    const hp = mfHistoryProduct(rec);   /* ★ v29.37：旧记录缺集时用 chatHtml 原文补齐 */
+    const text = hp.text.trim();
     if(!text){ alert("这条历史记录没有保存产物正文"); return; }
     activeHistoryIndex = idx;
     renderHistoryBar();
@@ -5955,12 +6028,32 @@ function currentPreviewHistoryRecord(){
     if(!Number.isFinite(idx) || idx < 0) return null;
     return readHistoryRecords()[idx] || null;
 }
+/* ★ v29.37 历史产物读取的"原文为准"修复：
+   旧记录的 aiResult 是提纯链生成的，可能缺集；而 chatHtml 是完整窗口快照（用户肉眼可见全集）。
+   读取时从 chatHtml 重建原文，若 aiResult 缺集则用原文替换——保证历史预览/下载/新建对话都不缺集。
+   返回 {text, repaired}。 */
+function mfHistoryProduct(rec){
+    const stored = String(rec && typeof rec.aiResult === "string" ? rec.aiResult : "");
+    let raw = "";
+    try{
+        const box = document.createElement("div");
+        box.innerHTML = String(rec && rec.chatHtml || "");
+        const outs = [];
+        box.querySelectorAll(".msg.ai").forEach((n,i)=>{
+            const t = String(n.innerText || n.textContent || "").replace(/^【AI】[：:]\s*/, "").trim();
+            if(t) outs.push(t);
+        });
+        raw = mfConcatRawOutputs(outs);
+    }catch(e){ /* DOM 重建失败（沙箱环境无 DOM）时退回已存 aiResult，不阻断读取 */ }
+    if(raw && mfPurifyLostEpisodes(raw, stored)) return { text:raw, repaired:true };
+    return { text:stored, repaired:false };
+}
 function loadHistoryRecordToChat(){
     const rec = currentPreviewHistoryRecord();
     if(!rec) return;
     if(!confirm("载入这条历史产物会清空当前聊天框，确认？")) return;
     chatBox.innerHTML = rec.chatHtml || "";
-    fullAiText = rec.aiResult || "";
+    fullAiText = mfHistoryProduct(rec).text;   /* ★ v29.37：旧记录缺集时用 chatHtml 原文补齐 */
     refreshBaseRef();   /* 载入历史后基准指向该历史稿的最后一条 AI 回复 */
     currentSkillName = rec.skillName || "";
     currentSkillKey = rec.skillKey || "";
@@ -5984,7 +6077,8 @@ function downloadHistoryRecord(){
     const rec = currentPreviewHistoryRecord();
     if(!rec) return;
     const date = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-    Promise.resolve(saveTextWithDialog(rec.aiResult || "", `历史产物_${date}.txt`))
+    const hp = mfHistoryProduct(rec);   /* ★ v29.37：旧记录缺集时用 chatHtml 原文补齐 */
+    Promise.resolve(saveTextWithDialog(hp.text, `历史产物_${date}.txt`))
         .catch(e => console.error("保存历史产物失败：", e));
 }
 
