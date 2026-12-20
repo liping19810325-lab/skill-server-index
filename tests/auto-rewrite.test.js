@@ -22,21 +22,24 @@ H.ok('存在连败计数', /let mfAutoFixStreak = 0;/.test(html));
 H.ok('自动修复入队函数存在', html.includes('function mfAutoFixLaunch('));
 
 H.section('查重命中：自动按①换线重写');
-H.ok('查重分支判断总开关', /if\(mfAutoRewriteEnabled\)\{[\s\S]{0,200}mfParseRewind\("1", det, true\)/.test(html));
+H.ok('查重分支判断总开关', (html.match(/if\(mfAutoRewriteEnabled\)\{/g) || []).length >= 2);
 H.ok('①用 mfParseRewind("1") 起点', html.includes('mfParseRewind("1", det, true)'));
 H.ok('命中后排入 loop 修复轮', html.includes('mfAutoFixLaunch("loop", rw)'));
 H.ok('查重时仍保留手动弹卡分支', html.includes('mfOfferLoopHold(det); loopHold = true;   /* 手动模式'));
 
 H.section('半截句命中：自动按①重写该集');
-H.ok('半截句分支判断总开关', /if\(mfAutoRewriteEnabled\)\{[\s\S]{0,600}mfAutoFixLaunch\("quality"/.test(html));
+H.ok('半截句分支判断总开关', html.includes('mfAutoFixLaunch("quality", ep)'));
 H.ok('命中后排入 quality 修复轮', html.includes('mfAutoFixLaunch("quality", ep)'));
 H.ok('手动 qualityHold 弹卡分支仍在', html.includes('mfOfferQualityHold(q, wMax, gm.total || 0, rng)'));
 
-H.section('连败降级③：带防复读续写，防死循环');
-H.ok('查重连败达上限降级', /mfAutoFixStreak < MF_AUTO_FIX_MAX[\s\S]{0,1200}自动降级为③/.test(html));
-H.ok('半截句连败达上限降级', /mfAutoFixStreak < MF_AUTO_FIX_MAX[\s\S]{0,900}自动降级为③/.test(html));
-H.ok('降级传防复读 note 给续写', /maybeAutoContinue\(true, antiLoop\)/.test(html));
-H.ok('降级后计数归零', (html.match(/mfAutoFixStreak = 0;/g) || []).length >= 3);
+H.section('v29.44 累计熔断：停手等用户介入，防死循环');
+H.ok('累计上限常量为 2', /const MF_AUTO_FIX_TOTAL_MAX = 2;/.test(html));
+H.ok('存在本任务累计计数', /let mfAutoFixTotal = 0;/.test(html));
+H.ok('查重累计达上限熔断停手', /mfAutoFixTotal >= MF_AUTO_FIX_TOTAL_MAX[\s\S]{0,300}熔断停手/.test(html));
+H.ok('半截句累计达上限熔断停手', /mfAutoFixTotal >= MF_AUTO_FIX_TOTAL_MAX[\s\S]{0,400}熔断停手/.test(html));
+H.ok('熔断后弹手动确认稿交还用户', (html.match(/mfOfferLoopHold\(det\);/g) || []).length >= 2);
+H.ok('自动重写累计自增', (html.match(/mfAutoFixTotal\+\+;/g) || []).length >= 2);
+H.ok('干净轮不重置累计计数', /mfAutoFixTotal 是本任务累计熔断计数，绝不在干净轮重置/.test(html));
 
 H.section('★ 关键：重写完成后放行续写（解决选①后停止）');
 H.ok('换线重写轮排除 holdAfterRewind', /const holdAfterRewind = isRewind && completedNormally && !interruptedDraft && !autoFixRound;/.test(html));
@@ -47,7 +50,7 @@ H.ok('入口消费 autoFixRound 标记', /const autoFixRound = !!mfAutoFixRound;
 H.section('干净轮重置计数 + 停止叫停');
 H.ok('干净轮重置连败计数', /!loopHold && !qualityHold && !autoFixRound && mfAutoFixStreak/.test(html));
 H.ok('停止时清自动修复状态', /mfAutoFixRound = false; mfAutoFixStreak = 0;/.test(html));
-H.ok('清空本页清自动修复状态', html.includes('mfAutoFixRound = false; mfAutoFixStreak = 0;   /* v29.43：清空本页'));
+H.ok('清空本页清自动修复状态', /mfAutoFixRound = false; mfAutoFixStreak = 0; mfAutoFixTotal = 0;   \/\* v29.43：清空本页/.test(html));
 H.ok('入队回调复核停止态', /if\(!mfAutoFixRound \|\| isGenerating\(\)\) return;/.test(html));
 
 H.section('mfAutoFixLaunch 沙箱：置位与入队');

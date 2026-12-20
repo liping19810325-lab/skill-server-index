@@ -11,6 +11,7 @@ const suites = [
   'stage-machine.test.js',
   'quality-rewind.test.js',
   'auto-rewrite.test.js',
+  'auto-rewrite-loop.test.js',
   'material-full-script.test.js',
   'batch-orchestration.test.js',
   'stability-bc.test.js',
