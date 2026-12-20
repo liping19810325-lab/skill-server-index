@@ -181,7 +181,42 @@ H.section('qualityHold 确认分支：① 真的置位重写+续写');
   H.ok('③ 走 maybeAutoContinue', e.calls.includes('maybeAutoContinue'));
 }
 
+H.section('v29.45「从第N集开始重写」措辞：有复读证据即按换线重写（用户踩坑回归）');
+{
+  /* 用户原话：熔断确认卡里输入「从第32集开始重写」，旧口径只认"换线"二字 → 被当成普通续写从第36集写起。
+     现在有 loopDet 时应识别为换线重写，from 取指令里的 32、to 取证据区间 35。 */
+  const e = makeEnv({ typed: '从第32集开始重写', pending: LOOP_PENDING });
+  e.sandbox.entry();
+  H.eq('loopHold + 从第32集开始重写 → from=32', e.sandbox.mfRewindPlan && e.sandbox.mfRewindPlan.from, 32);
+  H.eq('loopHold + 从第32集开始重写 → to=证据区间', e.sandbox.mfRewindPlan && e.sandbox.mfRewindPlan.to, 74);
+  H.ok('走了 sendMessage 而非续写', e.calls.includes('sendMessage') && !e.calls.includes('maybeAutoContinue'));
+  H.eq('note 不残留"开始"', e.sandbox.mfRewindPlan && e.sandbox.mfRewindPlan.note, '');
+}
+{
+  /* 变体措辞都认：重新写 / 重写 / 改写 / 中文数字 */
+  for (const typed of ['从第55集重写', '从第55集重新写', '从第55集改写', '从第五十五集开始重写']) {
+    const r = makeEnv({ typed }).sandbox.mfParseRewind(typed, LOOP_DET, false);
+    H.ok('有证据识别换线意图：' + typed, !!(r && r.from === 55));
+  }
+}
+{
+  /* 关键防误伤：无复读证据的普通委托里，「从第N集重写到第M集」是定向起点续写，绝不能被当换线吞掉。 */
+  for (const typed of ['从第32集开始重写', '从第12集重写到第100集', '从第55集改写']) {
+    const r = makeEnv({ typed }).sandbox.mfParseRewind(typed, null, false);
+    H.eq('无证据不误伤普通委托：' + typed, r, null);
+  }
+  const e = makeEnv({ typed: '从第32集开始重写', pending: QUALITY_PENDING });
+  H.eq('qualityHold 态不被换线通道吞掉', e.sandbox.entry(), 'FELL_THROUGH');
+}
+{
+  /* mfHasRewindIntent 兜底同源：有证据认、无证据不认 */
+  const s = makeEnv({ typed: '' }).sandbox;
+  H.ok('hasRewindIntent 有证据认', s.mfHasRewindIntent('从第32集开始重写', false, LOOP_DET));
+  H.eq('hasRewindIntent 无证据不认', s.mfHasRewindIntent('从第32集开始重写', false, null), false);
+}
+
 H.section('静态护栏');
+H.ok('mfParseRewind 有 det 时放宽措辞', /const explicitStart = .*重写\|重做\|改写/.test(html));
 H.ok('通用拦截带 qualityHold 守卫', /if\(rwTyped && !rwQHold\)/.test(html));
 H.ok('opt1 受 allowOpt1 限定', /const opt1 = !!allowOpt1 &&/.test(html));
 H.ok('文案已改正', html.includes('没有可用的检测证据，或指令里没写集号'));

@@ -93,4 +93,10 @@ H.section('mfAutoFixLaunch 沙箱：置位与入队');
   H.ok('quality 分支入队', sandbox.__enq === true);
 }
 
+H.section('v29.45 换线意图措辞放宽（熔断确认卡用户踩坑）');
+H.ok('mfParseRewind 有证据时认「从第N集开始重写」', /explicitStart = .*重写\|重做\|改写\|写/.test(html));
+H.ok('放宽仅当有 det（不误伤普通委托）', /!!det && explicitStart/.test(html));
+H.ok('mfHasRewindIntent 同源放宽', /fnHasRewindIntent|mfHasRewindIntent[\s\S]{0,400}!!det && new RegExp/.test(html));
+H.ok('note 清理吃掉"开始"', html.includes('换线|换条线|换条故事线|开始|重新|重'));
+
 H.summary('auto-rewrite');

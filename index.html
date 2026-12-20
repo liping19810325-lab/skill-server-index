@@ -4336,11 +4336,14 @@ const MF_EP_NUM = "(?:\\d+|[零〇一二两三四五六七八九十百]+)";
      半截句自检(qualityHold)三选项里的「1」是「① 重写这一集 + 续写」，语义完全不同，
      旧代码无条件认 1 会让通用拦截抢在确认分支前 return，把用户卡死。
    ★用于「有换线意图但算不出起点」时给出明确提示，绝不静默降级成普通续写（那会重演已写集）。 */
-function mfHasRewindIntent(cmd, allowOpt1){
+function mfHasRewindIntent(cmd, allowOpt1, det){
     const s = String(cmd||"").trim();
     if(!s) return false;
     if(allowOpt1 && /^[1１①一]$/.test(s)) return true;
-    return /换线|换条线|换条故事线|另起(?:一条|一)?(?:线|剧情|故事)|改换(?:情节|剧情|故事)线/.test(s);
+    if(/换线|换条线|换条故事线|另起(?:一条|一)?(?:线|剧情|故事)|改换(?:情节|剧情|故事)线/.test(s)) return true;
+    /* ★ v29.45：与 mfParseRewind 同源——有复读证据时「从第N集开始重写」也算换线意图，
+       这样即使起因证据失效算不出起点，也会走"明确提示请补集号"而不是静默降级成续写。 */
+    return !!det && new RegExp("(?:从|自)\\s*第?\\s*" + MF_EP_NUM + "\\s*集?\\s*(?:开始|重新|重)?\\s*(?:重写|重做|改写|写)").test(s);
 }
 /* 是否属于「加载技能后要自动执行」的确认类指令：纯 1/2/3 选项，或明确的换线意图。
    ★普通问题（如「检测这个剧本有没有重复剧情？」）不是，不会被挂起，加载技能后不会突然执行。 */
@@ -4403,7 +4406,16 @@ function mfParseRewind(cmd, det, allowOpt1){
     if(!s) return null;
     const span = mfLoopSpan(det);
     const opt1 = !!allowOpt1 && /^[1１①一]$/.test(s);
-    const hasRewind = /换线|换条线|换条故事线|另起(?:一条|一)?(?:线|剧情|故事)|改换(?:情节|剧情|故事)线/.test(s);
+    /* ★ v29.45：确认卡推荐项①写的是「从重复的起点换条线重写」，但用户自然说法常是
+       「从第32集开始重写」「从第32集重写」「从第32集重新写」——不带"换线"二字。
+       旧口径只认"换线/换条线"，导致这类指令被当成普通续写、从写到的最新集之后接着写，
+       完全无视用户明确指定的起点（用户踩坑：让它从第32集重写，却从第36集续写）。
+       这里把"从第N集 + 开始/重新 + 重写/重做/改写"也纳入换线意图，但仅当有复读证据 det 时
+       （复读确认态/上传检测态）——无证据的普通委托里「从第N集重写到第M集」是定向起点续写，
+       语义完全不同，绝不误伤。 */
+    const explicitStart = new RegExp("(?:从|自)\\s*第?\\s*" + MF_EP_NUM + "\\s*集?\\s*(?:开始|重新|重)?\\s*(?:重写|重做|改写|写)").test(s);
+    const hasRewind = /换线|换条线|换条故事线|另起(?:一条|一)?(?:线|剧情|故事)|改换(?:情节|剧情|故事)线/.test(s)
+        || (!!det && explicitStart);
     if(!opt1 && !hasRewind) return null;
     let from = span ? span.from : 0, to = span ? span.to : 0;
     const mFrom = s.match(new RegExp("(?:从|自)\\s*第?\\s*(" + MF_EP_NUM + ")\\s*集"));
@@ -4415,7 +4427,7 @@ function mfParseRewind(cmd, det, allowOpt1){
     /* 用户给的方向：去掉选项数字/触发句后剩下的文字 */
     let note = s.replace(/^[1１①一][\s，,。：:\-]*/, "").trim();
     note = note.replace(new RegExp("^(?:请|帮我)?(?:从|自)?\\s*第?\\s*" + MF_EP_NUM
-        + "\\s*集?\\s*(?:换线|换条线|换条故事线|重新|重)?\\s*(?:重写|重做|改写|写)?", "i"), "").trim();
+        + "\\s*集?\\s*(?:换线|换条线|换条故事线|开始|重新|重)?\\s*(?:重写|重做|改写|写)?", "i"), "").trim();
     note = note.replace(/^[:：,，\s]+/, "").trim();
     return { from, to, note, avoid: mfLoopAvoidPoints(det) };
 }
@@ -9681,7 +9693,7 @@ function initUI(){
             /* ★失败不让步：识别到换线意图，却因证据失效算不出起点（如加载技能清了确认态、
                刷新后快照丢失）。此时若静默放过，会被 mfAutoContinue 当成普通续写从第 95 集写起，
                正是用户遇到的 bug。明确提示并停住，保留原文让用户带集号重写，绝不降级成续写。 */
-            if(mfHasRewindIntent(rwTyped, rwAllowOpt1)){
+            if(mfHasRewindIntent(rwTyped, rwAllowOpt1, rwDet)){
                 mfEchoSubmittedCommand(rwTyped);   /* 指令已送出：回显到吐字窗口并清空指令框 */
                 append("⚠️ 识别到换线重写，但没能确定起点集（没有可用的检测证据，或指令里没写集号）。"
                      + "请在指令框写明集号，例如「从第56集换线重写」，再点开始；"
