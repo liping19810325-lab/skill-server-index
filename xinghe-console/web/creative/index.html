@@ -398,6 +398,10 @@
            旧的半截正文仍留在窗口作历史，但合并下载时按集号取最后生成的一版（完整版）。 */
         .msg.ai.mf-superseded { opacity: .55; }
         .msg.ai.mf-superseded::before { content: "♻️ 此稿的第 " attr(data-mf-fix-ep) " 集已由后面的完整版替换（下方新稿为准）"; display: block; font-size: 11px; color: var(--green); margin-bottom: 4px; }
+        /* ★ v29.40 内容有效性机制：无效内容（提示/用户输入/半截稿/废弃稿/纯解释）亮度减半，
+           有效正文（总纲/大纲/设定/分集大纲/剧本正文）保持正常白色。显示与下载共用 mfClassifyMsg 判定。 */
+        .msg.mf-dim { opacity: .5; }
+        .msg.mf-dim::after { content: attr(data-mf-dim-label); display: block; font-size: 10.5px; color: var(--muted); margin-top: 3px; opacity: .8; }
         /* 离线助手的可点追问按钮 */
         .kb-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
         .kb-chip { border: 1px solid var(--blue); background: transparent; color: #93c5fd; border-radius: 999px; padding: 6px 13px; font-size: 12.5px; line-height: 1.5; cursor: pointer; transition: background .15s, color .15s; }
@@ -1227,6 +1231,23 @@ let mfResumeHoldAfter = false;
    产物按集号取最后生成的一版覆盖旧稿，旧消息打「已替换」标记；写完即停，
    照旧跑复读检测闭环（命中就再拦一次），不自动一路写下去。 */
 let mfRewindPlan = null;
+/* ===== v29.43 全自动重写闭环（默认开启）=====
+   查重/半截句命中后不再弹 1/2/3 确认稿，直接按①自动重写并继续写后面的集，直到写满目标。
+   · mfAutoRewriteEnabled：总开关，默认 true；停止/清空时不动（用户可照旧随时叫停）。
+   · mfAutoFixRound：本轮是"自动修复轮"（换线重写/半截句重写），完成回调据此保留续写锚点
+     与目标集数、主动排入下一批——解决"选①重写后停止"的老问题（旧逻辑 9145 行无条件清锚点）。
+   · mfAutoFixStreak：同一批连续按①重写仍失败的次数，达 MF_AUTO_FIX_MAX 次降级③带防复读续写，防死循环。
+   ★ v29.44 死循环熔断：换线重写的新稿与"被打灰但仍在窗口"的旧稿同剧同设定，必然再次命中查重 →
+     又重写同一批 → 无限自激（用户实测反复重写2-9集且越跑越卡）。三处根治：
+     ① mfCollectHistoryForLoop 排除 mf-superseded 作废稿，不再当查重燃料；
+     ② 自动①重写范围取"本轮实际写出的集号"，不再被 det 里历史那一处的集号带偏；
+     ③ 新增 mfAutoFixTotal 本任务累计重写次数，达 MF_AUTO_FIX_TOTAL_MAX 即熔断停手、弹确认稿请用户介入。 */
+const MF_AUTO_FIX_MAX = 3;
+const MF_AUTO_FIX_TOTAL_MAX = 2;   /* 本任务累计自动重写上限：达此即停手，防跨批次自激循环 */
+let mfAutoRewriteEnabled = true;
+let mfAutoFixRound = false;
+let mfAutoFixStreak = 0;
+let mfAutoFixTotal = 0;            /* 本任务累计自动重写次数：不受干净轮重置影响，只在新任务/停止/清空时归零 */
 /* 上传剧本「检测复读」命中时的证据缓存：只供后续「从第N集换线重写」取起点与负面清单，
    ★不是待确认态——检测报告出完就结束，绝不锁住对话（用户下一句永远按新指令处理）。 */
 let mfLastUploadLoopDet = null;
@@ -1964,6 +1985,7 @@ function saveChatPreview(){
         try{ n.setAttribute("data-manual-edited", "1"); }catch(e){}
         try{ setBaseMsg(n, true); }catch(e){}
     }
+    try{ mfRefreshMsgDim(); }catch(e){ /* v29.40：重算失败不阻断编辑写回 */ }
     syncEditedHistory(before, after);
     resetPreviewEditor();
     modalTextEl.textContent = after;
@@ -2556,6 +2578,11 @@ function append(text, type = "tip") {
     div.className = `msg ${type}`;
     div.innerText = text;
     chatBox.appendChild(div);
+    /* v29.40：新消息即时判定有效性（tip/user/err 立即变灰），只判这一个节点，避免全量重算 */
+    try{
+        const c = mfClassifyMsg(div);
+        if(!c.valid){ div.classList.add("mf-dim"); div.setAttribute("data-mf-dim-label", c.label || ""); }
+    }catch(e){ /* 判定失败不影响消息正常显示 */ }
     chatScrollBottom();   /* 跟随时才滚底；用户上滑查看历史时保持其位置 */
     scheduleLiveSave();
     return div;
@@ -2591,6 +2618,7 @@ function snapshotLiveSession(){
         mfDailyAiText: mfDailyAiText,
         mfAutoContinue: mfAutoContinue,
         mfScriptGoal: mfScriptGoal,
+        mfAutoFixTotal: mfAutoFixTotal,   /* v29.44：自动重写累计次数随现场保存，刷新不能绕过熔断停手 */
         /* #7：待确认状态（对齐稿/中断续写/复读确认）随现场保存——生成已结束、显示确认稿时刷新，
            窗口里提示文字虽在，但语义若丢失，点「开始」会变成全新指令。恢复后走原确认分支。 */
         mfClarifyPending: (typeof mfClarifyPending !== "undefined" && mfClarifyPending && typeof mfClarifyPending === "object")
@@ -2652,11 +2680,13 @@ function restoreLiveSession(){
         if(typeof s.chatHtml === "string") chatBox.innerHTML = s.chatHtml;
         /* 老现场里已有的复读报告/确认稿是纯文本 DOM：恢复时补一次证据标题高亮（函数幂等） */
         try{ chatBox.querySelectorAll(".msg.tip").forEach(n=>mfHighlightLoopEvidence(n)); }catch(e){}
+        try{ mfRefreshMsgDim(); }catch(e){ /* v29.40：重算失败不阻断现场恢复 */ }
         fullAiText = typeof s.fullAiText === "string" ? s.fullAiText : "";
         mfDailyAiText = typeof s.mfDailyAiText === "string" ? s.mfDailyAiText : "";
         /* 续写锚点随现场恢复：刷新后自动续写链不中断（结构做基本校验，异常值退回 null）。 */
         mfAutoContinue = (s.mfAutoContinue && typeof s.mfAutoContinue.from === "number" && s.mfAutoContinue.from >= 1) ? s.mfAutoContinue : null;
         mfScriptGoal = (s.mfScriptGoal && typeof s.mfScriptGoal.total === "number" && s.mfScriptGoal.total >= 1) ? s.mfScriptGoal : null;
+        mfAutoFixTotal = (typeof s.mfAutoFixTotal === "number" && s.mfAutoFixTotal >= 0) ? s.mfAutoFixTotal : 0;   /* v29.44：累计重写次数随现场恢复 */
         /* #7：恢复待确认状态。只接受结构合法的对象（有 cmd/brief），避免损坏的快照污染确认分支。 */
         mfClarifyPending = (s.mfClarifyPending && typeof s.mfClarifyPending === "object"
             && typeof s.mfClarifyPending.cmd === "string") ? s.mfClarifyPending : null;
@@ -2727,6 +2757,7 @@ function clearCurrentPage(){
        （sendQueue 已由上方 stopGenerate() 清空；画幅是面板物理按钮的全局态，按最高优先级保留不动。） */
     mfResumeMode = false; mfResumeDom = null; mfResumeUserNote = "";
     mfResumeHoldAfter = false; mfFixEpisodeTarget = 0; mfQualityFixContinue = false; mfRewindPlan = null; mfLastUploadLoopDet = null;
+    mfAutoFixRound = false; mfAutoFixStreak = 0; mfAutoFixTotal = 0;   /* v29.43：清空本页=放弃自动修复链与其重试计数；v29.44 累计计数一并归零 */
     mfSkillPendingCmd = null;   /* 清空本页=放弃「先输后加载」的挂起指令 */
     mfProjectId = "";   /* 清空即开新项目：下次生成会新建一条历史产物，不覆盖旧项目 */
     mfArchives = []; mfRenderArchiveUI();   /* 归档列表随项目走：新项目不带旧剧的摘要 */
@@ -2799,6 +2830,12 @@ function stopGenerate(keepContinuation) {
            用户点停止就是放弃当前任务，留着会误导。静默移除，不额外刷提示。 */
         try{ mfClearPendingCards(); }catch(e){}
         if(mfAutoContinue || mfScriptGoal){ mfAutoContinue = null; mfScriptGoal = null; if(!mfStopQuiet) append("🛑 已取消自动续写。", "tip"); }
+        /* v29.43：用户停止即放弃自动修复链（清轮次标记+重试计数+已入队的修复意图），
+           否则下次点「开始」会被残留的 mfRewindPlan/mfFixEpisodeTarget 误判成换线重写。 */
+        if(mfAutoFixRound || mfAutoFixStreak || mfAutoFixTotal || mfRewindPlan || mfFixEpisodeTarget){
+            mfAutoFixRound = false; mfAutoFixStreak = 0; mfAutoFixTotal = 0;   /* v29.44：用户停止即放弃自动修复链与其累计计数 */
+            mfRewindPlan = null; mfFixEpisodeTarget = 0; mfQualityFixContinue = false;
+        }
         mfInterruptReason = "";   /* 用户停止=放弃中断续写，避免停止后又弹出确认框 */
         mfResumeHoldAfter = false;/* 用户再次停止=放弃「补完即停」的暂停态 */
         /* #6：用户主动停止/换技能 = 放弃待确认的理解稿（对齐稿/中断确认/复读确认），
@@ -3020,9 +3057,34 @@ function mfMatchEpisodeRange(s, pattern){
     }
     return null;
 }
+/* ★ v29.46 B：补写/重写语境识别。
+   用户说「缺了第130-136集，需要补写这6集」「从第32集开始重写」「把第137集重写一遍」时，
+   指令里的区间/集号是"要修补的局部"，不是全剧新目标——绝不能据此把 mfScriptGoal.total
+   从 150 覆盖成 136，否则写满136就提前收尾、137-150不再续写，还可能另起剧情线冲突。
+   注意：这里只识别"局部修补"，纯新委托（写一部150集剧本）与定向起点续写（从第12集重写到100集）不受影响。 */
+function mfIsGapPatch(cmd){
+    const s = String(cmd||"").trim();
+    if(!s) return false;
+    /* 缺集/补写/补齐：明确指向已完成剧本的局部修补 */
+    if(/缺了|缺少|漏了|漏写|漏掉|补写|补齐|补回|补上|补这|补那|把.{0,8}(?:集|缺).{0,6}补|还差.{0,6}集/.test(s)) return true;
+    /* 定向重写/重做某集：局部重写，不建新目标。
+       ★ 但「从第N集重写到第M集 / 从第N集起写到第M集」是定向起点续写（起点+终点拉通），
+       必须放行给 parseScriptGoalFromCommand 建立 from=N,total=M，否则起点锚点丢失——
+       这是 quality-rewind.test.js 明确守护的行为，误拦会让这类指令退化成 from=1。 */
+    const hasRewrite = /(?:重\s*写|重\s*做|改\s*写|重新\s*写|换线重写)/.test(s);
+    if(hasRewrite){
+        const hasSpanTo = /(?:写\s*到|写\s*满|写\s*完|到|至)\s*第?\s*\d+\s*集/.test(s)
+            && /(?:从|自)\s*第?\s*\d+\s*集/.test(s);
+        if(hasSpanTo) return false;                 /* 定向起点续写：放行 */
+        if(/(?:第\s*\d+\s*集|这\s*\d+\s*集|那\s*\d+\s*集)/.test(s)) return true;  /* 局部重写：拦截 */
+    }
+    return false;
+}
 function parseScriptGoalFromCommand(cmd){
     const s = String(cmd||"");
     if(!s.trim()) return null;
+    /* ★ v29.46 B：补写/重写语境不建新目标，保留全局 total（如150），杜绝提前收尾 */
+    if(mfIsGapPatch(s)) return null;
     /* ★ 修复"写《剧名》100集 / 100集剧本 / 先出大纲然后写100集正文"写完第1集就停：
        旧逻辑只要出现"大纲/规划"就 return null，把明确的多集写作意图也一并抹掉了 →
        mfScriptGoal=null → 没有续写锚点 → 正文写完第1集自然停。
@@ -3126,11 +3188,12 @@ function parseScriptGoalFromCommand(cmd){
 function nextContinuationRange(goal, writtenSet, minStart){
     if(!goal || !writtenSet) return null;
     const maxTotal = Math.min(goal.total, 500);
-    /* ★ minStart（可选「起点下限」）：仅自动续写通道传入=已写最大集+1，实现"只往后写、不回补中间缺口"。
-       老 bug：某集标题漏扫（如第1集）→ writtenSet 缺它 → nextContinuationRange 从 goal.from=1 找缺口，
-       写满17集后倒回去补"第1集"、覆盖原稿且人物设定全变。传了 minStart 后起点不得早于该下限，
-       中间缺口一律不自动回补（要补哪一集，用户明确发指令即可——那条路径不经过本函数的这个实参）。
-       ★ 不传此参数时行为与改动前完全一致：中断确认稿 / 查重确认稿 / 上下文超限降级三个调用点照旧。 */
+    /* minStart（可选「起点下限」）：v29.39 起自动续写主路径不再传它，默认从 goal.from 找缺口，
+       ★ 中间漏写集（模型跳号造成，如写到90但缺84-89）会被优先回补。
+       历史背景：曾传"已写最大集+1"来防"某集标题漏扫→倒回覆盖原稿"，但代价是中间缺口永久化，
+       实测 writtenSet={1-83,90} 时下一批算成 91-98、84-89 永远补不回。v29.39 移除该下限。
+       本参数保留仅为兼容：中断确认稿 / 查重确认稿 / 上下文超限降级三个调用点本就不传，行为不变；
+       若将来有调用点确需"只往后写"，仍可显式传入 minStart。 */
     const scanFrom = (typeof minStart === "number" && minStart > goal.from) ? minStart : goal.from;
     let start = 0;
     for(let n=scanFrom; n<=maxTotal; n++){ if(!writtenSet.has(n)){ start=n; break; } }
@@ -3593,12 +3656,16 @@ function mfLoopOccurrence(raw, at, run, label, endAt){
     const loc = mfLoopLocate(src, a);
     return { label: label||"", ep: loc.ep, scene: loc.scene, text: text };
 }
-/* 收集窗口里"本轮之前"的所有 AI 创作正文，作为复读比对的历史基线（排除当前 aiMsgDom）。 */
+/* 收集窗口里"本轮之前"的所有 AI 创作正文，作为复读比对的历史基线（排除当前 aiMsgDom）。
+   ★ v29.44 死循环根治①：排除被 mf-superseded 标记作废的旧稿（含半截句重写/换线重写的旧稿）。
+     否则换线重写吐出的新稿与"同剧同设定同大纲"的旧稿必然大段重合→又判复读→又重写同一批→无限自激。
+     作废稿已被新稿替换、不参与下载，自然也不该再当查重燃料。 */
 function mfCollectHistoryForLoop(){
     const arr = [];
     try{
         chatBox.querySelectorAll(".msg.ai").forEach(n=>{
             if(n === aiMsgDom) return;                 /* 本轮正在追加的节点，排除 */
+            if(n.classList && n.classList.contains("mf-superseded")) return;  /* v29.44：作废稿不当查重燃料 */
             const t = msgFullText(n).trim();
             if(t) arr.push(extractCreativeBody(t) || t);
         });
@@ -3968,16 +4035,17 @@ function maybeAutoContinue(completedNormally, extraNote){
         mfScriptGoal = goal;
     }
     const written = collectWrittenEpisodeSet();
-    /* ★ 只往后写：起点下限=已写最大集+1，杜绝回补中间缺口（倒回第1集覆盖原稿的元凶）。
-       这个下限【只在本函数（唯一自动续写发起处）启用】，不影响下列明确指令路径：
-         · 用户明确"从第N集重写"——由 parseScriptGoalFromCommand 在 sendMessage 首轮直达生成，
-           且本函数开头 currentSkillKey!=="a"/isAutoContinue 等守卫、下方 typedNow 检测都会让它让位；
-         · 查重/死循环后的换线重写——走 mfRewindPlan 独立路径，holdAfterRewind 时本函数根本不被调用（见8397）。
-       另外三个 nextContinuationRange 调用点（中断确认稿/查重确认稿/超限降级）都不传下限，行为不变。 */
-    const floorMax = written.size ? Math.max.apply(null, Array.from(written)) : 0;
-    const range = nextContinuationRange(goal, written, floorMax + 1);
+    /* ★ v29.39 缺口优先回补：不再传"已写最大集+1"下限。
+       旧版下限导致模型一旦跳号（如写到90但窗口原文缺84-89），中间缺口永久不被自动补齐——
+       因为 writtenSet 里有90，floorMax+1=91，nextContinuationRange 从91起，84-89 再也轮不到。
+       现在不传 minStart，nextContinuationRange 从 goal.from 起找第一个未写集，缺口会被优先回补。
+       防倒回覆盖原稿的三层保护仍在：① 手动编辑稿优先（collectWrittenEpisodeSet 计入手动稿、合并去重时 manual 优先）；
+       ② 已写集号只要被扫到就不会重复写（缺口集合按 writtenSet 精确计算）；
+       ③ 用户明确"从第N集重写"/"换线重写"走独立路径，本函数开头守卫与 typedNow 检测都会让位。
+       另：三个 nextContinuationRange 调用点（中断确认稿/查重确认稿/超限降级）本就不传下限，行为不变。 */
+    const range = nextContinuationRange(goal, written);
     if(!range){
-        /* 目标已全部写出：正常收尾（或已写到最大集、中间缺口不再回补） */
+        /* 目标已全部写出：正常收尾（缺口已全部回补，range 为 null 说明 1..total 无未写集） */
         mfAutoContinue = null; mfScriptGoal = null;
         append("🎉 全剧 " + goal.total + " 集已按正文核对写满，自动续写完成。", "tip");
         return false;
@@ -4002,8 +4070,11 @@ function maybeAutoContinue(completedNormally, extraNote){
         return false;
     }
     const writtenMax = writtenMaxNow;
+    /* v29.39：补齐判定改为"起点不是紧跟已写最大集之后"即视为补缺口——
+       既覆盖"最大集之后跳号"（range.from>writtenMax+1），也覆盖"最大集之前漏写"（range.from<=writtenMax，如缺84-89但已到90）。 */
+    const isBackfill = range.from !== writtenMax + 1;
     append("🔄 正文实际写到第 " + writtenMax + " 集 / 目标 " + goal.total + " 集，"
-        + (range.from > writtenMax + 1 ? "检测到缺集，补齐" : "自动续写")
+        + (isBackfill ? "检测到缺集，补齐" : "自动续写")
         + "第 " + range.from + "–" + range.to + " 集（第 " + rounds + " 批）…", "tip");
     /* 用全窗口的创作正文构造续写上文（不只是本批 fullAiText），确保前 30 集的剧名/设定/大纲都在；
        只抓大纲/设定/正文，排除模型解释与报错。 */
@@ -4290,11 +4361,14 @@ const MF_EP_NUM = "(?:\\d+|[零〇一二两三四五六七八九十百]+)";
      半截句自检(qualityHold)三选项里的「1」是「① 重写这一集 + 续写」，语义完全不同，
      旧代码无条件认 1 会让通用拦截抢在确认分支前 return，把用户卡死。
    ★用于「有换线意图但算不出起点」时给出明确提示，绝不静默降级成普通续写（那会重演已写集）。 */
-function mfHasRewindIntent(cmd, allowOpt1){
+function mfHasRewindIntent(cmd, allowOpt1, det){
     const s = String(cmd||"").trim();
     if(!s) return false;
     if(allowOpt1 && /^[1１①一]$/.test(s)) return true;
-    return /换线|换条线|换条故事线|另起(?:一条|一)?(?:线|剧情|故事)|改换(?:情节|剧情|故事)线/.test(s);
+    if(/换线|换条线|换条故事线|另起(?:一条|一)?(?:线|剧情|故事)|改换(?:情节|剧情|故事)线/.test(s)) return true;
+    /* ★ v29.45：与 mfParseRewind 同源——有复读证据时「从第N集开始重写」也算换线意图，
+       这样即使起因证据失效算不出起点，也会走"明确提示请补集号"而不是静默降级成续写。 */
+    return !!det && new RegExp("(?:从|自)\\s*第?\\s*" + MF_EP_NUM + "\\s*集?\\s*(?:开始|重新|重)?\\s*(?:重写|重做|改写|写)").test(s);
 }
 /* 是否属于「加载技能后要自动执行」的确认类指令：纯 1/2/3 选项，或明确的换线意图。
    ★普通问题（如「检测这个剧本有没有重复剧情？」）不是，不会被挂起，加载技能后不会突然执行。 */
@@ -4357,7 +4431,16 @@ function mfParseRewind(cmd, det, allowOpt1){
     if(!s) return null;
     const span = mfLoopSpan(det);
     const opt1 = !!allowOpt1 && /^[1１①一]$/.test(s);
-    const hasRewind = /换线|换条线|换条故事线|另起(?:一条|一)?(?:线|剧情|故事)|改换(?:情节|剧情|故事)线/.test(s);
+    /* ★ v29.45：确认卡推荐项①写的是「从重复的起点换条线重写」，但用户自然说法常是
+       「从第32集开始重写」「从第32集重写」「从第32集重新写」——不带"换线"二字。
+       旧口径只认"换线/换条线"，导致这类指令被当成普通续写、从写到的最新集之后接着写，
+       完全无视用户明确指定的起点（用户踩坑：让它从第32集重写，却从第36集续写）。
+       这里把"从第N集 + 开始/重新 + 重写/重做/改写"也纳入换线意图，但仅当有复读证据 det 时
+       （复读确认态/上传检测态）——无证据的普通委托里「从第N集重写到第M集」是定向起点续写，
+       语义完全不同，绝不误伤。 */
+    const explicitStart = new RegExp("(?:从|自)\\s*第?\\s*" + MF_EP_NUM + "\\s*集?\\s*(?:开始|重新|重)?\\s*(?:重写|重做|改写|写)").test(s);
+    const hasRewind = /换线|换条线|换条故事线|另起(?:一条|一)?(?:线|剧情|故事)|改换(?:情节|剧情|故事)线/.test(s)
+        || (!!det && explicitStart);
     if(!opt1 && !hasRewind) return null;
     let from = span ? span.from : 0, to = span ? span.to : 0;
     const mFrom = s.match(new RegExp("(?:从|自)\\s*第?\\s*(" + MF_EP_NUM + ")\\s*集"));
@@ -4369,7 +4452,7 @@ function mfParseRewind(cmd, det, allowOpt1){
     /* 用户给的方向：去掉选项数字/触发句后剩下的文字 */
     let note = s.replace(/^[1１①一][\s，,。：:\-]*/, "").trim();
     note = note.replace(new RegExp("^(?:请|帮我)?(?:从|自)?\\s*第?\\s*" + MF_EP_NUM
-        + "\\s*集?\\s*(?:换线|换条线|换条故事线|重新|重)?\\s*(?:重写|重做|改写|写)?", "i"), "").trim();
+        + "\\s*集?\\s*(?:换线|换条线|换条故事线|开始|重新|重)?\\s*(?:重写|重做|改写|写)?", "i"), "").trim();
     note = note.replace(/^[:：,，\s]+/, "").trim();
     return { from, to, note, avoid: mfLoopAvoidPoints(det) };
 }
@@ -4565,6 +4648,47 @@ function mfOfferQualityHold(q, writtenMax, total, range){
                          qualityDet: q ? JSON.parse(JSON.stringify(q)) : null };
     mfHighlightLoopEvidence(append("⚠️ 交付自检：第 " + epListText + " 集没写完，生成已暂停，先跟你确认：\n\n" + brief, "tip"));
 }
+/* v29.44 自动①重写范围：以「本轮实际写出的集号 ∩ 查重证据集号」为准，
+   绝不回溯到证据里「历史那一处」的旧集号（旧稿已作废，回溯=重写2-9死循环）。
+   证据集号定位不到或无交集时退回本轮全部集号；都拿不到返回 null（交确认稿人工处理）。 */
+function mfAutoFixSpan(det, fullText){
+    const cur = Array.from(mfScanEpisodeNosLoose(fullText)).filter(ep=>ep>=1&&ep<=500).sort((a,b)=>a-b);
+    const evEps = [];
+    /* 用 Array.isArray 守卫代替 try/catch：det 结构异常时静默退回本轮集号，不新增裸 catch */
+    const occ = (det && Array.isArray(det.occurrences)) ? det.occurrences : [];
+    occ.forEach(o=>{ const ep=parseInt(o&&o.ep,10); if(ep>=1&&ep<=500) evEps.push(ep); });
+    if(!evEps.length && det && Array.isArray(det.missingEnd)){
+        det.missingEnd.forEach(x=>{ const ep=parseInt(x,10); if(ep>=1&&ep<=500) evEps.push(ep); });
+    }
+    if(!evEps.length && det){ const ep=parseInt(det.episode,10); if(ep>=1&&ep<=500) evEps.push(ep); }
+    const hit = cur.filter(ep=>evEps.indexOf(ep)>=0);
+    const pool = hit.length ? hit : cur;
+    if(!pool.length) return null;
+    return { from: pool[0], to: pool[pool.length-1] };
+}
+/* ===== v29.43 全自动修复轮：把「按①重写」排入发送队列，写完自动续写下一批 =====
+   kind="loop"：payload 为 mfParseRewind("1",det,true) 的换线计划 {from,to,note,avoid}；
+   kind="quality"：payload 为半截集集号，重写这一集并替换。
+   走 enqueueSendTask + drainSendQueue（与 maybeAutoContinue 同款 setTimeout 时序），
+   不在 finally 同步递归调 sendMessage；用户点停止时 clearSendQueue 会连同本轮一起撤销。 */
+function mfAutoFixLaunch(kind, payload){
+    mfAutoFixRound = true;
+    if(kind === "loop"){
+        mfRewindPlan = payload;
+        userInput.value = "1";
+    }else{
+        mfFixEpisodeTarget = payload;
+        mfQualityFixContinue = true;
+        userInput.value = "";
+    }
+    try{
+        setTimeout(()=>{
+            if(!mfAutoFixRound || isGenerating()) return;   /* 已被停止 / 正在吐字：放弃本轮 */
+            enqueueSendTask("");
+            setTimeout(()=>{ drainSendQueue(); }, 0);
+        }, 30);
+    }catch(e){ console.error("[mf-auto-fix] launch failed", e); }
+}
 /* 下载按钮固定叫「下载产物 TXT」：本页既输出剧本，也输出生视频提示词与生图提示词，
    按钮不随技能改名，避免用户误解；文件名则按技能区分，方便归档。 */
 const OUTPUT_FILE_NAMES = {
@@ -4616,10 +4740,73 @@ function collectAllAiOutputs(){
     const nodes = chatBox.querySelectorAll(".msg.ai");
     const out = [];
     nodes.forEach((n,i)=>{
-        const t = msgFullText(n).trim();
+        let t = msgFullText(n).trim();
+        /* ★ v29.46 A：作废粒度降到「集号」——只删被打替换标记的集，同批其余集照常保留 */
+        const sup = (typeof mfSupersededEpsOf === "function") ? mfSupersededEpsOf(n) : null;
+        if(sup && typeof mfStripSupersededEpisodes === "function") t = mfStripSupersededEpisodes(t, sup).trim();
+        /* ★ v29.46 C：思考过程块清洗（只删思考痕迹，集标题/△/三栏/【第N集完】一字不动） */
+        if(t && typeof mfStripThinkingBlocks === "function") t = mfStripThinkingBlocks(t).trim();
         if(t) out.push({ text:t, manual:n.getAttribute("data-manual-edited")==="1", order:i });
     });
     return out;
+}
+/* ===== ★ v29.46 A · 作废稿按集号精细剔除 =====
+   旧实现给「含被重写集的整条消息」打 mf-superseded → 一条消息里 8 集被连坐作废（缺130-136的根因）。
+   现在作废信息记在 data-mf-superseded-eps（逗号分隔集号）；无该属性时调用方维持旧的整条无效，向后兼容。 */
+function mfSupersededEpsOf(dom){
+    if(!dom || typeof dom.getAttribute !== "function") return null;
+    const raw = dom.getAttribute("data-mf-superseded-eps");
+    if(raw == null || raw === "") return null;
+    const eps = new Set();
+    String(raw).split(/[,\s，、]+/).forEach(x=>{ const n = parseInt(x,10); if(Number.isFinite(n) && n>=1) eps.add(n); });
+    return eps.size ? eps : null;
+}
+/* 从一段正文里只删指定集号的正文块（按集标题切块，仿 parseScriptBlocks 的宽松口径），其余行原样拼回。
+   ★ 认不出集结构时原样返回，绝不误删；集标题之前的说明文字一律保留。 */
+function mfStripSupersededEpisodes(text, eps){
+    if(!eps || !eps.size) return String(text||"");
+    const s = String(text||"");
+    if(!s.trim()) return s;
+    const lines = s.split(/\r?\n/);
+    const titleRe = /^[ \t]*(?:#{1,6}[ \t]*)?(?:\*{1,3}[ \t]*)?(?:【[^】\n]{0,20}】[ \t]*[：:]?[ \t]*)?(?:《[^》\n]{1,120}》)?[ \t]*第[ \t]*(\d+)[ \t]*集[ \t]*[：:]/;
+    const idx = [];
+    lines.forEach((ln,i)=>{ const m = ln.match(titleRe); if(m) idx.push({ i, no:parseInt(m[1],10) }); });
+    if(!idx.length) return s;
+    const keep = [];
+    if(idx[0].i > 0){ for(let j=0;j<idx[0].i;j++) keep.push(lines[j]); }
+    idx.forEach((t,k)=>{
+        const end = (k+1 < idx.length) ? idx[k+1].i : lines.length;
+        if(!eps.has(t.no)){ for(let j=t.i;j<end;j++) keep.push(lines[j]); }
+    });
+    return keep.join("\n");
+}
+/* ===== ★ v29.46 C · 思考过程块清洗 =====
+   模型重写稿常带 **明确需求** / **约束确认** / (Thinking: ...) / Let's write. / *Check*: 等思考痕迹，
+   这些行落在第一个集标题之前会被 parseScriptBlocks 当「大纲」塞进下载，或走原文路径全量保留。
+   ★ 只按集标题切块删除思考痕迹：含思考特征的前导说明整段丢弃；集块内只删命中标记的行；
+     【第N集完】之后的尾巴全丢。集标题、△、三栏设定、正文叙述一个字不动。 */
+const THINK_MARK_RE = /(?:\*{2}\s*(?:明确需求|约束确认|交付范围|换线要求|衔接要求|格式铁律|剧情路线图推导|剧情路线图|校验与执行|自我修正|最终输出构建|最终输出|正文生成|新线构思|现状|缺口|约束|第\s*\d+\s*集正文生成)\s*\*{2}|\(\s*Thinking\s*:|Let'?s\s+write\s*\.?|\(\s*Refining\s+content|\*Check\s*\*?\s*:)/;
+function mfStripThinkingBlocks(text){
+    const s = String(text||"");
+    if(!s.trim()) return s;
+    const lines = s.split(/\r?\n/);
+    const titleRe = /^[ \t]*(?:#{1,6}[ \t]*)?(?:\*{1,3}[ \t]*)?(?:【[^】\n]{0,20}】[ \t]*[：:]?[ \t]*)?(?:《[^》\n]{1,120}》)?[ \t]*第[ \t]*(\d+)[ \t]*集[ \t]*[：:]/;
+    const endRe = /^[ \t]*【第\s*\d+\s*集完】[ \t]*$/;
+    const titleIdx = [];
+    lines.forEach((ln,i)=>{ if(titleRe.test(ln)) titleIdx.push(i); });
+    if(!titleIdx.length) return THINK_MARK_RE.test(s) ? "" : s;   /* 纯思考条整段丢；正常大纲条保留 */
+    const out = [];
+    const pre = lines.slice(0, titleIdx[0]);
+    if(!THINK_MARK_RE.test(pre.join("\n"))) out.push(...pre);       /* 前导：仅含思考特征才丢 */
+    titleIdx.forEach((start,k)=>{
+        const end = (k+1 < titleIdx.length) ? titleIdx[k+1] : lines.length;
+        const block = lines.slice(start, end);
+        let cut = block.length;
+        for(let j=1;j<block.length;j++){ if(endRe.test(block[j])){ cut = j+1; break; } }
+        for(let j=0;j<cut;j++){ if(!THINK_MARK_RE.test(block[j])) out.push(block[j]); }
+        /* 【第N集完】之后全丢：Refining / Check / Let's write 等思考尾巴 */
+    });
+    return out.join("\n");
 }
 /* ===== 续写抓取·创作正文提纯（用户明确要求）=====
    续写上文只以「大纲 / 设定 / 剧本正文」为准，排除模型的系统回复、报错、解释说明等非创作内容。
@@ -4672,6 +4859,91 @@ function collectCreativeOutputs(){
     });
     return out;
 }
+/* ===== v29.40 · 内容有效性统一判定（显示变灰 + 下载白名单共用）=====
+   一条消息"有效"= 正确创作内容：总纲/大纲/设定/分集大纲/剧本正文（且剧本集须写完整）。
+   无效包括：各种提示(tip/err)、用户输入(user)、被替换的废弃稿(mf-superseded)、
+   半截稿(含集标题但缺【第N集完】)、纯解释/报错文字(无集号无大纲关键词)。
+   判定基于当前正文内容、可随时重算——半截稿补完后自动恢复有效、变回白色、纳入下载。
+   返回 { valid:Boolean, reason:String, label:String }。 */
+function mfClassifyMsg(dom){
+    if(!dom || !dom.classList) return { valid:false, reason:"nodom", label:"" };
+    const cls = dom.classList;
+    /* 非 AI 消息：用户输入 / 提示 / 错误 → 一律无效 */
+    if(!cls.contains("ai")){
+        if(cls.contains("user")) return { valid:false, reason:"user", label:"💬 用户输入 · 不参与合并与下载" };
+        if(cls.contains("err"))  return { valid:false, reason:"notice", label:"ℹ️ 系统消息 · 不参与合并与下载" };
+        return { valid:false, reason:"notice", label:"ℹ️ 系统提示 · 不参与合并与下载" };
+    }
+    /* ★ v29.46 A：被新稿替换的废弃稿。
+       旧：见 mf-superseded 就整条无效 → 一条消息里 8 集被连坐作废（缺130-136根因）。
+       新：若带 data-mf-superseded-eps，只有「该消息全部集号都在作废集内」才整条无效；
+           部分作废时判有效，由 mfCollectValidOutputs 按集号剔除那几集（同批其余集照常下载）。
+       无该属性（旧数据/老页面）维持原行为，向后兼容。 */
+    if(cls.contains("mf-superseded")){
+        const sup = (typeof mfSupersededEpsOf === "function") ? mfSupersededEpsOf(dom) : null;
+        if(!sup) return { valid:false, reason:"superseded", label:"♻️ 已被后面的新稿替换 · 不参与合并与下载" };
+        const rawForSup = msgFullText(dom).trim();
+        const nosForSup = Array.from(mfScanEpisodeNosLoose(rawForSup));
+        const allSup = nosForSup.length > 0 && nosForSup.every(n=>sup.has(n));
+        if(allSup) return { valid:false, reason:"superseded", label:"♻️ 已被后面的新稿替换 · 不参与合并与下载" };
+    }
+    const raw = msgFullText(dom).trim();
+    if(!raw) return { valid:false, reason:"empty", label:"（空消息）" };
+    /* 纯解释/报错文字：既无宽松集号、又无大纲/设定关键词、且命中解释腔 → 无效。
+       ★ v29.40 用宽松判定，绝不因 markdown 加粗/长剧名/【AI】：前缀把正确正文误判为无效（v29.37 教训）。 */
+    const nos = Array.from(mfScanEpisodeNosLoose(raw));
+    const hasOutline = /总纲|大纲|设定|世界观|人物|分集|核心规则|爆款定位|主线三幕|题材定位|画幅|故事背景/.test(raw);
+    if(!nos.length && !hasOutline){
+        return { valid:false, reason:"noncreative", label:"ℹ️ 说明/提示文字 · 不参与合并与下载" };
+    }
+    /* 半截稿：宽松扫描到集标题，但存在某集缺【第N集完】→ 无效（补完即恢复）。
+       ★ v29.41：分集大纲整段都是"第N集：一句话简介"，会被宽松集号扫描误当正文集标题，
+       若无正文场景标记则一律视为有效的大纲内容，不判半截稿；
+       只有含正文场景标记（场景号行 / △动作 / 【场景设计】/【人物状态】/【道具设计】）才判半截稿。 */
+    const hasBodyMark = /(?:^|\n)[ \t]*\d+\s*[-－—]\s*\d+\s|[△▲]|【场景设计】|【人物状态】|【道具设计】/.test(raw);
+    if(nos.length && hasBodyMark){
+        const endRe = /【第\s*(\d+)\s*集完】/g;
+        const ended = new Set(); let m;
+        while((m = endRe.exec(raw))) ended.add(parseInt(m[1],10));
+        const missing = nos.filter(n=>!ended.has(n));
+        if(missing.length){
+            return { valid:false, reason:"partial", label:"⏳ 未写完（第 "+missing.join("、")+" 集缺【第N集完】）· 不参与合并与下载" };
+        }
+    }
+    /* 大纲/设定/完整正文 → 有效 */
+    return { valid:true, reason:"ok", label:"" };
+}
+/* 从当前窗口收集"有效正文"输出（白名单）。结构与 collectAllAiOutputs 一致，供下载/合并使用。 */
+function mfCollectValidOutputs(){
+    const out = [];
+    const nodes = chatBox.querySelectorAll(".msg.ai");
+    nodes.forEach((n,i)=>{
+        const c = mfClassifyMsg(n);
+        if(!c.valid) return;
+        let t = msgFullText(n).trim();
+        /* ★ v29.46 A：作废集按集号剔除（部分作废的消息里，只删被替换的那几集，其余集照常下载） */
+        const sup = mfSupersededEpsOf(n);
+        if(sup) t = mfStripSupersededEpisodes(t, sup).trim();
+        /* ★ v29.46 C：思考过程块清洗（正文一字不动） */
+        if(t && typeof mfStripThinkingBlocks === "function") t = mfStripThinkingBlocks(t).trim();
+        if(t) out.push({ text:t, manual:n.getAttribute("data-manual-edited")==="1", order:i });
+    });
+    return out;
+}
+/* 重算全窗口消息的有效性显示（加/去 .mf-dim 与原因标签）。幂等，可反复调用。 */
+function mfRefreshMsgDim(){
+    if(!chatBox) return;
+    chatBox.querySelectorAll(".msg").forEach(n=>{
+        const c = mfClassifyMsg(n);
+        if(c.valid){
+            n.classList.remove("mf-dim");
+            n.removeAttribute("data-mf-dim-label");
+        }else{
+            n.classList.add("mf-dim");
+            n.setAttribute("data-mf-dim-label", c.label || "");
+        }
+    });
+}
 function stripBatchTransitionLines(text){
     return String(text||"").split(/\r?\n/).filter(line=>! /^\s*【本批交付[:：]/.test(line)).join("\n");
 }
@@ -4714,6 +4986,26 @@ function mfScanEpisodeNosLoose(text){
     let m;
     while((m = re.exec(s))){ const n = parseInt(m[1],10); if(Number.isFinite(n)) set.add(n); }
     return set;
+}
+/* ★ v29.42：判断一条消息是否含指定集号的内容（宽松口径，专供查重重写打废弃标记）。
+   旧稿可能是 markdown 加粗 / 【AI】：前缀 / 井号标题 / 长剧名 / 续写无标题段，
+   严格的 parseScriptBlocks 认不出 → 旧稿不被标灰 → 白色且参与下载 → 又混入作废内容。
+   这里用宽松集号 + 场次号行(N-M)兜底；仅在"有正文场景标记"时才认，避免把大纲/分集大纲误标。 */
+function mfMsgCoversEpisode(text, eps){
+    const s = String(text || "");
+    if(!s.trim()) return false;
+    const hasBodyMark = /(?:^|\n)[ \t]*\d+\s*[-－—]\s*\d+\s|[△▲]|【场景设计】|【人物状态】|【道具设计】/.test(s);
+    if(!hasBodyMark) return false;   /* 大纲/分集大纲无正文场景标记 → 不参与废弃标记 */
+    const titles = mfScanEpisodeNosLoose(s);
+    for(const ep of eps){ if(titles.has(ep)) return true; }
+    /* 续写无标题段：用场次号行 "N-M" 归属到该集 */
+    const sceneRe = /^[ \t]*(\d+)\s*[-－—]\s*\d+/gm;
+    let m;
+    while((m = sceneRe.exec(s))){ const ep = parseInt(m[1],10); if(eps.indexOf(ep) >= 0) return true; }
+    /* 严格口径兜底（覆盖宽松正则的极少数漏网，仍要求正文场景标记已在上面校验） */
+    const p = parseScriptBlocks(s);
+    if(p && p.episodes){ for(const ep of eps){ if(p.episodes.has(ep)) return true; } }
+    return false;
 }
 /* 窗口原文拼接：按生成顺序合并所有 AI 输出，只剔批次交接行，绝不改一个字。 */
 function mfConcatRawOutputs(outputs){
@@ -4947,7 +5239,10 @@ function resolveDownloadText(){
         scope = checked ? checked.value : "all";
     }
     if(scope === "current") return pendingDownload.text;
-    const outputs = collectAllAiOutputs();
+    /* ★ v29.40：下载只取"有效正文"（窗口里白色字的内容）——提示/用户输入/半截稿/废弃稿/纯解释一律排除，
+       与显示变灰判定共用 mfClassifyMsg。若有效输出为空（极端：全是提示），退回全部原文兜底，绝不空下载。 */
+    const validOutputs = mfCollectValidOutputs();
+    const outputs = validOutputs.length ? validOutputs : collectAllAiOutputs();
     /* ★ v29.37：「全部产物（全剧）」= 窗口原文全量拼接，含总纲/大纲/设定/分集大纲/正文。
        绝不被阶段筛选拦截（旧 bug：剧本技能下 all 被 staged 提纯成只剩正文）。
        仅当用户明确"部分勾选"阶段（非全选）时才尊重阶段筛选。 */
@@ -5659,18 +5954,20 @@ function mfRecordMatchesProject(rec, fp){
 }
 /* 该项目要写进产物的"完整干净正文"：剧本用智能合并去重，其它技能合并全部 AI 输出。 */
 function mfProjectProductText(){
+    /* ★ v29.40：历史产物只存"有效正文"（白色字）——废弃稿/半截稿/提示/用户输入一律不存。
+       用有效原文作闸门基准：提纯若丢集，退回的也是有效原文，绝不把垃圾或缺集稿存进历史。 */
+    let validOuts = [];
+    try{ validOuts = mfCollectValidOutputs(); }catch(e){ /* v29.40：收集失败退回全部原文 */ }
+    const outs = validOuts.length ? validOuts : collectAllAiOutputs();   /* 极端空集兜底 */
     try{
-        const outs = collectAllAiOutputs();   /* ★ v29.37：完整原文作闸门基准 */
         if(currentSkillKey === "a"){
             const creative = collectCreativeOutputs();
-            /* ★ v29.37：提纯结果若丢集，mfMergedWithGate 自动退回原文，不再把缺集稿存进历史 */
             const merged = mfMergedWithGate(creative.length ? creative : outs, true, outs);
             if(merged && merged.trim()) return merged;
         }
     }catch(e){}
     try{
-        const outs = collectAllAiOutputs();
-        const joined = mfConcatRawOutputs(outs);   /* ★ v29.37：原文拼接 */
+        const joined = mfConcatRawOutputs(outs);
         if(joined.trim()) return joined;
     }catch(e){}
     return String(fullAiText || "");
@@ -6034,17 +6331,39 @@ function currentPreviewHistoryRecord(){
    返回 {text, repaired}。 */
 function mfHistoryProduct(rec){
     const stored = String(rec && typeof rec.aiResult === "string" ? rec.aiResult : "");
-    let raw = "";
+    let raw = "", fresh = "";
     try{
         const box = document.createElement("div");
         box.innerHTML = String(rec && rec.chatHtml || "");
-        const outs = [];
+        /* v29.40：重建 DOM 后按"当前有效性"重新判定——废弃稿/半截稿/提示一律排除。
+           先收集全部原文(raw)用于缺集闸门，再收集有效原文(fresh)作为首选产物。 */
+        const allOuts = [], validOuts = [];
         box.querySelectorAll(".msg.ai").forEach((n,i)=>{
-            const t = String(n.innerText || n.textContent || "").replace(/^【AI】[：:]\s*/, "").trim();
-            if(t) outs.push(t);
+            let t = String(n.innerText || n.textContent || "").replace(/^【AI】[：:]\s*/, "").trim();
+            if(!t) return;
+            /* ★ v29.42：废弃稿(mf-superseded)不进 raw 基准——它的集号与新稿相同，
+               若计入 raw 会让缺集闸门误判"fresh 漏集"而退回 raw，把作废旧稿重新带回下载。
+               ★ v29.46 A：部分作废稿（一条消息含8集、只替换其中1集）不再整条跳过——
+               按 data-mf-superseded-eps 剔除那几集后，其余集照常进 raw/valid 基准，
+               否则 130-136 会在历史重建里连坐丢失。 */
+            if(n.classList && n.classList.contains("mf-superseded")){
+                const sup = mfSupersededEpsOf(n);
+                if(!sup) return;                                   /* 老标记无集号：维持整条排除 */
+                t = mfStripSupersededEpisodes(t, sup).trim();
+                if(!t) return;
+            }
+            /* ★ v29.46 C：思考过程块清洗（历史产物同样不下载思考文字） */
+            if(typeof mfStripThinkingBlocks === "function") t = mfStripThinkingBlocks(t).trim();
+            if(!t) return;
+            allOuts.push(t);
+            try{ if(mfClassifyMsg(n).valid) validOuts.push(t); }catch(e){ validOuts.push(t); }
         });
-        raw = mfConcatRawOutputs(outs);
+        raw = mfConcatRawOutputs(allOuts);
+        fresh = mfConcatRawOutputs(validOuts);
     }catch(e){ /* DOM 重建失败（沙箱环境无 DOM）时退回已存 aiResult，不阻断读取 */ }
+    /* v29.40 优先返回"有效原文"；若它没弄丢原文里的集（闸门通过），用它——历史产物从此也只含正确内容。
+       若有效原文漏集（判定误伤）→ 退回完整原文(raw)，再不行退回 stored，绝不缺集。 */
+    if(fresh && !mfPurifyLostEpisodes(raw, fresh)) return { text:fresh, repaired:(fresh !== stored) };
     if(raw && mfPurifyLostEpisodes(raw, stored)) return { text:raw, repaired:true };
     return { text:stored, repaired:false };
 }
@@ -6053,6 +6372,7 @@ function loadHistoryRecordToChat(){
     if(!rec) return;
     if(!confirm("载入这条历史产物会清空当前聊天框，确认？")) return;
     chatBox.innerHTML = rec.chatHtml || "";
+    try{ mfRefreshMsgDim(); }catch(e){ /* v29.40：重算失败不阻断历史载入 */ }
     fullAiText = mfHistoryProduct(rec).text;   /* ★ v29.37：旧记录缺集时用 chatHtml 原文补齐 */
     refreshBaseRef();   /* 载入历史后基准指向该历史稿的最后一条 AI 回复 */
     currentSkillName = rec.skillName || "";
@@ -8239,6 +8559,10 @@ async function sendMessage(autoSourceText) {
     const rewindPlan = (mfRewindPlan && currentSkillKey) ? mfRewindPlan : null;
     const isRewind = !!rewindPlan;
     mfRewindPlan = null;
+    /* ★ v29.43：本轮是否为"全自动修复轮"（换线重写/半截句重写）。立即消费到局部变量，
+       完成回调据此保留续写锚点与目标集数、主动排入下一批——解决"选①重写后停止"。 */
+    const autoFixRound = !!mfAutoFixRound;
+    mfAutoFixRound = false;
     /* 本轮正文归属：未加载 Skill 的窗口（含日常聊天断点续写）只写 mfDailyAiText；
        专业创作态才写 fullAiText。两者绝不混用，避免闲聊被当成创作产物。 */
     const useDailyText = !currentSkillKey;
@@ -8303,7 +8627,9 @@ async function sendMessage(autoSourceText) {
         mfTurnSnapshot.stages = (stagePlan && stagePlan.stages) ? stagePlan.stages.slice() : [];
         mfTurnSnapshot.skillKey = currentSkillKey || "";
     }
-    if(currentSkillKey === "a" && !stagePrepOnly && !isAutoContinue && !isResuming && !isFixEpisode && !isRewind){
+    /* ★ v29.46 B：补写/重写语境（缺了第130-136集、从第32集重写）绝不覆盖全局目标 total=150 */
+    const gapPatchRound = (typeof mfIsGapPatch === "function") && mfIsGapPatch(userCmd);
+    if(currentSkillKey === "a" && !stagePrepOnly && !isAutoContinue && !isResuming && !isFixEpisode && !isRewind && !gapPatchRound){
         const g = parseScriptGoalFromCommand(userCmd);
         const singleEpOp = typeof mfIsSingleEpisodeDirective === "function" && mfIsSingleEpisodeDirective(userCmd);
         /* 定向单集操作（重写/补完第N集）只动那一集，绝不可把「共100集」的锚点改成「共44集」——
@@ -8873,6 +9199,9 @@ async function sendMessage(autoSourceText) {
         /* 立即把"生成已结束"落盘（同步，不等 scheduleLiveSave 的 250ms 防抖）：
            否则用户在结束后极短时间内刷新，会读到旧的 generating=true 而误触发续写。 */
         try{ saveLiveSession(); }catch(e){}
+        /* v29.40：本轮吐字结束后重算全窗口有效性显示（半截稿补完自动变白、变灰稿随新稿替换更新）。
+           放在 finally 里覆盖正常/停止/异常/断点续写所有路径；此前 saveLiveSession 已落盘。 */
+        try{ mfRefreshMsgDim(); }catch(e){ /* v29.40：重算失败不阻断吐字收尾 */ }
         const roundText = useDailyText ? mfDailyAiText : fullAiText;
         const completed = !!(roundText && roundText.trim());
         // 正常结束、用户点停止、请求异常三种情况都把已生成的产物写入历史（只写一次）
@@ -8933,22 +9262,69 @@ async function sendMessage(autoSourceText) {
                 }
             }
             if(loopHit){
-                mfAutoContinue = null; mfOfferLoopHold(det); loopHold = true;
+                mfAutoContinue = null;
+                if(mfAutoRewriteEnabled){
+                    /* ★ v29.44 熔断停手：累计自动重写达上限，不再自动重试（否则旧稿当燃料→无限自激还越跑越卡）。
+                       改为弹手动确认稿，把决策交还用户，彻底停下、不排任何修复轮。 */
+                    if(mfAutoFixTotal >= MF_AUTO_FIX_TOTAL_MAX){
+                        append("🛑 自动重写已累计 " + mfAutoFixTotal + " 次仍未解决复读，已熔断停手、不再自动重写。"
+                            + "请查看下面的重复证据，由你决定换线/跳过/继续（也可直接改写指令）。", "err");
+                        mfOfferLoopHold(det);
+                        loopHold = true;
+                    }else{
+                        /* 换线计划用 "1" 复用 mfParseRewind 的成熟口径（起点/范围/负面清单）；
+                           ★ v29.44 重写范围改用本轮实际写出的集号，不再被 det 里"历史那一处"的集号带偏。 */
+                        const rw = mfParseRewind("1", det, true);
+                        const span = mfAutoFixSpan(det, fullAiText);
+                        if(rw && span){ rw.from = span.from; rw.to = span.to; }
+                        if(rw){
+                            mfAutoFixTotal++;
+                            mfAutoFixStreak++;
+                            append("🔄 自动自检：疑似复读，按①从第 " + rw.from + "–" + rw.to + " 集换线重写（本任务累计第 "
+                                + mfAutoFixTotal + "/" + MF_AUTO_FIX_TOTAL_MAX + " 次），写完自动续写…", "tip");
+                            mfAutoFixLaunch("loop", rw);
+                            loopHold = true;   /* 本轮不普通续写，交给修复轮 */
+                        }else{
+                            mfOfferLoopHold(det); loopHold = true;   /* 证据定位不到集号：稳妥起见弹卡 */
+                        }
+                    }
+                }else{
+                    mfOfferLoopHold(det); loopHold = true;   /* 手动模式：保持原三选项弹卡 */
+                }
             }else{
-                /* ★ 机械兜底：集尾标记缺失 → 像查重一样暂停、弹三选项确认稿（不再"只报警、停几秒就自动往下写"）。
+                /* ★ 机械兜底：集尾标记缺失 → 全自动按①重写，或手动弹三选项确认稿。
                    单集场次严重超标仍只提醒不阻断（保持旧行为，不占用用户决策）。 */
                 try{
                     const q = mfCheckScriptQuality(fullAiText);
                     if(!q.ok){
                         if(q.missingEnd.length){
+                            mfAutoContinue = null;
+                            /* 确认稿口径：写集号/目标/下一批范围（熔断弹卡与手动模式共用） */
                             const writtenSet = collectWrittenEpisodeSet();
                             const wMax = writtenSet.size ? Math.max.apply(null, Array.from(writtenSet)) : 0;
                             const gm = mfScriptGoal || {};
                             const goal = gm.total ? gm : null;
                             const rng = goal ? nextContinuationRange(goal, writtenSet) : null;
-                            mfAutoContinue = null;
-                            mfOfferQualityHold(q, wMax, gm.total || 0, rng);
-                            qualityHold = true;
+                            if(mfAutoRewriteEnabled){
+                                /* ★ v29.44 熔断停手：累计自动重写达上限即弹卡请用户介入，不再自动重写/自动续写 */
+                                if(mfAutoFixTotal >= MF_AUTO_FIX_TOTAL_MAX){
+                                    append("🛑 自动重写已累计 " + mfAutoFixTotal + " 次仍未补齐半截集，已熔断停手、不再自动重写。"
+                                        + "请查看下面的确认稿，由你决定如何处理。", "err");
+                                    mfOfferQualityHold(q, wMax, gm.total || 0, rng);
+                                    qualityHold = true;
+                                }else{
+                                    mfAutoFixTotal++;
+                                    mfAutoFixStreak++;
+                                    const ep = q.missingEnd.slice().sort((a,b)=>a-b)[0];
+                                    append("🛠 自动自检：第 " + q.missingEnd.join("、") + " 集没写完，按①重写第 " + ep
+                                        + " 集（本任务累计第 " + mfAutoFixTotal + "/" + MF_AUTO_FIX_TOTAL_MAX + " 次），写完自动续写…", "tip");
+                                    mfAutoFixLaunch("quality", ep);
+                                    qualityHold = true;   /* 本轮不普通续写，交给修复轮 */
+                                }
+                            }else{
+                                mfOfferQualityHold(q, wMax, gm.total || 0, rng);
+                                qualityHold = true;
+                            }
                         }
                         if(q.sceneOverflow.length){
                             const parts = q.sceneOverflow.map(x=>"第 "+x.ep+" 集 "+x.count+" 场（"+x.sec+" 秒，建议不超过 "+x.max+" 场）");
@@ -8956,6 +9332,14 @@ async function sendMessage(autoSourceText) {
                         }
                     }
                 }catch(e){}
+            }
+            /* ★ v29.43：干净轮（本轮既没查重命中、也没半截句命中、又不是修复轮）重置连败计数，
+               保证 MF_AUTO_FIX_MAX 只约束"同一批连续失败"，不跨批次累积。
+               ★ v29.44：mfAutoFixTotal 是本任务累计熔断计数，绝不在干净轮重置——否则
+                 "命中→重写→干净→又命中→重写…"每轮清零就永远到不了上限，死循环复发。
+                 总计数只在用户停止/清空/开新任务时归零。 */
+            if(mfAutoRewriteEnabled && !loopHold && !qualityHold && !autoFixRound && mfAutoFixStreak){
+                mfAutoFixStreak = 0;
             }
         }
         /* 剧本分批自动续写：只有"正常吐完"或"上下文降级重试"才自动开下一批。
@@ -8971,8 +9355,9 @@ async function sendMessage(autoSourceText) {
         if(holdAfterResume) mfResumeHoldAfter = false;
         /* ★ 单集补完替换：普通"只补这一集"补完即停；但半截句①「重写+续写」放行续写。 */
         const holdAfterFix = isFixEpisode && completedNormally && !interruptedDraft && !qualityFixContinue;
-        /* ★ 换线重写：写完这几集即停，不自动续写后续集；上方复读检测照旧闭环再查一遍。 */
-        const holdAfterRewind = isRewind && completedNormally && !interruptedDraft;
+        /* ★ 换线重写：写完这几集即停，不自动续写后续集；上方复读检测照旧闭环再查一遍。
+           ★ v29.43：全自动修复轮换线重写后要放行续写（不清锚点、接着写后面集），故排除 autoFixRound。 */
+        const holdAfterRewind = isRewind && completedNormally && !interruptedDraft && !autoFixRound;
         /* 阶段轮：用户只要前期阶段（总纲/大纲/设定/分集大纲），产出即停，绝不跨阶段自动写正文 */
         const holdAfterStages = !!stagePrepOnly;
         let continued = (loopHold || qualityHold || holdAfterResume || holdAfterFix || holdAfterRewind || holdAfterStages) ? false : maybeAutoContinue(
@@ -9000,10 +9385,13 @@ async function sendMessage(autoSourceText) {
                     for(let i=nodes.length-1;i>=0;i--){
                         const n = nodes[i];
                         if(n === aiMsgDom) continue;
-                        const p = parseScriptBlocks(msgFullText(n));
-                        if(p && p.episodes && p.episodes.has(fixEp)){
+                        /* ★ v29.42：宽松口径认旧稿（markdown/前缀/井号/续写无标题段都能识别），
+                           避免旧稿漏标后保持白色、下载时又混入作废内容 */
+                        if(mfMsgCoversEpisode(msgFullText(n), [fixEp])){
                             n.classList.add("mf-superseded");
                             n.setAttribute("data-mf-fix-ep", String(fixEp));
+                            /* ★ v29.46 A：作废粒度降到集号——只剔除本集，同条消息其余集照常下载 */
+                            n.setAttribute("data-mf-superseded-eps", String(fixEp));
                             break;
                         }
                     }
@@ -9016,7 +9404,9 @@ async function sendMessage(autoSourceText) {
             }
         }
         if(isRewind){
-            mfAutoContinue = null;
+            /* ★ v29.43：全自动修复轮换线重写后保留续写锚点（不清），由下方 continued 主动排下一批；
+               手动确认的换线重写仍照旧停下等用户指令。 */
+            if(!autoFixRound) mfAutoContinue = null;
             if(completedNormally && !interruptedDraft && !loopHold){
                 /* 给本轮重写范围内、含旧稿的 AI 消息打「已替换」标记（伪元素，不进 innerText）。
                    跳过本轮新建消息；本轮新稿按集号在合并下载时覆盖旧稿。 */
@@ -9026,26 +9416,32 @@ async function sendMessage(autoSourceText) {
                     for(let i=nodes.length-1;i>=0;i--){
                         const n = nodes[i];
                         if(n === aiMsgDom) continue;
-                        const p = parseScriptBlocks(msgFullText(n));
-                        if(!p || !p.episodes) continue;
-                        let has = false;
-                        for(let ep=rewindPlan.from; ep<=rewindPlan.to; ep++){ if(p.episodes.has(ep)){ has=true; break; } }
-                        if(has){
+                        /* ★ v29.42：宽松口径认旧稿（markdown/前缀/井号/续写无标题段都能识别），
+                           避免旧稿漏标后保持白色、下载时又混入作废内容 */
+                        const eps = [];
+                        for(let ep=rewindPlan.from; ep<=rewindPlan.to; ep++) eps.push(ep);
+                        if(mfMsgCoversEpisode(msgFullText(n), eps)){
                             n.classList.add("mf-superseded");
                             n.setAttribute("data-mf-rewind", rewindPlan.from+"-"+rewindPlan.to);
+                            /* ★ v29.46 A：作废粒度降到集号——只剔除重写的 142/143，同条消息其余集照常下载 */
+                            n.setAttribute("data-mf-superseded-eps", eps.join(","));
                             touched.push(n);
                         }
                     }
                 }catch(e){}
                 append("✅ 第 "+rewindPlan.from+"–"+rewindPlan.to+" 集已换全新情节线重写并替换（合并下载以新稿为准），旧稿未喂给模型。"
-                    + "已停下并复查复读；要继续写第 "+(rewindPlan.to+1)+" 集请明确写出再点开始。", "tip");
+                    + (autoFixRound
+                        ? "复查复读通过，自动接着写后面的集…"
+                        : "已停下并复查复读；要继续写第 "+(rewindPlan.to+1)+" 集请明确写出再点开始。"), "tip");
             }else if(loopHold){
-                append("⚠️ 换线重写后复查仍疑似复读，已再次暂停。请查看上面的新证据再决定。", "err");
+                append("⚠️ 换线重写后复查仍疑似复读，已再次"
+                    + (autoFixRound ? "按①自动换线重写（见上方计数）…" : "暂停，请查看上面的新证据再决定。"), autoFixRound ? "tip" : "err");
             }
         }
-        if(!continued && !loopHold){
+        if(!continued && !loopHold && !autoFixRound){
             /* ★ 无条件清残留续写态：只要本轮没有启动下一批，mfAutoContinue 就必须归零。
-               旧逻辑 `if(!isAutoContinue)` 在异常续写轮里不清，脏状态会污染下一条手动指令。 */
+               旧逻辑 `if(!isAutoContinue)` 在异常续写轮里不清，脏状态会污染下一条手动指令。
+               ★ v29.43：自动修复轮不进这里——下一批已排入队列，清掉锚点/目标会让它写偏。 */
             mfAutoContinue = null;
             /* ★ #10：失败/异常轮次（HTTP错误、空正文、不支持流式、仅思考）没启动下一批，
                也不是已知中断——必须清掉 mfScriptGoal，否则下一条不含集数的简单修改指令
@@ -9418,7 +9814,7 @@ function initUI(){
             /* ★失败不让步：识别到换线意图，却因证据失效算不出起点（如加载技能清了确认态、
                刷新后快照丢失）。此时若静默放过，会被 mfAutoContinue 当成普通续写从第 95 集写起，
                正是用户遇到的 bug。明确提示并停住，保留原文让用户带集号重写，绝不降级成续写。 */
-            if(mfHasRewindIntent(rwTyped, rwAllowOpt1)){
+            if(mfHasRewindIntent(rwTyped, rwAllowOpt1, rwDet)){
                 mfEchoSubmittedCommand(rwTyped);   /* 指令已送出：回显到吐字窗口并清空指令框 */
                 append("⚠️ 识别到换线重写，但没能确定起点集（没有可用的检测证据，或指令里没写集号）。"
                      + "请在指令框写明集号，例如「从第56集换线重写」，再点开始；"

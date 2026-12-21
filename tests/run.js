@@ -18,7 +18,8 @@ const suites = [
   'proxy-guard.test.js',
   'html-syntax.test.js',
   'cache.test.js',
-  'empty-catch.test.js'
+  'empty-catch.test.js',
+  'download-integrity.test.js'
 ];
 let failed = 0, ran = 0;
 for (const s of suites) {
